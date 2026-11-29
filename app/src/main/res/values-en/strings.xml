@@ -1,25 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Dissolve</string>
-    <string name="subtitle_offline_engine">100% Offline Native Soundscape Engine</string>
+    <string name="subtitle_offline_engine">100% Offline Native Soundscape Mixer</string>
     <string name="notification_channel_name">Offline Soundscape Playback</string>
     <string name="notification_artist">Dissolve · Offline Native DSP</string>
+
     <string name="preset_default_name">Default Deep Immersion</string>
     <string name="preset_gentle_breathing_name">Gentle Breathing &amp; Heartbeat</string>
     <string name="preset_deep_rumble_name">Deep Low-End Resonance</string>
-    <string name="action_play">Play Soundscape</string>
+
+    <string name="action_play">Play</string>
     <string name="action_pause">Pause</string>
     <string name="action_prev_preset">Prev Preset</string>
     <string name="action_next_preset">Next Preset</string>
-    <string name="master_volume_label">Master Volume: %1$d%%</string>
-    <string name="sleep_timer_title">Sleep Timer (30s Fade)</string>
+    <string name="action_add_soundscape">Add Layer</string>
+    <string name="action_add_sound">Add Sound</string>
+    <string name="action_add_filter">Add Filter</string>
+    <string name="action_presets">Presets</string>
+    <string name="action_timer">Timer</string>
+    <string name="action_lock">Lock</string>
+    <string name="action_dim_mode">Bedtime Dim</string>
+    <string name="action_settings">Settings</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_confirm">Confirm</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_undo">Undo</string>
+    <string name="action_copy">Copy</string>
+    <string name="action_import">Import</string>
+    <string name="action_move_up">Move Up</string>
+    <string name="action_move_down">Move Down</string>
+
+    <string name="master_volume_label">Master Volume · %1$d%%</string>
+    <string name="soundscape_prefix">Layer %1$d</string>
+    <string name="soundscape_volume_label">Layer Volume · %1$d%%</string>
+    <string name="section_sources">Sound Tracks (%1$d)</string>
+    <string name="section_filters">DSP Filter Chain (%1$d)</string>
+    <string name="empty_sources_hint">No sounds in this layer yet. Tap "Add Sound" below.</string>
+    <string name="empty_filters_hint">No filters active (direct bypass). Chain Lowpass, Highpass, Width, Delay, or Reverb.</string>
+
+    <string name="badge_interval">Random · %1$d clips</string>
+    <string name="badge_loop">Seamless Loop</string>
+    <string name="mute_short">M</string>
+    <string name="solo_short">S</string>
+
+    <string name="param_volume">Volume</string>
+    <string name="param_pitch">Pitch / Speed</string>
+    <string name="param_interval">Interval</string>
+    <string name="param_pan">Left / Right Pan</string>
+    <string name="param_cutoff">Cutoff Frequency</string>
+    <string name="param_width">Stereo Width</string>
+    <string name="param_left_delay">Left Delay</string>
+    <string name="param_right_delay">Right Delay</string>
+    <string name="param_reverb_time">Reverb Time</string>
+    <string name="param_decay_rate">Decay Rate</string>
+    <string name="param_dry_mix">Dry Mix</string>
+    <string name="param_wet_mix">Wet Mix</string>
+
+    <string name="filter_lowpass_name">Lowpass Filter</string>
+    <string name="filter_lowpass_desc">Attenuates harsh high frequencies for a warm enclosed feel</string>
+    <string name="filter_highpass_name">Highpass Filter</string>
+    <string name="filter_highpass_desc">Trims low-end rumble to spotlight crisp textures</string>
+    <string name="filter_width_name">Stereo Width</string>
+    <string name="filter_width_desc">Blends smoothly between 0% centered mono and 100% stereo</string>
+    <string name="filter_delay_name">Stereo Delay</string>
+    <string name="filter_delay_desc">Independent L/R millisecond Haas offset for spatial depth</string>
+    <string name="filter_reverb_name">Convolution Reverb</string>
+    <string name="filter_reverb_desc">Partitioned impulse reverb with smooth dry/wet control</string>
+
+    <string name="sleep_timer_title">Sleep Timer</string>
+    <string name="sleep_timer_desc">Smoothly fades out over the final 30 seconds and releases background playback.</string>
     <string name="sleep_timer_off">Off</string>
     <string name="sleep_timer_minutes">%1$d min</string>
-    <string name="sleep_timer_remaining">%1$02d:%2$02d left</string>
-    <string name="sleep_timer_fading">Smooth 30s fade-out active…</string>
-    <string name="native_engine_label">Native Engine: %1$s</string>
-    <string name="soundpack_summary">Loaded %1$d sets · %2$d Ogg clips · %3$d soundscapes</string>
-    <string name="offline_badge">Zero Network · Lock-Screen Alive · Auto-Pause on Unplug</string>
-    <string name="service_connecting">Connecting to local audio service…</string>
-    <string name="milestone_next_note">Milestone 3 background &amp; MediaSession build; full multi-track mixer UI &amp; preset manager arrive in Milestone 4.</string>
+    <string name="sleep_timer_remaining">%1$02d:%2$02d</string>
+    <string name="sleep_timer_fading">Fading out…</string>
+    <string name="sleep_timer_custom_label">Custom minutes (1–480)</string>
+
+    <string name="presets_sheet_title">Presets &amp; Import / Export</string>
+    <string name="presets_save_new">Save as New Preset</string>
+    <string name="presets_update_current">Overwrite Current Preset</string>
+    <string name="presets_builtin_tag">Built-in</string>
+    <string name="presets_custom_tag">Custom</string>
+    <string name="presets_name_hint">Preset name</string>
+    <string name="presets_export_json">Copy JSON</string>
+    <string name="presets_export_link">Copy Web Link</string>
+    <string name="presets_import_title">Import JSON or Web #Link</string>
+    <string name="presets_import_hint">Paste JSON or https://dissolve.crux.sexy/#...</string>
+    <string name="presets_import_success">Imported preset: %1$s</string>
+    <string name="presets_import_failed">Invalid JSON or web hash format</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+
+    <string name="settings_title">Settings &amp; SoundPack</string>
+    <string name="settings_oled_black">OLED Pure Black Mode</string>
+    <string name="settings_oled_black_desc">Uses #000000 background to minimize night-time glow</string>
+    <string name="settings_language">Language</string>
+    <string name="lang_system">System Default</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="settings_soundpack_title">Active SoundPack (Decoupled)</string>
+    <string name="settings_soundpack_info">%1$s · v%2$s\n%3$d categories / %4$d Ogg clips (%5$s)</string>
+    <string name="settings_engine_stats">Engine: %1$s · %2$d Hz · Voices %3$d · XRuns %4$d</string>
+
+    <string name="touch_lock_active_title">Controls Locked</string>
+    <string name="touch_lock_hold_to_unlock">Hold 1.2s to unlock sliders</string>
+    <string name="dim_mode_hint">Bedtime Dim Mode · Hold below to exit</string>
+
+    <string name="edit_value_title">Precision Edit · %1$s</string>
+    <string name="edit_value_range">Valid range: %1$s ~ %2$s</string>
+    <string name="deleted_item_msg">Removed %1$s</string>
+    <string name="service_connecting">Initializing offline Oboe audio engine…</string>
 </resources>

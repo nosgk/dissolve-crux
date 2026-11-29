@@ -17,18 +17,24 @@ import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.AudioEngineController
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
+import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.BundledSoundPackRepository
+import com.dissolvecrux.app.data.PresetRepository
+import com.dissolvecrux.app.data.PresetShareCodec
 import com.dissolvecrux.app.data.SoundPack
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.UUID
 
 data class PlaybackServiceState(
     val ready: Boolean = false,
@@ -39,11 +45,14 @@ data class PlaybackServiceState(
     val nativeBanner: String = "",
     val soundSetCount: Int = 0,
     val totalClipCount: Int = 0,
+    val oledPureBlack: Boolean = false,
+    val language: AppLanguage = AppLanguage.SYSTEM,
+    val customSleepMinutes: Int = 20,
 )
 
 /**
  * Foreground MediaSessionService hosting the C++ Oboe procedural ASMR engine,
- * WakeLock, AudioFocus, BecomingNoisy protection, and Sleep Timer fade-out.
+ * WakeLock, AudioFocus, BecomingNoisy protection, Sleep Timer fade-out, and DataStore persistence.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -57,6 +66,7 @@ class PlaybackService : MediaSessionService() {
     private val sceneMutex = Mutex()
 
     private lateinit var soundPack: SoundPack
+    private lateinit var presetRepository: PresetRepository
     private lateinit var engineController: AudioEngineController
     private lateinit var sessionPlayer: AsmrSessionPlayer
     private lateinit var audioFocusController: AudioFocusController
@@ -64,6 +74,7 @@ class PlaybackService : MediaSessionService() {
     private lateinit var sleepTimerController: SleepTimerController
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaSession: MediaSession? = null
+    private var persistSceneJob: Job? = null
 
     @Volatile
     private var sleepFadeGain = 1.0f
@@ -81,6 +92,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
 
         soundPack = BundledSoundPackRepository(applicationContext).loadDefaultPack()
+        presetRepository = PresetRepository(applicationContext)
         engineController = AudioEngineController(applicationContext)
 
         val powerManager = getSystemService(POWER_SERVICE) as PowerManager
@@ -180,9 +192,25 @@ class PlaybackService : MediaSessionService() {
         syncMediaSessionMetadata()
 
         serviceScope.launch {
+            val prefs = presetRepository.loadSnapshot()
+            val allPresets = builtIns + prefs.userPresets
+            val restoredIdx = allPresets.indexOfFirst { it.id == prefs.activePresetId }.takeIf { it >= 0 } ?: 0
+            val restoredScene = prefs.lastWorkspaceScene?.takeIf { it.soundscapes.isNotEmpty() }
+                ?: allPresets[restoredIdx].scene
+
+            _runtimeState.value = _runtimeState.value.copy(
+                presets = allPresets,
+                activePresetIndex = restoredIdx,
+                scene = restoredScene,
+                oledPureBlack = prefs.oledPureBlack,
+                language = AppLanguage.fromCode(prefs.languageCode),
+                customSleepMinutes = prefs.lastCustomSleepMinutes,
+            )
+            syncMediaSessionMetadata()
+
             sceneMutex.withLock {
                 engineController.ensureInitialized()
-                engineController.syncScene(initialScene, soundPack)
+                engineController.syncScene(restoredScene, soundPack)
                 _runtimeState.value = _runtimeState.value.copy(ready = true)
             }
         }
@@ -204,6 +232,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onDestroy() {
+        persistSceneJob?.cancel()
         sleepTimerController.cancel()
         becomingNoisyReceiver.unregister()
         audioFocusController.abandonFocus()
@@ -254,21 +283,24 @@ class PlaybackService : MediaSessionService() {
                 )
                 syncMediaSessionMetadata()
             }
+            presetRepository.saveWorkspace(targetPreset.scene, targetPreset.id)
         }
     }
 
     fun updateSceneTopology(nextScene: MixerSceneState) {
+        _runtimeState.value = _runtimeState.value.copy(scene = nextScene)
         serviceScope.launch {
             sceneMutex.withLock {
                 engineController.syncScene(nextScene, soundPack)
-                _runtimeState.value = _runtimeState.value.copy(scene = nextScene)
             }
         }
+        schedulePersistWorkspace(nextScene)
     }
 
     fun updateSceneParameters(nextScene: MixerSceneState) {
         _runtimeState.value = _runtimeState.value.copy(scene = nextScene)
         engineController.updateParametersOnly(nextScene)
+        schedulePersistWorkspace(nextScene)
     }
 
     fun setMasterVolume(volume: Float) {
@@ -277,22 +309,131 @@ class PlaybackService : MediaSessionService() {
         updateSceneParameters(updated)
     }
 
-    fun setPresets(presets: List<SavedPreset>, activeIndex: Int) {
-        if (presets.isEmpty()) return
-        val safeIdx = activeIndex.coerceIn(0, presets.lastIndex)
+    fun saveAsNewPreset(name: String) {
+        val cleanName = name.trim().ifEmpty { return }
+        val newPreset = SavedPreset(
+            id = "user_${UUID.randomUUID()}",
+            name = cleanName,
+            isBuiltIn = false,
+            scene = _runtimeState.value.scene,
+        )
+        val updated = _runtimeState.value.presets + newPreset
+        val newIdx = updated.lastIndex
         _runtimeState.value = _runtimeState.value.copy(
-            presets = presets,
-            activePresetIndex = safeIdx,
+            presets = updated,
+            activePresetIndex = newIdx,
         )
         syncMediaSessionMetadata()
+        persistUserPresetsAndWorkspace(updated, newPreset.id)
     }
 
-    fun startSleepTimerMinutes(minutes: Int) {
+    fun updateActiveUserPreset() {
+        val st = _runtimeState.value
+        val active = st.presets.getOrNull(st.activePresetIndex) ?: return
+        if (active.isBuiltIn) return
+        val updated = st.presets.mapIndexed { idx, p ->
+            if (idx == st.activePresetIndex) p.copy(scene = st.scene) else p
+        }
+        _runtimeState.value = st.copy(presets = updated)
+        persistUserPresetsAndWorkspace(updated, active.id)
+    }
+
+    fun renamePreset(presetId: String, newName: String) {
+        val clean = newName.trim().ifEmpty { return }
+        val updated = _runtimeState.value.presets.map { p ->
+            if (p.id == presetId && !p.isBuiltIn) p.copy(name = clean) else p
+        }
+        _runtimeState.value = _runtimeState.value.copy(presets = updated)
+        syncMediaSessionMetadata()
+        persistUserPresets(updated)
+    }
+
+    fun deletePreset(presetId: String) {
+        val st = _runtimeState.value
+        val target = st.presets.firstOrNull { it.id == presetId } ?: return
+        if (target.isBuiltIn) return
+        val updated = st.presets.filterNot { it.id == presetId }
+        val nextIdx = st.activePresetIndex.coerceIn(0, (updated.size - 1).coerceAtLeast(0))
+        _runtimeState.value = st.copy(
+            presets = updated,
+            activePresetIndex = nextIdx,
+        )
+        syncMediaSessionMetadata()
+        persistUserPresets(updated)
+    }
+
+    fun importPresetFromText(rawText: String, fallbackName: String): Result<SavedPreset> {
+        return runCatching {
+            val imported = PresetShareCodec.importPreset(rawText, soundPack, fallbackName)
+            val updated = _runtimeState.value.presets + imported
+            val newIdx = updated.lastIndex
+            _runtimeState.value = _runtimeState.value.copy(
+                presets = updated,
+                activePresetIndex = newIdx,
+                scene = imported.scene,
+            )
+            syncMediaSessionMetadata()
+            serviceScope.launch {
+                sceneMutex.withLock {
+                    engineController.syncScene(imported.scene, soundPack)
+                }
+            }
+            persistUserPresetsAndWorkspace(updated, imported.id)
+            imported
+        }
+    }
+
+    fun setOledPureBlack(enabled: Boolean) {
+        _runtimeState.value = _runtimeState.value.copy(oledPureBlack = enabled)
+        serviceScope.launch {
+            presetRepository.setOledPureBlack(enabled)
+        }
+    }
+
+    fun setAppLanguage(language: AppLanguage) {
+        _runtimeState.value = _runtimeState.value.copy(language = language)
+        serviceScope.launch {
+            presetRepository.setLanguage(language)
+        }
+    }
+
+    fun startSleepTimerMinutes(minutes: Int, rememberCustom: Boolean = false) {
         sleepTimerController.startMinutes(minutes)
+        if (rememberCustom && minutes > 0) {
+            _runtimeState.value = _runtimeState.value.copy(customSleepMinutes = minutes)
+            serviceScope.launch {
+                presetRepository.setCustomSleepMinutes(minutes)
+            }
+        }
     }
 
     fun cancelSleepTimer() {
         sleepTimerController.cancel()
+    }
+
+    private fun schedulePersistWorkspace(scene: MixerSceneState) {
+        val activeId = _runtimeState.value.presets.getOrNull(_runtimeState.value.activePresetIndex)?.id
+        persistSceneJob?.cancel()
+        persistSceneJob = serviceScope.launch {
+            delay(350L)
+            presetRepository.saveWorkspace(scene, activeId)
+        }
+    }
+
+    private fun persistUserPresets(allPresets: List<SavedPreset>) {
+        val userOnly = allPresets.filterNot { it.isBuiltIn }
+        serviceScope.launch {
+            presetRepository.saveUserPresets(userOnly)
+        }
+    }
+
+    private fun persistUserPresetsAndWorkspace(allPresets: List<SavedPreset>, activeId: String?) {
+        val userOnly = allPresets.filterNot { it.isBuiltIn }
+        val scene = _runtimeState.value.scene
+        serviceScope.launch {
+            presetRepository.saveUserPresets(userOnly)
+            presetRepository.saveWorkspace(scene, activeId)
+        }
     }
 
     private suspend fun playInternal(requestFocus: Boolean) {

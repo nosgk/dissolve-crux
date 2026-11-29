@@ -1,0 +1,200 @@
+package com.dissolvecrux.app.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.dissolvecrux.app.audio.MixerSceneState
+import com.dissolvecrux.app.audio.WebPermalinkCodec
+import com.dissolvecrux.app.service.SavedPreset
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.util.UUID
+
+private val Context.dissolveDataStore: DataStore<Preferences> by preferencesDataStore(name = "dissolve_prefs")
+
+enum class AppLanguage(val code: String) {
+    SYSTEM("system"),
+    ZH("zh"),
+    EN("en");
+
+    companion object {
+        fun fromCode(code: String?): AppLanguage =
+            entries.firstOrNull { it.code == code } ?: SYSTEM
+    }
+}
+
+@Serializable
+data class UserPreferencesSnapshot(
+    val userPresets: List<SavedPreset> = emptyList(),
+    val activePresetId: String? = null,
+    val lastWorkspaceScene: MixerSceneState? = null,
+    val oledPureBlack: Boolean = false,
+    val languageCode: String = AppLanguage.SYSTEM.code,
+    val lastCustomSleepMinutes: Int = 20,
+)
+
+@Serializable
+data class PresetExportEnvelope(
+    val format: String = "dissolve-crux-preset",
+    val version: Int = 1,
+    val name: String,
+    val scene: MixerSceneState,
+)
+
+/**
+ * Pure JSON/Base64 codec for importing and exporting Dissolve presets across native & web formats.
+ */
+object PresetShareCodec {
+    val json: Json = Json {
+        ignoreUnknownKeys = true
+        encodeDefaults = true
+        prettyPrint = true
+    }
+
+    fun exportJson(name: String, scene: MixerSceneState): String =
+        json.encodeToString(PresetExportEnvelope(name = name, scene = scene))
+
+    fun exportWebLink(scene: MixerSceneState): String =
+        "https://dissolve.crux.sexy/${WebPermalinkCodec.encodeWebHash(scene)}"
+
+    fun importPreset(rawInput: String, pack: SoundPack, fallbackName: String): SavedPreset {
+        val trimmed = rawInput.trim()
+        require(trimmed.isNotEmpty()) { "Empty preset input" }
+
+        // 1. Native envelope JSON
+        if (trimmed.startsWith("{")) {
+            runCatching {
+                val env = json.decodeFromString(PresetExportEnvelope.serializer(), trimmed)
+                if (env.scene.soundscapes.isNotEmpty()) {
+                    return SavedPreset(
+                        id = "user_${UUID.randomUUID()}",
+                        name = env.name.ifBlank { fallbackName },
+                        isBuiltIn = false,
+                        scene = env.scene,
+                    )
+                }
+            }
+            // 2. Direct MixerSceneState JSON
+            val scene = json.decodeFromString(MixerSceneState.serializer(), trimmed)
+            require(scene.soundscapes.isNotEmpty()) { "No soundscapes in JSON" }
+            return SavedPreset(
+                id = "user_${UUID.randomUUID()}",
+                name = fallbackName,
+                isBuiltIn = false,
+                scene = scene,
+            )
+        }
+
+        // 3. Raw web preset JSON array ([{name, sources, filters}])
+        if (trimmed.startsWith("[")) {
+            val dtos = json.decodeFromString(
+                kotlinx.serialization.builtins.ListSerializer(SoundscapePresetDto.serializer()),
+                trimmed,
+            )
+            val scene = WebPermalinkCodec.fromDtos(dtos, pack)
+            return SavedPreset(
+                id = "user_${UUID.randomUUID()}",
+                name = fallbackName,
+                isBuiltIn = false,
+                scene = scene,
+            )
+        }
+
+        // 4. Web permalink URL or #Base64 hash
+        val scene = WebPermalinkCodec.decodeWebHash(trimmed, pack)
+        return SavedPreset(
+            id = "user_${UUID.randomUUID()}",
+            name = fallbackName,
+            isBuiltIn = false,
+            scene = scene,
+        )
+    }
+}
+
+class PresetRepository(private val context: Context) {
+    private object Keys {
+        val USER_PRESETS_JSON = stringPreferencesKey("user_presets_json")
+        val LAST_SCENE_JSON = stringPreferencesKey("last_scene_json")
+        val ACTIVE_PRESET_ID = stringPreferencesKey("active_preset_id")
+        val OLED_PURE_BLACK = booleanPreferencesKey("oled_pure_black")
+        val LANGUAGE_CODE = stringPreferencesKey("language_code")
+        val CUSTOM_SLEEP_MIN = intPreferencesKey("custom_sleep_min")
+    }
+
+    val snapshotFlow: Flow<UserPreferencesSnapshot> = context.dissolveDataStore.data.map { prefs ->
+        val userPresets = prefs[Keys.USER_PRESETS_JSON]?.let { raw ->
+            runCatching {
+                PresetShareCodec.json.decodeFromString(
+                    kotlinx.serialization.builtins.ListSerializer(SavedPreset.serializer()),
+                    raw,
+                )
+            }.getOrDefault(emptyList())
+        } ?: emptyList()
+
+        val lastScene = prefs[Keys.LAST_SCENE_JSON]?.let { raw ->
+            runCatching {
+                PresetShareCodec.json.decodeFromString(MixerSceneState.serializer(), raw)
+            }.getOrNull()
+        }
+
+        UserPreferencesSnapshot(
+            userPresets = userPresets,
+            activePresetId = prefs[Keys.ACTIVE_PRESET_ID],
+            lastWorkspaceScene = lastScene,
+            oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
+            languageCode = prefs[Keys.LANGUAGE_CODE] ?: AppLanguage.SYSTEM.code,
+            lastCustomSleepMinutes = prefs[Keys.CUSTOM_SLEEP_MIN] ?: 20,
+        )
+    }
+
+    suspend fun loadSnapshot(): UserPreferencesSnapshot = snapshotFlow.first()
+
+    suspend fun saveWorkspace(scene: MixerSceneState, activePresetId: String?) {
+        val encoded = PresetShareCodec.json.encodeToString(MixerSceneState.serializer(), scene)
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.LAST_SCENE_JSON] = encoded
+            if (activePresetId != null) {
+                prefs[Keys.ACTIVE_PRESET_ID] = activePresetId
+            } else {
+                prefs.remove(Keys.ACTIVE_PRESET_ID)
+            }
+        }
+    }
+
+    suspend fun saveUserPresets(presets: List<SavedPreset>) {
+        val encoded = PresetShareCodec.json.encodeToString(
+            kotlinx.serialization.builtins.ListSerializer(SavedPreset.serializer()),
+            presets,
+        )
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.USER_PRESETS_JSON] = encoded
+        }
+    }
+
+    suspend fun setOledPureBlack(enabled: Boolean) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.OLED_PURE_BLACK] = enabled
+        }
+    }
+
+    suspend fun setLanguage(language: AppLanguage) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.LANGUAGE_CODE] = language.code
+        }
+    }
+
+    suspend fun setCustomSleepMinutes(minutes: Int) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.CUSTOM_SLEEP_MIN] = minutes.coerceIn(1, 480)
+        }
+    }
+}

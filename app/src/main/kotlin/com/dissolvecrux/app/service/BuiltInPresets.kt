@@ -6,7 +6,9 @@ import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.audio.WebPermalinkCodec
 import com.dissolvecrux.app.data.SoundPack
+import kotlinx.serialization.Serializable
 
+@Serializable
 data class SavedPreset(
     val id: String,
     val name: String,

@@ -11,6 +11,7 @@ on:
         options:
           - release-apk-arm64-v8a
           - debug-apk
+          - verify-all
           - unit-tests
 
 jobs:
@@ -42,21 +43,21 @@ jobs:
           validate-wrappers: false
 
       - name: Run C++20 DSP & Scheduler Unit Tests
-        if: ${{ inputs.task == 'unit-tests' || inputs.task == 'release-apk-arm64-v8a' }}
+        if: ${{ inputs.task == 'unit-tests' || inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp app/src/main/cpp/tests/dsp_tests.cpp -o /tmp/dsp_tests
           /tmp/dsp_tests
 
       - name: Run Unit Tests
-        if: ${{ inputs.task == 'unit-tests' || inputs.task == 'release-apk-arm64-v8a' }}
+        if: ${{ inputs.task == 'unit-tests' || inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Debug APK (arm64-v8a)
-        if: ${{ inputs.task == 'debug-apk' }}
-        run: gradle assembleDebug -PtargetAbis=arm64-v8a --no-daemon --stacktrace
+      - name: Build Debug APK (arm64-v8a + x86_64)
+        if: ${{ inputs.task == 'debug-apk' || inputs.task == 'verify-all' }}
+        run: gradle assembleDebug -PtargetAbis=arm64-v8a,x86_64 --no-daemon --stacktrace
 
       - name: Build Release APK (arm64-v8a)
-        if: ${{ inputs.task == 'release-apk-arm64-v8a' }}
+        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -70,20 +71,27 @@ jobs:
           rm -f app/release.keystore
 
       - name: Prepare Release APK artifact
-        if: ${{ inputs.task == 'release-apk-arm64-v8a' }}
+        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         run: |
           mkdir -p dist
           APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           test -n "$APK_PATH"
           cp "$APK_PATH" dist/dissolve-crux-release-arm64-v8a.apk
 
-      - name: Upload APK Artifact
-        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'debug-apk' }}
+      - name: Upload Release APK Artifact
+        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.task == 'release-apk-arm64-v8a' && 'release-apk-arm64-v8a' || 'debug-apk' }}
-          path: |
-            dist/*.apk
-            app/build/outputs/apk/debug/*.apk
+          name: release-apk-arm64-v8a
+          path: dist/dissolve-crux-release-arm64-v8a.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload Debug APK Artifact
+        if: ${{ inputs.task == 'debug-apk' || inputs.task == 'verify-all' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: debug-apk
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
           retention-days: 14

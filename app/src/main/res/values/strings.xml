@@ -1,25 +1,114 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">溶响 · Dissolve</string>
-    <string name="subtitle_offline_engine">100% 离线原生声景引擎</string>
+    <string name="subtitle_offline_engine">100% 离线原生声景混音器</string>
     <string name="notification_channel_name">离线声景播放</string>
     <string name="notification_artist">Dissolve · 离线原生引擎</string>
+
     <string name="preset_default_name">默认深度沉浸</string>
     <string name="preset_gentle_breathing_name">轻柔呼吸与心跳</string>
     <string name="preset_deep_rumble_name">深海低频共鸣</string>
-    <string name="action_play">开始播放</string>
-    <string name="action_pause">暂停播放</string>
+
+    <string name="action_play">播放</string>
+    <string name="action_pause">暂停</string>
     <string name="action_prev_preset">上一预设</string>
     <string name="action_next_preset">下一预设</string>
-    <string name="master_volume_label">主音量：%1$d%%</string>
+    <string name="action_add_soundscape">添加声景</string>
+    <string name="action_add_sound">添加音源</string>
+    <string name="action_add_filter">添加效果器</string>
+    <string name="action_presets">预设</string>
+    <string name="action_timer">定时</string>
+    <string name="action_lock">防误触</string>
+    <string name="action_dim_mode">暗屏模式</string>
+    <string name="action_settings">设置</string>
+    <string name="action_save">保存</string>
+    <string name="action_cancel">取消</string>
+    <string name="action_confirm">确认</string>
+    <string name="action_delete">删除</string>
+    <string name="action_rename">重命名</string>
+    <string name="action_reset">重置参数</string>
+    <string name="action_undo">撤销</string>
+    <string name="action_copy">复制</string>
+    <string name="action_import">导入</string>
+    <string name="action_move_up">上移</string>
+    <string name="action_move_down">下移</string>
+
+    <string name="master_volume_label">主音量 · %1$d%%</string>
+    <string name="soundscape_prefix">声景 %1$d</string>
+    <string name="soundscape_volume_label">声景总音量 · %1$d%%</string>
+    <string name="section_sources">音源轨道 (%1$d)</string>
+    <string name="section_filters">效果器链路 (%1$d)</string>
+    <string name="empty_sources_hint">当前声景层暂无音源，点击下方“添加音源”开始组合。</string>
+    <string name="empty_filters_hint">当前无效果器（直通输出）。可串联低通、高通、声场宽度、延迟或混响。</string>
+
+    <string name="badge_interval">随机 · %1$d 变体</string>
+    <string name="badge_loop">连续循环</string>
+    <string name="mute_short">M</string>
+    <string name="solo_short">S</string>
+
+    <string name="param_volume">音量</string>
+    <string name="param_pitch">音调 / 变速</string>
+    <string name="param_interval">触发间隔</string>
+    <string name="param_pan">左右声像范围</string>
+    <string name="param_cutoff">截止频率</string>
+    <string name="param_width">立体声宽度</string>
+    <string name="param_left_delay">左声道延迟</string>
+    <string name="param_right_delay">右声道延迟</string>
+    <string name="param_reverb_time">混响时长</string>
+    <string name="param_decay_rate">衰减斜率</string>
+    <string name="param_dry_mix">干声比例</string>
+    <string name="param_wet_mix">湿声比例</string>
+
+    <string name="filter_lowpass_name">低通滤波（闷声包裹）</string>
+    <string name="filter_lowpass_desc">削减高频刺耳细节，营造温暖闷响听感</string>
+    <string name="filter_highpass_name">高通滤波（去低频嗡声）</string>
+    <string name="filter_highpass_desc">过滤低频浑浊共鸣，突出清脆水声与细节</string>
+    <string name="filter_width_name">立体声宽度</string>
+    <string name="filter_width_desc">在 0% 单声道居中与 100% 全立体声场间平滑缩放</string>
+    <string name="filter_delay_name">双耳延迟（空间错位）</string>
+    <string name="filter_delay_desc">独立控制左右耳毫秒级延时，产生微距空间包裹感</string>
+    <string name="filter_reverb_name">空间混响</string>
+    <string name="filter_reverb_desc">基于卷积脉冲响应营造柔顺腔体或空灵空间感</string>
+
     <string name="sleep_timer_title">睡眠定时渐弱</string>
-    <string name="sleep_timer_off">关闭</string>
+    <string name="sleep_timer_desc">倒计时结束前最后 30 秒平滑淡出至静音，并自动停止后台音频引擎。</string>
+    <string name="sleep_timer_off">关闭定时</string>
     <string name="sleep_timer_minutes">%1$d 分钟</string>
-    <string name="sleep_timer_remaining">剩余 %1$02d:%2$02d</string>
-    <string name="sleep_timer_fading">最后 30 秒平滑淡出中…</string>
-    <string name="native_engine_label">原生音频内核：%1$s</string>
-    <string name="soundpack_summary">已加载 %1$d 组分类 · %2$d 个 Ogg 音源 · %3$d 个声景层</string>
-    <string name="offline_badge">零网络权限 · 锁屏后台保活 · 拔耳机自动暂停</string>
-    <string name="service_connecting">正在连接本地音频服务…</string>
-    <string name="milestone_next_note">当前为 Milestone 3 后台保活与系统媒体控制验证版；多轨调音台、滤波器细调与预设管理将于 Milestone 4 上线。</string>
+    <string name="sleep_timer_remaining">%1$02d:%2$02d</string>
+    <string name="sleep_timer_fading">平滑淡出中…</string>
+    <string name="sleep_timer_custom_label">自定义分钟数（1–480）</string>
+
+    <string name="presets_sheet_title">预设管理与导入导出</string>
+    <string name="presets_save_new">另存为新预设</string>
+    <string name="presets_update_current">覆盖当前自定义预设</string>
+    <string name="presets_builtin_tag">内置</string>
+    <string name="presets_custom_tag">自定义</string>
+    <string name="presets_name_hint">输入预设名称</string>
+    <string name="presets_export_json">复制 JSON</string>
+    <string name="presets_export_link">复制网页分享码</string>
+    <string name="presets_import_title">导入 JSON 或网页版 #分享链接</string>
+    <string name="presets_import_hint">粘贴 JSON 或 https://dissolve.crux.sexy/#...</string>
+    <string name="presets_import_success">已导入预设：%1$s</string>
+    <string name="presets_import_failed">解析失败，请检查 JSON 或分享链接格式</string>
+    <string name="copied_to_clipboard">已复制到剪贴板</string>
+
+    <string name="settings_title">偏好设置与离线音源库</string>
+    <string name="settings_oled_black">OLED 纯黑夜间背景</string>
+    <string name="settings_oled_black_desc">使用纯黑 #000000 界面底色，进一步降低睡前屏幕亮度与功耗</string>
+    <string name="settings_language">界面语言</string>
+    <string name="lang_system">跟随系统</string>
+    <string name="lang_zh">简体中文</string>
+    <string name="lang_en">English</string>
+    <string name="settings_soundpack_title">音源包状态（解耦可扩展）</string>
+    <string name="settings_soundpack_info">%1$s · v%2$s\n共 %3$d 类声源 / %4$d 个 Ogg 资产（%5$s）</string>
+    <string name="settings_engine_stats">音频内核：%1$s · %2$d Hz · 活跃复音 %3$d · XRuns %4$d</string>
+
+    <string name="touch_lock_active_title">防误触已锁定</string>
+    <string name="touch_lock_hold_to_unlock">长按此处 1.2 秒解锁滑块</string>
+    <string name="dim_mode_hint">睡前极简暗屏 · 长按下方按钮退出</string>
+
+    <string name="edit_value_title">精确输入 · %1$s</string>
+    <string name="edit_value_range">允许范围：%1$s ~ %2$s</string>
+    <string name="deleted_item_msg">已移除 %1$s</string>
+    <string name="service_connecting">正在初始化离线 Oboe 音频引擎…</string>
 </resources>
