@@ -14,6 +14,12 @@ add_library(
     native_bridge.cpp
 )
 
+target_include_directories(
+    dissolve_engine
+    PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+)
+
 target_compile_options(
     dissolve_engine
     PRIVATE

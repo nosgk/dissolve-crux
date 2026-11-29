@@ -9,4 +9,157 @@ object NativeAudioBridge {
     }
 
     external fun nativeGetEngineBanner(): String
+
+    external fun nativeInitEngine(): Boolean
+
+    external fun nativeShutdownEngine()
+
+    external fun nativeStartPlayback(): Boolean
+
+    external fun nativePausePlayback()
+
+    external fun nativePauseHardwareStream()
+
+    external fun nativeRegisterClip(
+        key: String,
+        samples: ShortArray,
+        sampleRateHz: Int,
+        channels: Int,
+    )
+
+    external fun nativeSetMasterVolume(volume: Float)
+
+    external fun nativeSetSleepTimerGain(gain: Float)
+
+    external fun nativeBeginSceneUpdate()
+
+    external fun nativeAddSoundscape(
+        id: String,
+        name: String,
+        volume: Float,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeAddIntervalSource(
+        soundscapeId: String,
+        nodeId: String,
+        soundSetId: String,
+        clipKeys: Array<String>,
+        volume: Float,
+        intervalMinSec: Float,
+        intervalMaxSec: Float,
+        pitchMin: Float,
+        pitchMax: Float,
+        panMin: Float,
+        panMax: Float,
+        active: Boolean,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeAddLoopingSource(
+        soundscapeId: String,
+        nodeId: String,
+        soundSetId: String,
+        clipKeys: Array<String>,
+        volume: Float,
+        pitch: Float,
+        active: Boolean,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeAddBiquadFilter(
+        soundscapeId: String,
+        filterId: String,
+        isHighpass: Boolean,
+        cutoffHz: Float,
+        active: Boolean,
+    )
+
+    external fun nativeAddStereoWidthFilter(
+        soundscapeId: String,
+        filterId: String,
+        width: Float,
+        active: Boolean,
+    )
+
+    external fun nativeAddDelayFilter(
+        soundscapeId: String,
+        filterId: String,
+        leftDelayMs: Float,
+        rightDelayMs: Float,
+        active: Boolean,
+    )
+
+    external fun nativeAddReverbFilter(
+        soundscapeId: String,
+        filterId: String,
+        timeSec: Float,
+        decayRate: Float,
+        dryMix: Float,
+        wetMix: Float,
+        active: Boolean,
+    )
+
+    external fun nativeCommitSceneUpdate()
+
+    external fun nativeUpdateSoundscapeMix(
+        soundscapeId: String,
+        volume: Float,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeUpdateIntervalNode(
+        nodeId: String,
+        volume: Float,
+        intervalMinSec: Float,
+        intervalMaxSec: Float,
+        pitchMin: Float,
+        pitchMax: Float,
+        panMin: Float,
+        panMax: Float,
+        active: Boolean,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeUpdateLoopingNode(
+        nodeId: String,
+        volume: Float,
+        pitch: Float,
+        active: Boolean,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeUpdateBiquadFilter(
+        filterId: String,
+        cutoffHz: Float,
+        active: Boolean,
+    )
+
+    external fun nativeUpdateStereoWidthFilter(
+        filterId: String,
+        width: Float,
+        active: Boolean,
+    )
+
+    external fun nativeUpdateDelayFilter(
+        filterId: String,
+        leftDelayMs: Float,
+        rightDelayMs: Float,
+        active: Boolean,
+    )
+
+    external fun nativeUpdateReverbFilter(
+        filterId: String,
+        timeSec: Float,
+        decayRate: Float,
+        dryMix: Float,
+        wetMix: Float,
+        active: Boolean,
+    )
+
+    external fun nativeGetStreamSampleRate(): Int
+
+    external fun nativeGetActiveVoiceCount(): Int
+
+    external fun nativeGetXRunCount(): Int
 }

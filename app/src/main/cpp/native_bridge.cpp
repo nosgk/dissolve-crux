@@ -1,8 +1,77 @@
+#include "OboeAudioDriver.h"
+
 #include <jni.h>
 #include <oboe/Oboe.h>
+#include <cmath>
+#include <memory>
+#include <mutex>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
-extern "C" JNIEXPORT jstring JNICALL
+namespace {
+
+std::mutex gControlMutex;
+std::unique_ptr<dissolve::OboeAudioDriver> gDriver;
+
+// Live node registries for lock-free/fast parameter updates and state preservation across edits.
+std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::SoundscapeNode>> gSoundscapes;
+std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::IntervalSourceNode>> gIntervalNodes;
+std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::LoopingSourceNode>> gLoopingNodes;
+std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::DspFilter>> gFilterNodes;
+
+// Staged scene graph constructed between nativeBeginSceneUpdate() and nativeCommitSceneUpdate().
+struct StagedScene {
+    std::vector<std::shared_ptr<dissolve::dsp::SoundscapeNode>> soundscapes;
+    std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::SoundscapeNode>> soundscapeMap;
+    std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::IntervalSourceNode>> intervalMap;
+    std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::LoopingSourceNode>> loopingMap;
+    std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::DspFilter>> filterMap;
+    std::vector<std::pair<std::string, std::shared_ptr<dissolve::dsp::PartitionedReverbFilter>>> reverbTargets;
+};
+
+std::unique_ptr<StagedScene> gStaged;
+
+std::string jstringToStd(JNIEnv* env, jstring s) {
+    if (!s) return {};
+    const char* chars = env->GetStringUTFChars(s, nullptr);
+    if (!chars) return {};
+    std::string out(chars);
+    env->ReleaseStringUTFChars(s, chars);
+    return out;
+}
+
+std::vector<std::string> jstringArrayToVec(JNIEnv* env, jobjectArray arr) {
+    std::vector<std::string> out;
+    if (!arr) return out;
+    const jsize len = env->GetArrayLength(arr);
+    out.reserve(static_cast<size_t>(len));
+    for (jsize i = 0; i < len; ++i) {
+        auto s = static_cast<jstring>(env->GetObjectArrayElement(arr, i));
+        out.push_back(jstringToStd(env, s));
+        if (s) env->DeleteLocalRef(s);
+    }
+    return out;
+}
+
+dissolve::OboeAudioDriver& ensureDriverLocked() {
+    if (!gDriver) {
+        gDriver = std::make_unique<dissolve::OboeAudioDriver>();
+    }
+    return *gDriver;
+}
+
+std::shared_ptr<dissolve::dsp::SoundscapeNode> findStagedSoundscape(const std::string& id) {
+    if (!gStaged) return nullptr;
+    auto it = gStaged->soundscapeMap.find(id);
+    return (it != gStaged->soundscapeMap.end()) ? it->second : nullptr;
+}
+
+}  // namespace
+
+extern "C" {
+
+JNIEXPORT jstring JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeGetEngineBanner(
         JNIEnv* env,
         jobject /* thiz */) {
@@ -12,3 +81,530 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeGetEngineBanner(
             (aaudioSupported ? " · AAudio" : " · OpenSL ES");
     return env->NewStringUTF(banner.c_str());
 }
+
+JNIEXPORT jboolean JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeInitEngine(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto& driver = ensureDriverLocked();
+    return driver.initStream() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeShutdownEngine(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    gSoundscapes.clear();
+    gIntervalNodes.clear();
+    gLoopingNodes.clear();
+    gFilterNodes.clear();
+    gStaged.reset();
+    if (gDriver) {
+        gDriver->shutdown();
+        gDriver.reset();
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeStartPlayback(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto& driver = ensureDriverLocked();
+    return driver.startPlayback() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativePausePlayback(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->pausePlayback();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativePauseHardwareStream(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->pauseHardwareStream();
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeRegisterClip(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jKey,
+        jshortArray jSamples,
+        jint sampleRateHz,
+        jint channels) {
+    if (!jSamples || sampleRateHz <= 0 || (channels != 1 && channels != 2)) return;
+    const std::string key = jstringToStd(env, jKey);
+    const jsize len = env->GetArrayLength(jSamples);
+    if (len <= 0) return;
+
+    auto clip = std::make_shared<dissolve::dsp::PcmClip>();
+    clip->key = key;
+    clip->sampleRateHz = sampleRateHz;
+    clip->channels = channels;
+    clip->frameCount = len / channels;
+    clip->samples.resize(static_cast<size_t>(len));
+    env->GetShortArrayRegion(jSamples, 0, len, clip->samples.data());
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    ensureDriverLocked().engine().registerClip(std::move(clip));
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetMasterVolume(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jfloat volume) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->engine().setMasterVolume(volume);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetSleepTimerGain(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jfloat gain) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->engine().setSleepTimerGain(gain);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeBeginSceneUpdate(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    ensureDriverLocked();
+    gStaged = std::make_unique<StagedScene>();
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddSoundscape(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jId,
+        jstring jName,
+        jfloat volume,
+        jboolean effectiveMuted) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (!gStaged) return;
+    const std::string id = jstringToStd(env, jId);
+    const std::string name = jstringToStd(env, jName);
+
+    auto sc = std::make_shared<dissolve::dsp::SoundscapeNode>(id, name);
+    sc->setMixState(volume, effectiveMuted == JNI_TRUE);
+    gStaged->soundscapes.push_back(sc);
+    gStaged->soundscapeMap[id] = sc;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jNodeId,
+        jstring jSoundSetId,
+        jobjectArray jClipKeys,
+        jfloat volume,
+        jfloat intervalMinSec,
+        jfloat intervalMaxSec,
+        jfloat pitchMin,
+        jfloat pitchMax,
+        jfloat panMin,
+        jfloat panMax,
+        jboolean active,
+        jboolean effectiveMuted) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string nodeId = jstringToStd(env, jNodeId);
+    const std::string setId = jstringToStd(env, jSoundSetId);
+    const auto keys = jstringArrayToVec(env, jClipKeys);
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::IntervalSourceNode> node;
+    auto existing = gIntervalNodes.find(nodeId);
+    if (existing != gIntervalNodes.end() && existing->second->soundSetId() == setId) {
+        node = existing->second;
+    } else {
+        auto clips = ensureDriverLocked().engine().resolveClips(keys);
+        node = std::make_shared<dissolve::dsp::IntervalSourceNode>(nodeId, setId, std::move(clips));
+    }
+    node->setParameters(
+            volume, intervalMinSec, intervalMaxSec,
+            pitchMin, pitchMax, panMin, panMax,
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+
+    sc->intervalSources_.push_back(node);
+    gStaged->intervalMap[nodeId] = node;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jNodeId,
+        jstring jSoundSetId,
+        jobjectArray jClipKeys,
+        jfloat volume,
+        jfloat pitch,
+        jboolean active,
+        jboolean effectiveMuted) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string nodeId = jstringToStd(env, jNodeId);
+    const std::string setId = jstringToStd(env, jSoundSetId);
+    const auto keys = jstringArrayToVec(env, jClipKeys);
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::LoopingSourceNode> node;
+    auto existing = gLoopingNodes.find(nodeId);
+    if (existing != gLoopingNodes.end() && existing->second->soundSetId() == setId) {
+        node = existing->second;
+    } else {
+        auto clips = ensureDriverLocked().engine().resolveClips(keys);
+        node = std::make_shared<dissolve::dsp::LoopingSourceNode>(nodeId, setId, std::move(clips));
+    }
+    node->setParameters(volume, pitch, active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+
+    sc->loopingSources_.push_back(node);
+    gStaged->loopingMap[nodeId] = node;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddBiquadFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jboolean isHighpass,
+        jfloat cutoffHz,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    const bool highpass = (isHighpass == JNI_TRUE);
+    const std::string typeName = highpass ? "HighpassFilter" : "LowpassFilter";
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::BiquadFilter> dsp;
+    auto existing = gFilterNodes.find(filterId);
+    if (existing != gFilterNodes.end()) {
+        dsp = std::dynamic_pointer_cast<dissolve::dsp::BiquadFilter>(existing->second);
+    }
+    if (!dsp) {
+        dsp = std::make_shared<dissolve::dsp::BiquadFilter>(
+                highpass ? dissolve::dsp::BiquadFilter::Mode::Highpass
+                         : dissolve::dsp::BiquadFilter::Mode::Lowpass,
+                cutoffHz);
+    }
+    dsp->setCutoffHz(cutoffHz);
+    dsp->setActive(active == JNI_TRUE);
+
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, typeName, dsp});
+    gStaged->filterMap[filterId] = dsp;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddStereoWidthFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jfloat width,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::StereoWidthFilter> dsp;
+    auto existing = gFilterNodes.find(filterId);
+    if (existing != gFilterNodes.end()) {
+        dsp = std::dynamic_pointer_cast<dissolve::dsp::StereoWidthFilter>(existing->second);
+    }
+    if (!dsp) {
+        dsp = std::make_shared<dissolve::dsp::StereoWidthFilter>(width);
+    }
+    dsp->setWidth(width);
+    dsp->setActive(active == JNI_TRUE);
+
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, "StereoWidthFilter", dsp});
+    gStaged->filterMap[filterId] = dsp;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddDelayFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jfloat leftDelayMs,
+        jfloat rightDelayMs,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::DelayFilter> dsp;
+    auto existing = gFilterNodes.find(filterId);
+    if (existing != gFilterNodes.end()) {
+        dsp = std::dynamic_pointer_cast<dissolve::dsp::DelayFilter>(existing->second);
+    }
+    if (!dsp) {
+        dsp = std::make_shared<dissolve::dsp::DelayFilter>(leftDelayMs, rightDelayMs);
+    }
+    dsp->setDelaysMs(leftDelayMs, rightDelayMs);
+    dsp->setActive(active == JNI_TRUE);
+
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, "DelayFilter", dsp});
+    gStaged->filterMap[filterId] = dsp;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddReverbFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jfloat timeSec,
+        jfloat decayRate,
+        jfloat dryMix,
+        jfloat wetMix,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::PartitionedReverbFilter> dsp;
+    bool irChanged = false;
+    auto existing = gFilterNodes.find(filterId);
+    if (existing != gFilterNodes.end()) {
+        dsp = std::dynamic_pointer_cast<dissolve::dsp::PartitionedReverbFilter>(existing->second);
+    }
+    if (!dsp) {
+        dsp = std::make_shared<dissolve::dsp::PartitionedReverbFilter>(timeSec, decayRate, dryMix, wetMix);
+    } else if (std::abs(dsp->timeSec() - timeSec) > 1e-3f || std::abs(dsp->decayRate() - decayRate) > 1e-3f) {
+        irChanged = true;
+    }
+    dsp->setMix(dryMix, wetMix);
+    dsp->setActive(active == JNI_TRUE);
+
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, "ReverbFilter", dsp});
+    gStaged->filterMap[filterId] = dsp;
+    gStaged->reverbTargets.emplace_back(filterId, dsp);
+    if (irChanged) {
+        ensureDriverLocked().scheduleReverbRebuild(filterId, timeSec, decayRate);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeCommitSceneUpdate(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (!gStaged) return;
+    auto& driver = ensureDriverLocked();
+
+    driver.clearReverbTargets();
+    for (const auto& pair : gStaged->reverbTargets) {
+        driver.registerReverbTarget(pair.first, pair.second);
+    }
+
+    driver.engine().replaceSoundscapes(std::move(gStaged->soundscapes));
+    gSoundscapes = std::move(gStaged->soundscapeMap);
+    gIntervalNodes = std::move(gStaged->intervalMap);
+    gLoopingNodes = std::move(gStaged->loopingMap);
+    gFilterNodes = std::move(gStaged->filterMap);
+    gStaged.reset();
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateSoundscapeMix(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jfloat volume,
+        jboolean effectiveMuted) {
+    const std::string id = jstringToStd(env, jSoundscapeId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gSoundscapes.find(id);
+    if (it != gSoundscapes.end()) {
+        it->second->setMixState(volume, effectiveMuted == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateIntervalNode(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jNodeId,
+        jfloat volume,
+        jfloat intervalMinSec,
+        jfloat intervalMaxSec,
+        jfloat pitchMin,
+        jfloat pitchMax,
+        jfloat panMin,
+        jfloat panMax,
+        jboolean active,
+        jboolean effectiveMuted) {
+    const std::string id = jstringToStd(env, jNodeId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gIntervalNodes.find(id);
+    if (it != gIntervalNodes.end()) {
+        it->second->setParameters(
+                volume, intervalMinSec, intervalMaxSec,
+                pitchMin, pitchMax, panMin, panMax,
+                active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateLoopingNode(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jNodeId,
+        jfloat volume,
+        jfloat pitch,
+        jboolean active,
+        jboolean effectiveMuted) {
+    const std::string id = jstringToStd(env, jNodeId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gLoopingNodes.find(id);
+    if (it != gLoopingNodes.end()) {
+        it->second->setParameters(volume, pitch, active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateBiquadFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jFilterId,
+        jfloat cutoffHz,
+        jboolean active) {
+    const std::string id = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gFilterNodes.find(id);
+    if (it != gFilterNodes.end()) {
+        if (auto f = std::dynamic_pointer_cast<dissolve::dsp::BiquadFilter>(it->second)) {
+            f->setCutoffHz(cutoffHz);
+            f->setActive(active == JNI_TRUE);
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateStereoWidthFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jFilterId,
+        jfloat width,
+        jboolean active) {
+    const std::string id = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gFilterNodes.find(id);
+    if (it != gFilterNodes.end()) {
+        if (auto f = std::dynamic_pointer_cast<dissolve::dsp::StereoWidthFilter>(it->second)) {
+            f->setWidth(width);
+            f->setActive(active == JNI_TRUE);
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateDelayFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jFilterId,
+        jfloat leftDelayMs,
+        jfloat rightDelayMs,
+        jboolean active) {
+    const std::string id = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gFilterNodes.find(id);
+    if (it != gFilterNodes.end()) {
+        if (auto f = std::dynamic_pointer_cast<dissolve::dsp::DelayFilter>(it->second)) {
+            f->setDelaysMs(leftDelayMs, rightDelayMs);
+            f->setActive(active == JNI_TRUE);
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateReverbFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jFilterId,
+        jfloat timeSec,
+        jfloat decayRate,
+        jfloat dryMix,
+        jfloat wetMix,
+        jboolean active) {
+    const std::string id = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gFilterNodes.find(id);
+    if (it != gFilterNodes.end()) {
+        if (auto f = std::dynamic_pointer_cast<dissolve::dsp::PartitionedReverbFilter>(it->second)) {
+            f->setMix(dryMix, wetMix);
+            f->setActive(active == JNI_TRUE);
+            if (std::abs(f->timeSec() - timeSec) > 1e-3f || std::abs(f->decayRate() - decayRate) > 1e-3f) {
+                ensureDriverLocked().scheduleReverbRebuild(id, timeSec, decayRate);
+            }
+        }
+    }
+}
+
+JNIEXPORT jint JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeGetStreamSampleRate(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    return gDriver ? gDriver->getStreamSampleRate() : 48000;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeGetActiveVoiceCount(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    return gDriver ? gDriver->engine().totalActiveVoices() : 0;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeGetXRunCount(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    return gDriver ? gDriver->getXRunCount() : 0;
+}
+
+}  // extern "C"
