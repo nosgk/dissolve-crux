@@ -2,9 +2,24 @@
 <resources>
     <string name="app_name">Dissolve</string>
     <string name="subtitle_offline_engine">100% Offline Native Soundscape Engine</string>
-    <string name="milestone_status_title">Project Skeleton &amp; Offline Assets Ready</string>
-    <string name="milestone_status_summary">Loaded %1$d sound sets, %2$d seamless Ogg assets, and %3$d default soundscapes (%4$s).</string>
+    <string name="notification_channel_name">Offline Soundscape Playback</string>
+    <string name="notification_artist">Dissolve · Offline Native DSP</string>
+    <string name="preset_default_name">Default Deep Immersion</string>
+    <string name="preset_gentle_breathing_name">Gentle Breathing &amp; Heartbeat</string>
+    <string name="preset_deep_rumble_name">Deep Low-End Resonance</string>
+    <string name="action_play">Play Soundscape</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_prev_preset">Prev Preset</string>
+    <string name="action_next_preset">Next Preset</string>
+    <string name="master_volume_label">Master Volume: %1$d%%</string>
+    <string name="sleep_timer_title">Sleep Timer (30s Fade)</string>
+    <string name="sleep_timer_off">Off</string>
+    <string name="sleep_timer_minutes">%1$d min</string>
+    <string name="sleep_timer_remaining">%1$02d:%2$02d left</string>
+    <string name="sleep_timer_fading">Smooth 30s fade-out active…</string>
     <string name="native_engine_label">Native Engine: %1$s</string>
-    <string name="soundpack_label">Active SoundPack: %1$s (v%2$s)</string>
-    <string name="offline_badge">No Network Permission · Local DSP</string>
+    <string name="soundpack_summary">Loaded %1$d sets · %2$d Ogg clips · %3$d soundscapes</string>
+    <string name="offline_badge">Zero Network · Lock-Screen Alive · Auto-Pause on Unplug</string>
+    <string name="service_connecting">Connecting to local audio service…</string>
+    <string name="milestone_next_note">Milestone 3 background &amp; MediaSession build; full multi-track mixer UI &amp; preset manager arrive in Milestone 4.</string>
 </resources>

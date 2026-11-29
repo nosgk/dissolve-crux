@@ -2,9 +2,24 @@
 <resources>
     <string name="app_name">溶响 · Dissolve</string>
     <string name="subtitle_offline_engine">100% 离线原生声景引擎</string>
-    <string name="milestone_status_title">工程骨架与离线资产已就绪</string>
-    <string name="milestone_status_summary">已内置 %1$d 组声景分类、%2$d 个无缝 Ogg 音源与 %3$d 套默认声景预设（%4$s）。</string>
+    <string name="notification_channel_name">离线声景播放</string>
+    <string name="notification_artist">Dissolve · 离线原生引擎</string>
+    <string name="preset_default_name">默认深度沉浸</string>
+    <string name="preset_gentle_breathing_name">轻柔呼吸与心跳</string>
+    <string name="preset_deep_rumble_name">深海低频共鸣</string>
+    <string name="action_play">开始播放</string>
+    <string name="action_pause">暂停播放</string>
+    <string name="action_prev_preset">上一预设</string>
+    <string name="action_next_preset">下一预设</string>
+    <string name="master_volume_label">主音量：%1$d%%</string>
+    <string name="sleep_timer_title">睡眠定时渐弱</string>
+    <string name="sleep_timer_off">关闭</string>
+    <string name="sleep_timer_minutes">%1$d 分钟</string>
+    <string name="sleep_timer_remaining">剩余 %1$02d:%2$02d</string>
+    <string name="sleep_timer_fading">最后 30 秒平滑淡出中…</string>
     <string name="native_engine_label">原生音频内核：%1$s</string>
-    <string name="soundpack_label">当前音源包：%1$s（v%2$s）</string>
-    <string name="offline_badge">零网络权限 · 完全本地运算</string>
+    <string name="soundpack_summary">已加载 %1$d 组分类 · %2$d 个 Ogg 音源 · %3$d 个声景层</string>
+    <string name="offline_badge">零网络权限 · 锁屏后台保活 · 拔耳机自动暂停</string>
+    <string name="service_connecting">正在连接本地音频服务…</string>
+    <string name="milestone_next_note">当前为 Milestone 3 后台保活与系统媒体控制验证版；多轨调音台、滤波器细调与预设管理将于 Milestone 4 上线。</string>
 </resources>
