@@ -1,0 +1,35 @@
+# Local development docs, plans & raw reverse-engineering artifacts (NEVER commit)
+docs/
+plan/
+plans/
+*PLAN*.md
+*plan*.md
+*.pdf
+*.doc
+*.docx
+raw_assets/
+scripts/
+.cookie*
+
+# Android / Gradle / NDK / IDE
+.gradle/
+build/
+**/build/
+dist/
+.cxx/
+**/.cxx/
+local.properties
+.idea/
+*.iml
+*.hprof
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">溶响 · Dissolve</string>
+    <string name="subtitle_offline_engine">100% 离线原生声景引擎</string>
+    <string name="milestone_status_title">工程骨架与离线资产已就绪</string>
+    <string name="milestone_status_summary">已内置 %1$d 组声景分类、%2$d 个无缝 Ogg 音源与 %3$d 套默认声景预设（%4$s）。</string>
+    <string name="native_engine_label">原生音频内核：%1$s</string>
+    <string name="soundpack_label">当前音源包：%1$s（v%2$s）</string>
+    <string name="offline_badge">零网络权限 · 完全本地运算</string>
+</resources>

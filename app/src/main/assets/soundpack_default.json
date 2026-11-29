@@ -1,0 +1,899 @@
+{
+  "packId": "builtin-dissolve-v1",
+  "packNameZh": "Dissolve 原生离线音源库",
+  "packNameEn": "Dissolve Built-in SoundPack",
+  "version": "1.0.0",
+  "sourceOrigin": "bundled_assets",
+  "soundSets": [
+    {
+      "id": "Gurgles",
+      "nameZh": "咕噜肠鸣",
+      "nameEn": "Gurgles",
+      "sourceType": "IntervalSource",
+      "defaults": {
+        "volume": 1.0,
+        "intervalMinSec": 4.0,
+        "intervalMaxSec": 6.0,
+        "pitchMin": 0.9,
+        "pitchMax": 1.1,
+        "panMin": -0.7,
+        "panMax": 0.7
+      },
+      "clips": [
+        {
+          "key": "gurgles/gurgle (1)",
+          "assetPath": "audio/gurgles/gurgle (1).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.989342,
+          "sizeBytes": 43798
+        },
+        {
+          "key": "gurgles/gurgle (2)",
+          "assetPath": "audio/gurgles/gurgle (2).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.923333,
+          "sizeBytes": 35220
+        },
+        {
+          "key": "gurgles/gurgle (3)",
+          "assetPath": "audio/gurgles/gurgle (3).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 3.354762,
+          "sizeBytes": 71176
+        },
+        {
+          "key": "gurgles/gurgle (4)",
+          "assetPath": "audio/gurgles/gurgle (4).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.205873,
+          "sizeBytes": 139272
+        },
+        {
+          "key": "gurgles/gurgle (5)",
+          "assetPath": "audio/gurgles/gurgle (5).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.371474,
+          "sizeBytes": 36841
+        },
+        {
+          "key": "gurgles/gurgle (6)",
+          "assetPath": "audio/gurgles/gurgle (6).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 7.808798,
+          "sizeBytes": 110538
+        },
+        {
+          "key": "gurgles/gurgle (7)",
+          "assetPath": "audio/gurgles/gurgle (7).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.385011,
+          "sizeBytes": 23283
+        },
+        {
+          "key": "gurgles/gurgle (8)",
+          "assetPath": "audio/gurgles/gurgle (8).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.066644,
+          "sizeBytes": 20813
+        },
+        {
+          "key": "gurgles/gurgle (9)",
+          "assetPath": "audio/gurgles/gurgle (9).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.460181,
+          "sizeBytes": 23520
+        },
+        {
+          "key": "gurgles/gurgle (10)",
+          "assetPath": "audio/gurgles/gurgle (10).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 5.58839,
+          "sizeBytes": 86792
+        },
+        {
+          "key": "gurgles/gurgle (11)",
+          "assetPath": "audio/gurgles/gurgle (11).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 7.86898,
+          "sizeBytes": 114425
+        },
+        {
+          "key": "gurgles/gurgle (12)",
+          "assetPath": "audio/gurgles/gurgle (12).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.082789,
+          "sizeBytes": 34352
+        },
+        {
+          "key": "gurgles/gurgle (13)",
+          "assetPath": "audio/gurgles/gurgle (13).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.262653,
+          "sizeBytes": 22501
+        },
+        {
+          "key": "gurgles/gurgle (14)",
+          "assetPath": "audio/gurgles/gurgle (14).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 0.416531,
+          "sizeBytes": 8763
+        },
+        {
+          "key": "gurgles/gurgle (15)",
+          "assetPath": "audio/gurgles/gurgle (15).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.59805,
+          "sizeBytes": 37195
+        },
+        {
+          "key": "gurgles/gurgle (16)",
+          "assetPath": "audio/gurgles/gurgle (16).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.843016,
+          "sizeBytes": 28025
+        },
+        {
+          "key": "gurgles/gurgle (17)",
+          "assetPath": "audio/gurgles/gurgle (17).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 6.891837,
+          "sizeBytes": 102297
+        },
+        {
+          "key": "gurgles/gurgle (18)",
+          "assetPath": "audio/gurgles/gurgle (18).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 4.082063,
+          "sizeBytes": 86243
+        },
+        {
+          "key": "gurgles/gurgle (19)",
+          "assetPath": "audio/gurgles/gurgle (19).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 26.795057,
+          "sizeBytes": 362766
+        },
+        {
+          "key": "gurgles/gurgle (20)",
+          "assetPath": "audio/gurgles/gurgle (20).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 0.941859,
+          "sizeBytes": 19268
+        },
+        {
+          "key": "gurgles/gurgle (21)",
+          "assetPath": "audio/gurgles/gurgle (21).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.360091,
+          "sizeBytes": 39596
+        }
+      ]
+    },
+    {
+      "id": "Burps",
+      "nameZh": "饱嗝排气",
+      "nameEn": "Burps",
+      "sourceType": "IntervalSource",
+      "defaults": {
+        "volume": 1.0,
+        "intervalMinSec": 15.0,
+        "intervalMaxSec": 45.0,
+        "pitchMin": 0.7,
+        "pitchMax": 1.1,
+        "panMin": -0.1,
+        "panMax": 0.1
+      },
+      "clips": [
+        {
+          "key": "belch (1)",
+          "assetPath": "audio/belch (1).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 11.115374,
+          "sizeBytes": 111664
+        },
+        {
+          "key": "belch (2)",
+          "assetPath": "audio/belch (2).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 9.878073,
+          "sizeBytes": 101056
+        },
+        {
+          "key": "belch (3)",
+          "assetPath": "audio/belch (3).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.390136,
+          "sizeBytes": 74018
+        },
+        {
+          "key": "belch (4)",
+          "assetPath": "audio/belch (4).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.202585,
+          "sizeBytes": 64020
+        },
+        {
+          "key": "belch (5)",
+          "assetPath": "audio/belch (5).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 9.373469,
+          "sizeBytes": 74535
+        },
+        {
+          "key": "belch (6)",
+          "assetPath": "audio/belch (6).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 11.120726,
+          "sizeBytes": 101174
+        },
+        {
+          "key": "belch (7)",
+          "assetPath": "audio/belch (7).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.561565,
+          "sizeBytes": 104667
+        },
+        {
+          "key": "belch (8)",
+          "assetPath": "audio/belch (8).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 9.92415,
+          "sizeBytes": 85117
+        },
+        {
+          "key": "belch (9)",
+          "assetPath": "audio/belch (9).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 9.016054,
+          "sizeBytes": 67899
+        },
+        {
+          "key": "belch (10)",
+          "assetPath": "audio/belch (10).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 9.375147,
+          "sizeBytes": 71568
+        },
+        {
+          "key": "belch (11)",
+          "assetPath": "audio/belch (11).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 11.169297,
+          "sizeBytes": 144433
+        },
+        {
+          "key": "belch (12)",
+          "assetPath": "audio/belch (12).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.238095,
+          "sizeBytes": 105222
+        },
+        {
+          "key": "belch (13)",
+          "assetPath": "audio/belch (13).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 11.599433,
+          "sizeBytes": 85350
+        },
+        {
+          "key": "belch (14)",
+          "assetPath": "audio/belch (14).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.913333,
+          "sizeBytes": 96405
+        },
+        {
+          "key": "belch (15)",
+          "assetPath": "audio/belch (15).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.19102,
+          "sizeBytes": 98411
+        },
+        {
+          "key": "belch (16)",
+          "assetPath": "audio/belch (16).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 10.615714,
+          "sizeBytes": 116286
+        }
+      ]
+    },
+    {
+      "id": "Guts",
+      "nameZh": "脏器蠕动",
+      "nameEn": "Guts",
+      "sourceType": "IntervalSource",
+      "defaults": {
+        "volume": 1.0,
+        "intervalMinSec": 7.0,
+        "intervalMaxSec": 15.0,
+        "pitchMin": 0.7,
+        "pitchMax": 1.1,
+        "panMin": -0.5,
+        "panMax": 0.5
+      },
+      "clips": [
+        {
+          "key": "stomach-churn",
+          "assetPath": "audio/stomach-churn.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 5.0,
+          "sizeBytes": 249950
+        },
+        {
+          "key": "intestines-to-bowels",
+          "assetPath": "audio/intestines-to-bowels.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 3.0,
+          "sizeBytes": 192147
+        },
+        {
+          "key": "intestines-to-stomach",
+          "assetPath": "audio/intestines-to-stomach.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 3.0,
+          "sizeBytes": 204429
+        },
+        {
+          "key": "intestines-to-stomach-forced",
+          "assetPath": "audio/intestines-to-stomach-forced.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 5.0,
+          "sizeBytes": 344218
+        }
+      ]
+    },
+    {
+      "id": "Swallows",
+      "nameZh": "吞咽声",
+      "nameEn": "Swallows",
+      "sourceType": "IntervalSource",
+      "defaults": {
+        "volume": 1.0,
+        "intervalMinSec": 7.0,
+        "intervalMaxSec": 15.0,
+        "pitchMin": 0.4,
+        "pitchMax": 0.5,
+        "panMin": -0.05,
+        "panMax": 0.05
+      },
+      "clips": [
+        {
+          "key": "swallows/swallow (1)",
+          "assetPath": "audio/swallows/swallow (1).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.834218,
+          "sizeBytes": 17642
+        },
+        {
+          "key": "swallows/swallow (2)",
+          "assetPath": "audio/swallows/swallow (2).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.669592,
+          "sizeBytes": 17066
+        },
+        {
+          "key": "swallows/swallow (3)",
+          "assetPath": "audio/swallows/swallow (3).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.825737,
+          "sizeBytes": 18769
+        },
+        {
+          "key": "swallows/swallow (4)",
+          "assetPath": "audio/swallows/swallow (4).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.900748,
+          "sizeBytes": 19305
+        },
+        {
+          "key": "swallows/swallow (5)",
+          "assetPath": "audio/swallows/swallow (5).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.623878,
+          "sizeBytes": 13091
+        },
+        {
+          "key": "swallows/swallow (6)",
+          "assetPath": "audio/swallows/swallow (6).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.702993,
+          "sizeBytes": 13949
+        },
+        {
+          "key": "swallows/swallow (7)",
+          "assetPath": "audio/swallows/swallow (7).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.771134,
+          "sizeBytes": 17232
+        },
+        {
+          "key": "swallows/swallow (8)",
+          "assetPath": "audio/swallows/swallow (8).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 1.346531,
+          "sizeBytes": 24204
+        },
+        {
+          "key": "swallows/swallow (9)",
+          "assetPath": "audio/swallows/swallow (9).ogg",
+          "channels": 1,
+          "sampleRateHz": 44100,
+          "durationSec": 0.788345,
+          "sizeBytes": 18808
+        }
+      ]
+    },
+    {
+      "id": "Squishes",
+      "nameZh": "湿滑挤压（点触）",
+      "nameEn": "Squishes",
+      "sourceType": "IntervalSource",
+      "defaults": {
+        "volume": 0.4,
+        "intervalMinSec": 4.0,
+        "intervalMaxSec": 7.0,
+        "pitchMin": 0.4,
+        "pitchMax": 0.6,
+        "panMin": -0.75,
+        "panMax": 0.75
+      },
+      "clips": [
+        {
+          "key": "squishes/squish (1)",
+          "assetPath": "audio/squishes/squish (1).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 3.287166,
+          "sizeBytes": 170105
+        },
+        {
+          "key": "squishes/squish (2)",
+          "assetPath": "audio/squishes/squish (2).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 8.795941,
+          "sizeBytes": 511543
+        },
+        {
+          "key": "squishes/squish (3)",
+          "assetPath": "audio/squishes/squish (3).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.27424,
+          "sizeBytes": 119474
+        },
+        {
+          "key": "squishes/squish (4)",
+          "assetPath": "audio/squishes/squish (4).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.678413,
+          "sizeBytes": 149276
+        },
+        {
+          "key": "squishes/squish (5)",
+          "assetPath": "audio/squishes/squish (5).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.812517,
+          "sizeBytes": 100632
+        },
+        {
+          "key": "squishes/squish (6)",
+          "assetPath": "audio/squishes/squish (6).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.689955,
+          "sizeBytes": 139564
+        },
+        {
+          "key": "squishes/squish (7)",
+          "assetPath": "audio/squishes/squish (7).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.524376,
+          "sizeBytes": 124757
+        },
+        {
+          "key": "squishes/squish (8)",
+          "assetPath": "audio/squishes/squish (8).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.215873,
+          "sizeBytes": 115131
+        },
+        {
+          "key": "squishes/squish (9)",
+          "assetPath": "audio/squishes/squish (9).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.79093,
+          "sizeBytes": 139703
+        },
+        {
+          "key": "squishes/squish (10)",
+          "assetPath": "audio/squishes/squish (10).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.652426,
+          "sizeBytes": 86487
+        },
+        {
+          "key": "squishes/squish (11)",
+          "assetPath": "audio/squishes/squish (11).ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 1.579592,
+          "sizeBytes": 85779
+        }
+      ]
+    },
+    {
+      "id": "Squishing",
+      "nameZh": "持续湿滑揉压",
+      "nameEn": "Squishing",
+      "sourceType": "LoopingSource",
+      "defaults": {
+        "volume": 1.0,
+        "pitch": 1.0
+      },
+      "clips": [
+        {
+          "key": "squishing",
+          "assetPath": "audio/squishing.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 7.894172,
+          "sizeBytes": 435013
+        }
+      ]
+    },
+    {
+      "id": "Heartbeat",
+      "nameZh": "心跳声",
+      "nameEn": "Heartbeat",
+      "sourceType": "LoopingSource",
+      "defaults": {
+        "volume": 1.0,
+        "pitch": 1.0
+      },
+      "clips": [
+        {
+          "key": "heartbeat",
+          "assetPath": "audio/heartbeat.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 6.0,
+          "sizeBytes": 98522
+        }
+      ]
+    },
+    {
+      "id": "Breathing",
+      "nameZh": "呼吸声",
+      "nameEn": "Breathing",
+      "sourceType": "LoopingSource",
+      "defaults": {
+        "volume": 1.0,
+        "pitch": 1.0
+      },
+      "clips": [
+        {
+          "key": "breaths",
+          "assetPath": "audio/breaths.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 14.67839,
+          "sizeBytes": 131212
+        }
+      ]
+    },
+    {
+      "id": "Rumble",
+      "nameZh": "低频共鸣",
+      "nameEn": "Rumble",
+      "sourceType": "LoopingSource",
+      "defaults": {
+        "volume": 1.0,
+        "pitch": 1.0
+      },
+      "clips": [
+        {
+          "key": "rumble/rumble",
+          "assetPath": "audio/rumble/rumble.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 2.6,
+          "sizeBytes": 28858
+        }
+      ]
+    },
+    {
+      "id": "Burbling",
+      "nameZh": "气泡翻滚",
+      "nameEn": "Burbling",
+      "sourceType": "LoopingSource",
+      "defaults": {
+        "volume": 1.0,
+        "pitch": 1.0
+      },
+      "clips": [
+        {
+          "key": "burbling/burbling",
+          "assetPath": "audio/burbling/burbling.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 18.0,
+          "sizeBytes": 475297
+        }
+      ]
+    },
+    {
+      "id": "Purring",
+      "nameZh": "呼噜震动",
+      "nameEn": "Purring",
+      "sourceType": "LoopingSource",
+      "defaults": {
+        "volume": 1.0,
+        "pitch": 1.0
+      },
+      "clips": [
+        {
+          "key": "purring/purring",
+          "assetPath": "audio/purring/purring.ogg",
+          "channels": 2,
+          "sampleRateHz": 44100,
+          "durationSec": 4.391882,
+          "sizeBytes": 134168
+        }
+      ]
+    }
+  ],
+  "defaultSoundscapes": [
+    {
+      "name": "Soundscape",
+      "nameZh": "主腔体混响层",
+      "sources": [
+        {
+          "soundSet": {
+            "name": "Rumble"
+          },
+          "volume": 1.0,
+          "pitch": 0.8235910172675731,
+          "kind": "source",
+          "name": "Rumble",
+          "type": "LoopingSource"
+        },
+        {
+          "soundSet": {
+            "name": "Guts"
+          },
+          "volume": 0.61,
+          "interval": [
+            7.0,
+            15.0
+          ],
+          "pitch": [
+            0.7,
+            1.1
+          ],
+          "panning": [
+            -0.5,
+            0.5
+          ],
+          "kind": "source",
+          "name": "Guts",
+          "type": "IntervalSource"
+        },
+        {
+          "soundSet": {
+            "name": "Squishing"
+          },
+          "volume": 0.71,
+          "pitch": 0.7900413118633771,
+          "kind": "source",
+          "name": "Squishing",
+          "type": "LoopingSource"
+        },
+        {
+          "soundSet": {
+            "name": "Gurgles"
+          },
+          "volume": 1.0,
+          "interval": [
+            0.63287829698514,
+            2.4622888266898326
+          ],
+          "pitch": [
+            0.9,
+            1.1
+          ],
+          "panning": [
+            -0.7,
+            0.7
+          ],
+          "kind": "source",
+          "name": "Gurgles",
+          "type": "IntervalSource"
+        },
+        {
+          "soundSet": {
+            "name": "Gurgles"
+          },
+          "volume": 1.0,
+          "interval": [
+            4.0,
+            12.90626814755402
+          ],
+          "pitch": [
+            0.47302882336279795,
+            0.6070974421975235
+          ],
+          "panning": [
+            -0.7,
+            0.7
+          ],
+          "kind": "source",
+          "name": "Gurgles",
+          "type": "IntervalSource"
+        },
+        {
+          "soundSet": {
+            "name": "Burbling"
+          },
+          "volume": 1.0,
+          "pitch": 1.0,
+          "kind": "source",
+          "name": "Burbling",
+          "type": "LoopingSource"
+        },
+        {
+          "soundSet": {
+            "name": "Burbling"
+          },
+          "volume": 1.0,
+          "pitch": 0.4931163522466796,
+          "kind": "source",
+          "name": "Burbling",
+          "type": "LoopingSource"
+        }
+      ],
+      "filters": [
+        {
+          "time": 0.47302882336279795,
+          "decay": 1.0,
+          "dry": 1.0,
+          "wet": 0.32,
+          "kind": "filter",
+          "name": "Reverb Filter",
+          "type": "ReverbFilter"
+        }
+      ]
+    },
+    {
+      "name": "Soundscape",
+      "nameZh": "呼吸低通声场层",
+      "sources": [
+        {
+          "soundSet": {
+            "name": "Breathing"
+          },
+          "volume": 0.43,
+          "pitch": 0.8010698775896221,
+          "kind": "source",
+          "name": "Breathing",
+          "type": "LoopingSource"
+        }
+      ],
+      "filters": [
+        {
+          "cutoff": 714.1087571714078,
+          "kind": "filter",
+          "name": "Lowpass Filter",
+          "type": "LowpassFilter"
+        },
+        {
+          "leftDelay": 1.0,
+          "rightDelay": 24.420147343368953,
+          "kind": "filter",
+          "name": "Delay Filter",
+          "type": "DelayFilter"
+        }
+      ]
+    },
+    {
+      "name": "Soundscape",
+      "nameZh": "心跳空间延迟层",
+      "sources": [
+        {
+          "soundSet": {
+            "name": "Heartbeat"
+          },
+          "volume": 1.0,
+          "pitch": 1.0,
+          "kind": "source",
+          "name": "Heartbeat",
+          "type": "LoopingSource"
+        },
+        {
+          "soundSet": {
+            "name": "Squishing"
+          },
+          "volume": 0.46,
+          "pitch": 1.0,
+          "kind": "source",
+          "name": "Squishing",
+          "type": "LoopingSource"
+        }
+      ],
+      "filters": [
+        {
+          "leftDelay": 5.5021672725589745,
+          "rightDelay": 1.0,
+          "kind": "filter",
+          "name": "Delay Filter",
+          "type": "DelayFilter"
+        },
+        {
+          "time": 1.0,
+          "decay": 1.0,
+          "dry": 1.0,
+          "wet": 0.5,
+          "kind": "filter",
+          "name": "Reverb Filter",
+          "type": "ReverbFilter"
+        }
+      ]
+    }
+  ]
+}

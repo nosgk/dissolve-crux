@@ -1,0 +1,12 @@
+* text=auto eol=lf
+
+*.ogg binary
+*.mp3 binary
+*.wav binary
+*.png binary
+*.webp binary
+*.ico binary
+*.jar binary
+*.so binary
+
+*.bat text eol=crlf

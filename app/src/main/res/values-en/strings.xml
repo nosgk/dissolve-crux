@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Dissolve</string>
+    <string name="subtitle_offline_engine">100% Offline Native Soundscape Engine</string>
+    <string name="milestone_status_title">Project Skeleton &amp; Offline Assets Ready</string>
+    <string name="milestone_status_summary">Loaded %1$d sound sets, %2$d seamless Ogg assets, and %3$d default soundscapes (%4$s).</string>
+    <string name="native_engine_label">Native Engine: %1$s</string>
+    <string name="soundpack_label">Active SoundPack: %1$s (v%2$s)</string>
+    <string name="offline_badge">No Network Permission · Local DSP</string>
+</resources>
