@@ -44,8 +44,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -231,11 +229,11 @@ private fun SingleNumberEditDialog(
     }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.edit_value_title, label)) },
+        title = { Text(tr(R.string.edit_value_title, label)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(
+                    text = tr(
                         R.string.edit_value_range,
                         formatPlain(minDisplay),
                         formatPlain(maxDisplay),
@@ -255,12 +253,12 @@ private fun SingleNumberEditDialog(
             TextButton(onClick = {
                 text.toFloatOrNull()?.let { onConfirm(it.coerceIn(minDisplay, maxDisplay)) }
             }) {
-                Text(stringResource(R.string.action_confirm))
+                Text(tr(R.string.action_confirm))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(tr(R.string.action_cancel))
             }
         },
     )
@@ -280,11 +278,11 @@ private fun RangeNumberEditDialog(
     var highText by remember { mutableStateOf(formatPlain(initialHigh)) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.edit_value_title, label)) },
+        title = { Text(tr(R.string.edit_value_title, label)) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = stringResource(
+                    text = tr(
                         R.string.edit_value_range,
                         formatPlain(minDisplay),
                         formatPlain(maxDisplay),
@@ -320,12 +318,12 @@ private fun RangeNumberEditDialog(
                     onConfirm(cLo, cHi)
                 }
             }) {
-                Text(stringResource(R.string.action_confirm))
+                Text(tr(R.string.action_confirm))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(stringResource(R.string.action_cancel))
+                Text(tr(R.string.action_cancel))
             }
         },
     )
@@ -346,13 +344,13 @@ fun SourceTrackCard(
     onReset: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val isZh = LocalContext.current.isChineseLocale()
+    val isZh = LocalAppContext.current.isChineseLocale()
     val title = soundSet?.displayTitle(isZh) ?: track.name
     val clipCount = soundSet?.clips?.size ?: 1
     val badgeText = if (track.isInterval) {
-        stringResource(R.string.badge_interval, clipCount)
+        tr(R.string.badge_interval, clipCount)
     } else {
-        stringResource(R.string.badge_loop)
+        tr(R.string.badge_loop)
     }
 
     Card(
@@ -402,7 +400,7 @@ fun SourceTrackCard(
                 FilterChip(
                     selected = track.muted,
                     onClick = { onUpdate(track.copy(muted = !track.muted)) },
-                    label = { Text(stringResource(R.string.mute_short)) },
+                    label = { Text(tr(R.string.mute_short)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.25f),
                         selectedLabelColor = MaterialTheme.colorScheme.error,
@@ -411,7 +409,7 @@ fun SourceTrackCard(
                 FilterChip(
                     selected = track.soloed,
                     onClick = { onUpdate(track.copy(soloed = !track.soloed)) },
-                    label = { Text(stringResource(R.string.solo_short)) },
+                    label = { Text(tr(R.string.solo_short)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),
                         selectedLabelColor = MaterialTheme.colorScheme.secondary,
@@ -424,7 +422,7 @@ fun SourceTrackCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Refresh,
-                        contentDescription = stringResource(R.string.action_reset),
+                        contentDescription = tr(R.string.action_reset),
                         modifier = Modifier.size(18.dp),
                     )
                 }
@@ -434,14 +432,14 @@ fun SourceTrackCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.action_delete),
+                        contentDescription = tr(R.string.action_delete),
                         modifier = Modifier.size(18.dp),
                     )
                 }
             }
 
             PrecisionSingleSlider(
-                label = stringResource(R.string.param_volume),
+                label = tr(R.string.param_volume),
                 formattedValue = ParamMapping.formatPercent(track.volume),
                 domainValue = track.volume,
                 domainMin = 0f,
@@ -454,7 +452,7 @@ fun SourceTrackCard(
 
             if (track.isInterval) {
                 PrecisionRangeSlider(
-                    label = stringResource(R.string.param_interval),
+                    label = tr(R.string.param_interval),
                     formattedRange = "${ParamMapping.formatIntervalSeconds(track.intervalMinSec)} - ${
                         ParamMapping.formatIntervalSeconds(track.intervalMaxSec)
                     }",
@@ -471,7 +469,7 @@ fun SourceTrackCard(
                 )
 
                 PrecisionRangeSlider(
-                    label = stringResource(R.string.param_pitch),
+                    label = tr(R.string.param_pitch),
                     formattedRange = "${ParamMapping.formatPitchPercent(track.pitchMin)} - ${
                         ParamMapping.formatPitchPercent(track.pitchMax)
                     }",
@@ -488,7 +486,7 @@ fun SourceTrackCard(
                 )
 
                 PrecisionRangeSlider(
-                    label = stringResource(R.string.param_pan),
+                    label = tr(R.string.param_pan),
                     formattedRange = "${ParamMapping.formatPan(track.panMin)} - ${ParamMapping.formatPan(track.panMax)}",
                     domainLow = track.panMin,
                     domainHigh = track.panMax,
@@ -503,7 +501,7 @@ fun SourceTrackCard(
                 )
             } else {
                 PrecisionSingleSlider(
-                    label = stringResource(R.string.param_pitch),
+                    label = tr(R.string.param_pitch),
                     formattedValue = ParamMapping.formatPitchPercent(track.pitch),
                     domainValue = track.pitch,
                     domainMin = 0.25f,
@@ -530,11 +528,11 @@ fun FilterNodeCard(
     onDelete: () -> Unit,
 ) {
     val title = when (filter) {
-        is FilterNodeState.Lowpass -> stringResource(R.string.filter_lowpass_name)
-        is FilterNodeState.Highpass -> stringResource(R.string.filter_highpass_name)
-        is FilterNodeState.StereoWidth -> stringResource(R.string.filter_width_name)
-        is FilterNodeState.Delay -> stringResource(R.string.filter_delay_name)
-        is FilterNodeState.Reverb -> stringResource(R.string.filter_reverb_name)
+        is FilterNodeState.Lowpass -> tr(R.string.filter_lowpass_name)
+        is FilterNodeState.Highpass -> tr(R.string.filter_highpass_name)
+        is FilterNodeState.StereoWidth -> tr(R.string.filter_width_name)
+        is FilterNodeState.Delay -> tr(R.string.filter_delay_name)
+        is FilterNodeState.Reverb -> tr(R.string.filter_reverb_name)
     }
 
     Card(
@@ -578,23 +576,23 @@ fun FilterNodeCard(
 
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 IconButton(onClick = onMoveUp, enabled = canMoveUp, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.ArrowUpward, contentDescription = stringResource(R.string.action_move_up))
+                    Icon(Icons.Rounded.ArrowUpward, contentDescription = tr(R.string.action_move_up))
                 }
                 IconButton(onClick = onMoveDown, enabled = canMoveDown, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.ArrowDownward, contentDescription = stringResource(R.string.action_move_down))
+                    Icon(Icons.Rounded.ArrowDownward, contentDescription = tr(R.string.action_move_down))
                 }
                 IconButton(onClick = onReset, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Refresh, contentDescription = stringResource(R.string.action_reset))
+                    Icon(Icons.Rounded.Refresh, contentDescription = tr(R.string.action_reset))
                 }
                 IconButton(onClick = onDelete, modifier = Modifier.size(44.dp)) {
-                    Icon(Icons.Rounded.Close, contentDescription = stringResource(R.string.action_delete))
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.action_delete))
                 }
             }
 
             when (filter) {
                 is FilterNodeState.Lowpass -> {
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_cutoff),
+                        label = tr(R.string.param_cutoff),
                         formattedValue = ParamMapping.formatCutoffHz(filter.cutoffHz),
                         domainValue = filter.cutoffHz,
                         domainMin = 10f,
@@ -607,7 +605,7 @@ fun FilterNodeCard(
 
                 is FilterNodeState.Highpass -> {
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_cutoff),
+                        label = tr(R.string.param_cutoff),
                         formattedValue = ParamMapping.formatCutoffHz(filter.cutoffHz),
                         domainValue = filter.cutoffHz,
                         domainMin = 10f,
@@ -620,7 +618,7 @@ fun FilterNodeCard(
 
                 is FilterNodeState.StereoWidth -> {
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_width),
+                        label = tr(R.string.param_width),
                         formattedValue = ParamMapping.formatPercent(filter.width),
                         domainValue = filter.width,
                         domainMin = 0f,
@@ -634,7 +632,7 @@ fun FilterNodeCard(
 
                 is FilterNodeState.Delay -> {
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_left_delay),
+                        label = tr(R.string.param_left_delay),
                         formattedValue = ParamMapping.formatDelayMs(filter.leftDelayMs),
                         domainValue = filter.leftDelayMs,
                         domainMin = 1f,
@@ -644,7 +642,7 @@ fun FilterNodeCard(
                         onValueChanged = { onUpdate(filter.copy(leftDelayMs = it)) },
                     )
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_right_delay),
+                        label = tr(R.string.param_right_delay),
                         formattedValue = ParamMapping.formatDelayMs(filter.rightDelayMs),
                         domainValue = filter.rightDelayMs,
                         domainMin = 1f,
@@ -657,7 +655,7 @@ fun FilterNodeCard(
 
                 is FilterNodeState.Reverb -> {
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_reverb_time),
+                        label = tr(R.string.param_reverb_time),
                         formattedValue = ParamMapping.formatReverbSeconds(filter.timeSec),
                         domainValue = filter.timeSec,
                         domainMin = 0.1f,
@@ -667,7 +665,7 @@ fun FilterNodeCard(
                         onValueChanged = { onUpdate(filter.copy(timeSec = it)) },
                     )
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_decay_rate),
+                        label = tr(R.string.param_decay_rate),
                         formattedValue = ParamMapping.formatDecayRate(filter.decayRate),
                         domainValue = filter.decayRate,
                         domainMin = 0.1f,
@@ -677,7 +675,7 @@ fun FilterNodeCard(
                         onValueChanged = { onUpdate(filter.copy(decayRate = it)) },
                     )
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_dry_mix),
+                        label = tr(R.string.param_dry_mix),
                         formattedValue = "${(filter.dryMix * 100f).roundToInt()}%",
                         domainValue = filter.dryMix,
                         domainMin = 0f,
@@ -688,7 +686,7 @@ fun FilterNodeCard(
                         onValueChanged = { onUpdate(filter.copy(dryMix = it)) },
                     )
                     PrecisionSingleSlider(
-                        label = stringResource(R.string.param_wet_mix),
+                        label = tr(R.string.param_wet_mix),
                         formattedValue = "${(filter.wetMix * 100f).roundToInt()}%",
                         domainValue = filter.wetMix,
                         domainMin = 0f,

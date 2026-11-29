@@ -6,10 +6,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
+import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -17,6 +19,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import com.dissolvecrux.app.service.PlaybackService
@@ -24,6 +27,7 @@ import com.dissolvecrux.app.service.PlaybackServiceState
 import com.dissolvecrux.app.service.SleepTimerState
 import com.dissolvecrux.app.ui.DissolveMixerScreen
 import com.dissolvecrux.app.ui.DissolveTheme
+import com.dissolvecrux.app.ui.LocalAppContext
 import com.dissolvecrux.app.ui.createLocalizedContext
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -47,7 +51,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
         requestNotificationPermissionIfNeeded()
 
         startService(Intent(this, PlaybackService::class.java))
@@ -64,7 +71,11 @@ class MainActivity : ComponentActivity() {
                 createLocalizedContext(baseContext, playbackState.language)
             }
 
-            CompositionLocalProvider(LocalContext provides localizedContext) {
+            CompositionLocalProvider(
+                LocalContext provides localizedContext,
+                LocalConfiguration provides localizedContext.resources.configuration,
+                LocalAppContext provides localizedContext,
+            ) {
                 DissolveTheme(oledPureBlack = playbackState.oledPureBlack) {
                     DissolveMixerScreen(
                         serviceConnected = boundService != null,

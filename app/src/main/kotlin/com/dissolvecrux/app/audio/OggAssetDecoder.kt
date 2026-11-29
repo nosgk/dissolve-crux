@@ -22,7 +22,7 @@ data class DecodedPcm(
  * Reads uncompressed APK assets directly via AssetFileDescriptor without temporary disk writes.
  */
 object OggAssetDecoder {
-    private const val DECODE_TIMEOUT_US = 10_000L
+    private const val DECODE_WAIT_US = 2_000L
 
     fun decodeAsset(context: Context, assetPath: String): DecodedPcm {
         val extractor = MediaExtractor()
@@ -63,59 +63,68 @@ object OggAssetDecoder {
             }
 
             val bufferInfo = MediaCodec.BufferInfo()
-            val rawOut = ByteArrayOutputStream(64 * 1024)
+            val rawOut = ByteArrayOutputStream(128 * 1024)
             var sawInputEos = false
             var sawOutputEos = false
 
             while (!sawOutputEos) {
-                if (!sawInputEos) {
-                    val inIdx = codec.dequeueInputBuffer(DECODE_TIMEOUT_US)
-                    if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)
-                        if (inBuf != null) {
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
-                                codec.queueInputBuffer(
-                                    inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                                )
-                                sawInputEos = true
-                            } else {
-                                codec.queueInputBuffer(
-                                    inIdx, 0, sampleSize, extractor.sampleTime, 0
-                                )
-                                extractor.advance()
-                            }
+                var madeProgress = false
+
+                while (!sawInputEos) {
+                    val inIdx = codec.dequeueInputBuffer(0L)
+                    if (inIdx < 0) break
+                    madeProgress = true
+                    val inBuf = codec.getInputBuffer(inIdx)
+                    if (inBuf != null) {
+                        val sampleSize = extractor.readSampleData(inBuf, 0)
+                        if (sampleSize < 0) {
+                            codec.queueInputBuffer(
+                                inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM
+                            )
+                            sawInputEos = true
+                        } else {
+                            codec.queueInputBuffer(
+                                inIdx, 0, sampleSize, extractor.sampleTime, 0
+                            )
+                            extractor.advance()
                         }
                     }
                 }
 
-                val outIdx = codec.dequeueOutputBuffer(bufferInfo, DECODE_TIMEOUT_US)
-                when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val fmt = codec.outputFormat
-                        if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                while (!sawOutputEos) {
+                    val waitUs = if (madeProgress) 0L else DECODE_WAIT_US
+                    val outIdx = codec.dequeueOutputBuffer(bufferInfo, waitUs)
+                    when {
+                        outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> break
+                        outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            madeProgress = true
+                            val fmt = codec.outputFormat
+                            if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                                sampleRate = fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            }
+                            if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                                channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            }
+                            if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                                pcmEncoding = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                            }
                         }
-                        if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channels = fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                        outIdx >= 0 -> {
+                            madeProgress = true
+                            val outBuf = codec.getOutputBuffer(outIdx)
+                            if (outBuf != null && bufferInfo.size > 0) {
+                                outBuf.position(bufferInfo.offset)
+                                outBuf.limit(bufferInfo.offset + bufferInfo.size)
+                                val chunk = ByteArray(bufferInfo.size)
+                                outBuf.get(chunk)
+                                rawOut.write(chunk)
+                            }
+                            codec.releaseOutputBuffer(outIdx, false)
+                            if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                                sawOutputEos = true
+                            }
                         }
-                        if (fmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
-                            pcmEncoding = fmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
-                        }
-                    }
-                    outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.limit(bufferInfo.offset + bufferInfo.size)
-                            val chunk = ByteArray(bufferInfo.size)
-                            outBuf.get(chunk)
-                            rawOut.write(chunk)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            sawOutputEos = true
-                        }
+                        else -> break
                     }
                 }
             }

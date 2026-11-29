@@ -1,7 +1,11 @@
 package com.dissolvecrux.app.service
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
@@ -34,11 +38,13 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.Locale
 import java.util.UUID
 
 data class PlaybackServiceState(
     val ready: Boolean = false,
     val isPlaying: Boolean = false,
+    val loadingProgress: Pair<Int, Int>? = null,
     val presets: List<SavedPreset> = emptyList(),
     val activePresetIndex: Int = 0,
     val scene: MixerSceneState = MixerSceneState(),
@@ -103,6 +109,20 @@ class PlaybackService : MediaSessionService() {
             setReferenceCounted(false)
         }
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+            val channel = NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_name),
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            }
+            nm.createNotificationChannel(channel)
+        }
+
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
             .setChannelName(R.string.notification_channel_name)
@@ -155,7 +175,7 @@ class PlaybackService : MediaSessionService() {
 
         sessionPlayer = AsmrSessionPlayer(
             looper = mainLooper,
-            artistLabel = getString(R.string.notification_artist),
+            initialArtistLabel = getString(R.string.notification_artist),
             onPlayWhenReadyRequested = { shouldPlay ->
                 if (shouldPlay) play() else pause()
             },
@@ -177,6 +197,13 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, sessionPlayer)
             .setSessionActivity(sessionActivity)
             .build()
+            .also { session -> addSession(session) }
+
+        serviceScope.launch {
+            engineController.preloadProgress.collect { progress ->
+                _runtimeState.value = _runtimeState.value.copy(loadingProgress = progress)
+            }
+        }
 
         val banner = NativeAudioBridge.nativeGetEngineBanner()
         _runtimeState.value = PlaybackServiceState(
@@ -193,7 +220,9 @@ class PlaybackService : MediaSessionService() {
 
         serviceScope.launch {
             val prefs = presetRepository.loadSnapshot()
-            val allPresets = builtIns + prefs.userPresets
+            val appLang = AppLanguage.fromCode(prefs.languageCode)
+            val localizedBuiltIns = buildLocalizedBuiltIns(appLang)
+            val allPresets = localizedBuiltIns + prefs.userPresets
             val restoredIdx = allPresets.indexOfFirst { it.id == prefs.activePresetId }.takeIf { it >= 0 } ?: 0
             val restoredScene = prefs.lastWorkspaceScene?.takeIf { it.soundscapes.isNotEmpty() }
                 ?: allPresets[restoredIdx].scene
@@ -203,7 +232,7 @@ class PlaybackService : MediaSessionService() {
                 activePresetIndex = restoredIdx,
                 scene = restoredScene,
                 oledPureBlack = prefs.oledPureBlack,
-                language = AppLanguage.fromCode(prefs.languageCode),
+                language = appLang,
                 customSleepMinutes = prefs.lastCustomSleepMinutes,
             )
             syncMediaSessionMetadata()
@@ -211,7 +240,7 @@ class PlaybackService : MediaSessionService() {
             sceneMutex.withLock {
                 engineController.ensureInitialized()
                 engineController.syncScene(restoredScene, soundPack)
-                _runtimeState.value = _runtimeState.value.copy(ready = true)
+                _runtimeState.value = _runtimeState.value.copy(ready = true, loadingProgress = null)
             }
         }
     }
@@ -238,6 +267,7 @@ class PlaybackService : MediaSessionService() {
         audioFocusController.abandonFocus()
         releaseWakeLock()
         mediaSession?.run {
+            runCatching { removeSession(this) }
             player.release()
             release()
             mediaSession = null
@@ -391,7 +421,15 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun setAppLanguage(language: AppLanguage) {
-        _runtimeState.value = _runtimeState.value.copy(language = language)
+        val localizedBuiltIns = buildLocalizedBuiltIns(language).associateBy { it.id }
+        val updatedPresets = _runtimeState.value.presets.map { preset ->
+            localizedBuiltIns[preset.id]?.let { preset.copy(name = it.name) } ?: preset
+        }
+        _runtimeState.value = _runtimeState.value.copy(
+            language = language,
+            presets = updatedPresets,
+        )
+        syncMediaSessionMetadata()
         serviceScope.launch {
             presetRepository.setLanguage(language)
         }
@@ -451,13 +489,13 @@ class PlaybackService : MediaSessionService() {
             applyEnvelopeGain()
 
             if (engineController.startPlayback()) {
+                _runtimeState.value = _runtimeState.value.copy(ready = true, isPlaying = true)
+                syncMediaSessionMetadata()
                 ContextCompat.startForegroundService(
                     applicationContext,
                     Intent(applicationContext, PlaybackService::class.java),
                 )
                 acquireWakeLock()
-                _runtimeState.value = _runtimeState.value.copy(ready = true, isPlaying = true)
-                syncMediaSessionMetadata()
             }
         }
     }
@@ -482,10 +520,33 @@ class PlaybackService : MediaSessionService() {
     private fun syncMediaSessionMetadata() {
         val st = _runtimeState.value
         val entries = st.presets.map { SessionPresetEntry(it.id, it.name) }
+        val artist = localizedContextFor(st.language).getString(R.string.notification_artist)
         sessionPlayer.syncState(
             presets = entries,
             activeIndex = st.activePresetIndex,
             isPlaying = st.isPlaying,
+            artistLabel = artist,
+        )
+    }
+
+    private fun localizedContextFor(language: AppLanguage): Context {
+        val locale = when (language) {
+            AppLanguage.SYSTEM -> return this
+            AppLanguage.ZH -> Locale.SIMPLIFIED_CHINESE
+            AppLanguage.EN -> Locale.ENGLISH
+        }
+        val config = Configuration(resources.configuration)
+        config.setLocale(locale)
+        return createConfigurationContext(config)
+    }
+
+    private fun buildLocalizedBuiltIns(language: AppLanguage): List<SavedPreset> {
+        val ctx = localizedContextFor(language)
+        return BuiltInPresets.createAll(
+            pack = soundPack,
+            defaultName = ctx.getString(R.string.preset_default_name),
+            gentleName = ctx.getString(R.string.preset_gentle_breathing_name),
+            deepName = ctx.getString(R.string.preset_deep_rumble_name),
         )
     }
 

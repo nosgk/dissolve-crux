@@ -35,12 +35,13 @@ private object ImmediateVoidFuture : ListenableFuture<Unit> {
 @OptIn(UnstableApi::class)
 class AsmrSessionPlayer(
     looper: Looper,
-    private val artistLabel: String,
+    initialArtistLabel: String,
     private val onPlayWhenReadyRequested: (Boolean) -> Unit,
     private val onPresetIndexRequested: (Int) -> Unit,
     private val onStopRequested: () -> Unit,
 ) : SimpleBasePlayer(looper) {
 
+    private var artistLabel: String = initialArtistLabel
     private var presets: List<SessionPresetEntry> = listOf(
         SessionPresetEntry("default", "Dissolve"),
     )
@@ -55,8 +56,8 @@ class AsmrSessionPlayer(
             Player.COMMAND_STOP,
             Player.COMMAND_RELEASE,
             Player.COMMAND_SEEK_TO_NEXT,
-            Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+            Player.COMMAND_SEEK_TO_PREVIOUS,
             Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
             Player.COMMAND_SEEK_TO_MEDIA_ITEM,
             Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
@@ -69,7 +70,9 @@ class AsmrSessionPlayer(
         presets: List<SessionPresetEntry>,
         activeIndex: Int,
         isPlaying: Boolean,
+        artistLabel: String = this.artistLabel,
     ) {
+        this.artistLabel = artistLabel
         if (presets.isNotEmpty()) {
             this.presets = presets
             this.currentPresetIndex = activeIndex.coerceIn(0, presets.lastIndex)

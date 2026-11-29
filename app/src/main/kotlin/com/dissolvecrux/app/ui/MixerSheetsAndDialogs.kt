@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -64,8 +65,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -91,7 +90,7 @@ fun AddSoundBottomSheet(
     onSelectSoundSet: (SoundSetDefinition) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isZh = LocalContext.current.isChineseLocale()
+    val isZh = LocalAppContext.current.isChineseLocale()
     val intervalSets = remember(soundPack) {
         soundPack.soundSets.filter { it.sourceType == SoundSourceType.INTERVAL }
     }
@@ -104,11 +103,12 @@ fun AddSoundBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
-                text = stringResource(R.string.action_add_sound),
+                text = tr(R.string.action_add_sound),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -116,7 +116,7 @@ fun AddSoundBottomSheet(
             intervalSets.forEach { set ->
                 ListItem(
                     headlineContent = { Text(set.displayTitle(isZh)) },
-                    supportingContent = { Text(stringResource(R.string.badge_interval, set.clips.size)) },
+                    supportingContent = { Text(tr(R.string.badge_interval, set.clips.size)) },
                     trailingContent = {
                         Icon(Icons.Rounded.Add, contentDescription = null)
                     },
@@ -129,7 +129,7 @@ fun AddSoundBottomSheet(
             loopingSets.forEach { set ->
                 ListItem(
                     headlineContent = { Text(set.displayTitle(isZh)) },
-                    supportingContent = { Text(stringResource(R.string.badge_loop)) },
+                    supportingContent = { Text(tr(R.string.badge_loop)) },
                     trailingContent = {
                         Icon(Icons.Rounded.Add, contentDescription = null)
                     },
@@ -151,24 +151,24 @@ fun AddFilterBottomSheet(
 ) {
     val options = listOf(
         Triple(
-            stringResource(R.string.filter_lowpass_name),
-            stringResource(R.string.filter_lowpass_desc),
+            tr(R.string.filter_lowpass_name),
+            tr(R.string.filter_lowpass_desc),
         ) { FilterNodeState.Lowpass() },
         Triple(
-            stringResource(R.string.filter_highpass_name),
-            stringResource(R.string.filter_highpass_desc),
+            tr(R.string.filter_highpass_name),
+            tr(R.string.filter_highpass_desc),
         ) { FilterNodeState.Highpass() },
         Triple(
-            stringResource(R.string.filter_width_name),
-            stringResource(R.string.filter_width_desc),
+            tr(R.string.filter_width_name),
+            tr(R.string.filter_width_desc),
         ) { FilterNodeState.StereoWidth() },
         Triple(
-            stringResource(R.string.filter_delay_name),
-            stringResource(R.string.filter_delay_desc),
+            tr(R.string.filter_delay_name),
+            tr(R.string.filter_delay_desc),
         ) { FilterNodeState.Delay() },
         Triple(
-            stringResource(R.string.filter_reverb_name),
-            stringResource(R.string.filter_reverb_desc),
+            tr(R.string.filter_reverb_name),
+            tr(R.string.filter_reverb_desc),
         ) { FilterNodeState.Reverb() },
     )
 
@@ -177,11 +177,12 @@ fun AddFilterBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = stringResource(R.string.action_add_filter),
+                text = tr(R.string.action_add_filter),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -215,6 +216,7 @@ fun SleepTimerBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -224,14 +226,14 @@ fun SleepTimerBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = stringResource(R.string.sleep_timer_title),
+                    text = tr(R.string.sleep_timer_title),
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                 )
                 if (sleepState.active) {
                     val secTotal = (sleepState.remainingMs / 1000L).coerceAtLeast(0L)
                     Text(
-                        text = stringResource(
+                        text = tr(
                             R.string.sleep_timer_remaining,
                             (secTotal / 60L).toInt(),
                             (secTotal % 60L).toInt(),
@@ -242,7 +244,7 @@ fun SleepTimerBottomSheet(
                 }
             }
             Text(
-                text = stringResource(R.string.sleep_timer_desc),
+                text = tr(R.string.sleep_timer_desc),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -252,7 +254,7 @@ fun SleepTimerBottomSheet(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FilledTonalButton(onClick = { onCancel(); onDismiss() }) {
-                    Text(stringResource(R.string.sleep_timer_off))
+                    Text(tr(R.string.sleep_timer_off))
                 }
                 listOf(15, 30, 45, 60).forEach { mins ->
                     FilterChip(
@@ -261,7 +263,7 @@ fun SleepTimerBottomSheet(
                             onSelectMinutes(mins, false)
                             onDismiss()
                         },
-                        label = { Text(stringResource(R.string.sleep_timer_minutes, mins)) },
+                        label = { Text(tr(R.string.sleep_timer_minutes, mins)) },
                     )
                 }
             }
@@ -274,7 +276,7 @@ fun SleepTimerBottomSheet(
                 OutlinedTextField(
                     value = customInput,
                     onValueChange = { customInput = it.filter { ch -> ch.isDigit() } },
-                    label = { Text(stringResource(R.string.sleep_timer_custom_label)) },
+                    label = { Text(tr(R.string.sleep_timer_custom_label)) },
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f),
@@ -289,7 +291,7 @@ fun SleepTimerBottomSheet(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.action_confirm))
+                    Text(tr(R.string.action_confirm))
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
@@ -312,25 +314,26 @@ fun PresetManagerBottomSheet(
     onShowMessage: (String) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val context = LocalContext.current
+    val context = LocalAppContext.current
     var newName by remember { mutableStateOf("") }
     var importText by remember { mutableStateOf("") }
     var renamingTarget by remember { mutableStateOf<SavedPreset?>(null) }
 
     val activePreset = presets.getOrNull(activeIndex)
-    val copiedMsg = stringResource(R.string.copied_to_clipboard)
-    val importFailMsg = stringResource(R.string.presets_import_failed)
+    val copiedMsg = tr(R.string.copied_to_clipboard)
+    val importFailMsg = tr(R.string.presets_import_failed)
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 18.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
-                text = stringResource(R.string.presets_sheet_title),
+                text = tr(R.string.presets_sheet_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -366,7 +369,7 @@ fun PresetManagerBottomSheet(
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                             )
                             Text(
-                                text = stringResource(
+                                text = tr(
                                     if (preset.isBuiltIn) R.string.presets_builtin_tag else R.string.presets_custom_tag,
                                 ),
                                 style = MaterialTheme.typography.labelSmall,
@@ -375,10 +378,10 @@ fun PresetManagerBottomSheet(
                         }
                         if (!preset.isBuiltIn) {
                             IconButton(onClick = { renamingTarget = preset }) {
-                                Icon(Icons.Rounded.Edit, contentDescription = stringResource(R.string.action_rename))
+                                Icon(Icons.Rounded.Edit, contentDescription = tr(R.string.action_rename))
                             }
                             IconButton(onClick = { onDeletePreset(preset.id) }) {
-                                Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.action_delete))
+                                Icon(Icons.Rounded.Delete, contentDescription = tr(R.string.action_delete))
                             }
                         }
                     }
@@ -395,7 +398,7 @@ fun PresetManagerBottomSheet(
                 OutlinedTextField(
                     value = newName,
                     onValueChange = { newName = it },
-                    label = { Text(stringResource(R.string.presets_name_hint)) },
+                    label = { Text(tr(R.string.presets_name_hint)) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -408,7 +411,7 @@ fun PresetManagerBottomSheet(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text(stringResource(R.string.presets_save_new))
+                    Text(tr(R.string.presets_save_new))
                 }
             }
 
@@ -420,7 +423,7 @@ fun PresetManagerBottomSheet(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text(stringResource(R.string.presets_update_current))
+                    Text(tr(R.string.presets_update_current))
                 }
             }
 
@@ -435,7 +438,7 @@ fun PresetManagerBottomSheet(
                 }) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.presets_export_json))
+                    Text(tr(R.string.presets_export_json))
                 }
                 FilledTonalButton(onClick = {
                     val urlOut = PresetShareCodec.exportWebLink(currentScene)
@@ -444,18 +447,18 @@ fun PresetManagerBottomSheet(
                 }) {
                     Icon(Icons.Rounded.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text(stringResource(R.string.presets_export_link))
+                    Text(tr(R.string.presets_export_link))
                 }
             }
 
             Text(
-                text = stringResource(R.string.presets_import_title),
+                text = tr(R.string.presets_import_title),
                 style = MaterialTheme.typography.titleSmall,
             )
             OutlinedTextField(
                 value = importText,
                 onValueChange = { importText = it },
-                placeholder = { Text(stringResource(R.string.presets_import_hint)) },
+                placeholder = { Text(tr(R.string.presets_import_hint)) },
                 minLines = 2,
                 maxLines = 4,
                 modifier = Modifier.fillMaxWidth(),
@@ -475,7 +478,7 @@ fun PresetManagerBottomSheet(
                 enabled = importText.isNotBlank(),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(stringResource(R.string.action_import))
+                Text(tr(R.string.action_import))
             }
 
             Spacer(modifier = Modifier.height(24.dp))
@@ -486,7 +489,7 @@ fun PresetManagerBottomSheet(
         var edited by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
             onDismissRequest = { renamingTarget = null },
-            title = { Text(stringResource(R.string.action_rename)) },
+            title = { Text(tr(R.string.action_rename)) },
             text = {
                 OutlinedTextField(
                     value = edited,
@@ -499,12 +502,12 @@ fun PresetManagerBottomSheet(
                     onRenamePreset(target.id, edited)
                     renamingTarget = null
                 }) {
-                    Text(stringResource(R.string.action_save))
+                    Text(tr(R.string.action_save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renamingTarget = null }) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(tr(R.string.action_cancel))
                 }
             },
         )
@@ -520,7 +523,7 @@ fun SettingsBottomSheet(
     onSelectLanguage: (AppLanguage) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val isZh = LocalContext.current.isChineseLocale()
+    val isZh = LocalAppContext.current.isChineseLocale()
     val sizeText = remember(soundPack.totalAudioBytes) {
         String.format(Locale.US, "%.2f MiB", soundPack.totalAudioBytes / (1024.0 * 1024.0))
     }
@@ -533,11 +536,12 @@ fun SettingsBottomSheet(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text(
-                text = stringResource(R.string.settings_title),
+                text = tr(R.string.settings_title),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -548,9 +552,9 @@ fun SettingsBottomSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(stringResource(R.string.settings_oled_black), style = MaterialTheme.typography.titleSmall)
+                    Text(tr(R.string.settings_oled_black), style = MaterialTheme.typography.titleSmall)
                     Text(
-                        text = stringResource(R.string.settings_oled_black_desc),
+                        text = tr(R.string.settings_oled_black_desc),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -563,7 +567,7 @@ fun SettingsBottomSheet(
 
             HorizontalDivider()
 
-            Text(stringResource(R.string.settings_language), style = MaterialTheme.typography.titleSmall)
+            Text(tr(R.string.settings_language), style = MaterialTheme.typography.titleSmall)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -571,25 +575,25 @@ fun SettingsBottomSheet(
                 FilterChip(
                     selected = state.language == AppLanguage.SYSTEM,
                     onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
-                    label = { Text(stringResource(R.string.lang_system)) },
+                    label = { Text(tr(R.string.lang_system)) },
                 )
                 FilterChip(
                     selected = state.language == AppLanguage.ZH,
                     onClick = { onSelectLanguage(AppLanguage.ZH) },
-                    label = { Text(stringResource(R.string.lang_zh)) },
+                    label = { Text(tr(R.string.lang_zh)) },
                 )
                 FilterChip(
                     selected = state.language == AppLanguage.EN,
                     onClick = { onSelectLanguage(AppLanguage.EN) },
-                    label = { Text(stringResource(R.string.lang_en)) },
+                    label = { Text(tr(R.string.lang_en)) },
                 )
             }
 
             HorizontalDivider()
 
-            Text(stringResource(R.string.settings_soundpack_title), style = MaterialTheme.typography.titleSmall)
+            Text(tr(R.string.settings_soundpack_title), style = MaterialTheme.typography.titleSmall)
             Text(
-                text = stringResource(
+                text = tr(
                     R.string.settings_soundpack_info,
                     if (isZh) soundPack.packNameZh else soundPack.packNameEn,
                     soundPack.version,
@@ -601,7 +605,7 @@ fun SettingsBottomSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = stringResource(
+                text = tr(
                     R.string.settings_engine_stats,
                     state.nativeBanner.ifEmpty { "Oboe" },
                     sampleRate,
@@ -664,6 +668,7 @@ fun TouchLockOverlay(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -677,7 +682,7 @@ fun TouchLockOverlay(
                 if (sleepState.active) {
                     val secTotal = (sleepState.remainingMs / 1000L).coerceAtLeast(0L)
                     Text(
-                        text = stringResource(
+                        text = tr(
                             R.string.sleep_timer_remaining,
                             (secTotal / 60L).toInt(),
                             (secTotal % 60L).toInt(),
@@ -698,7 +703,7 @@ fun TouchLockOverlay(
                     )
                 }
                 Text(
-                    text = stringResource(R.string.dim_mode_hint),
+                    text = tr(R.string.dim_mode_hint),
                     style = MaterialTheme.typography.bodySmall,
                     color = Color(0xFF555B66),
                 )
@@ -735,10 +740,10 @@ fun TouchLockOverlay(
                         )
                         Text(
                             text = if (dimMode) {
-                                stringResource(R.string.touch_lock_hold_to_unlock)
+                                tr(R.string.touch_lock_hold_to_unlock)
                             } else {
-                                "${stringResource(R.string.touch_lock_active_title)} · ${
-                                    stringResource(R.string.touch_lock_hold_to_unlock)
+                                "${tr(R.string.touch_lock_active_title)} · ${
+                                    tr(R.string.touch_lock_hold_to_unlock)
                                 }"
                             },
                             style = MaterialTheme.typography.labelLarge,

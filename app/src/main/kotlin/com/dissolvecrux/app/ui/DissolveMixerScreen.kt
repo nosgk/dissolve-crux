@@ -70,8 +70,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dissolvecrux.app.R
@@ -122,7 +121,8 @@ fun DissolveMixerScreen(
     onToggleOledBlack: (Boolean) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
 ) {
-    val context = LocalContext.current
+    val context = LocalAppContext.current
+    val isZh = context.isChineseLocale()
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -157,11 +157,14 @@ fun DissolveMixerScreen(
 
     Box(modifier = Modifier.fillMaxSize()) {
         Scaffold(
-            modifier = Modifier.safeDrawingPadding(),
+            modifier = Modifier
+                .safeDrawingPadding()
+                .then(if (touchLocked || dimMode) Modifier.clearAndSetSemantics {} else Modifier),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             containerColor = MaterialTheme.colorScheme.background,
         ) { innerPadding ->
             if (!serviceConnected || !state.ready || soundPack == null) {
+                val prog = state.loadingProgress
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -174,7 +177,11 @@ fun DissolveMixerScreen(
                     ) {
                         CircularProgressIndicator()
                         Text(
-                            text = stringResource(R.string.service_connecting),
+                            text = if (prog != null && prog.second > 0) {
+                                tr(R.string.service_decoding_progress, prog.first, prog.second)
+                            } else {
+                                tr(R.string.service_connecting)
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -216,13 +223,13 @@ fun DissolveMixerScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = stringResource(R.string.app_name),
+                                        text = tr(R.string.app_name),
                                         style = MaterialTheme.typography.titleLarge,
                                         fontWeight = FontWeight.Bold,
                                         color = MaterialTheme.colorScheme.primary,
                                     )
                                     Text(
-                                        text = activePreset?.name ?: stringResource(R.string.subtitle_offline_engine),
+                                        text = activePreset?.name ?: tr(R.string.subtitle_offline_engine),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.secondary,
                                     )
@@ -245,7 +252,7 @@ fun DissolveMixerScreen(
                                     )
                                     Spacer(Modifier.width(6.dp))
                                     Text(
-                                        text = stringResource(
+                                        text = tr(
                                             if (state.isPlaying) R.string.action_pause else R.string.action_play,
                                         ),
                                         fontWeight = FontWeight.SemiBold,
@@ -259,7 +266,7 @@ fun DissolveMixerScreen(
                                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Text(
-                                    text = stringResource(
+                                    text = tr(
                                         R.string.master_volume_label,
                                         (scene.masterVolume * 100f).roundToInt(),
                                     ),
@@ -283,18 +290,18 @@ fun DissolveMixerScreen(
                                 AssistChip(
                                     onClick = { activeSheet = ActiveSheet.PRESETS },
                                     leadingIcon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(stringResource(R.string.action_presets)) },
+                                    label = { Text(tr(R.string.action_presets)) },
                                 )
                                 val timerLabel = if (sleepState.active) {
                                     val totalSec = (sleepState.remainingMs / 1000L).coerceAtLeast(0L)
-                                    val clock = stringResource(
+                                    val clock = tr(
                                         R.string.sleep_timer_remaining,
                                         (totalSec / 60L).toInt(),
                                         (totalSec % 60L).toInt(),
                                     )
-                                    if (sleepState.isFadingOut) "$clock · ${stringResource(R.string.sleep_timer_fading)}" else clock
+                                    if (sleepState.isFadingOut) "$clock · ${tr(R.string.sleep_timer_fading)}" else clock
                                 } else {
-                                    stringResource(R.string.action_timer)
+                                    tr(R.string.action_timer)
                                 }
                                 AssistChip(
                                     onClick = { activeSheet = ActiveSheet.SLEEP_TIMER },
@@ -304,17 +311,17 @@ fun DissolveMixerScreen(
                                 AssistChip(
                                     onClick = { touchLocked = true },
                                     leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(stringResource(R.string.action_lock)) },
+                                    label = { Text(tr(R.string.action_lock)) },
                                 )
                                 AssistChip(
                                     onClick = { dimMode = true; touchLocked = true },
                                     leadingIcon = { Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(stringResource(R.string.action_dim_mode)) },
+                                    label = { Text(tr(R.string.action_dim_mode)) },
                                 )
                                 AssistChip(
                                     onClick = { activeSheet = ActiveSheet.SETTINGS },
                                     leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(stringResource(R.string.action_settings)) },
+                                    label = { Text(tr(R.string.action_settings)) },
                                 )
                             }
                         }
@@ -328,9 +335,11 @@ fun DissolveMixerScreen(
                     ) {
                         itemsIndexed(soundscapes, key = { _, sc -> sc.id }) { idx, sc ->
                             val isSelected = idx == safeScIdx
-                            val label = sc.name.ifBlank {
-                                stringResource(R.string.soundscape_prefix, idx + 1)
-                            }
+                            val label = displaySoundscapeTitle(
+                                rawName = sc.name,
+                                isChinese = isZh,
+                                fallbackName = tr(R.string.soundscape_prefix, idx + 1),
+                            )
                             FilterChip(
                                 selected = isSelected,
                                 onClick = { selectedSoundscapeIdx = idx },
@@ -361,7 +370,7 @@ fun DissolveMixerScreen(
                             ) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_add_soundscape))
+                                Text(tr(R.string.action_add_soundscape))
                             }
                         }
                     }
@@ -391,15 +400,17 @@ fun DissolveMixerScreen(
                                             .clickable { renamingSoundscape = activeSoundscape },
                                     ) {
                                         Text(
-                                            text = activeSoundscape.name.ifBlank {
-                                                stringResource(R.string.soundscape_prefix, safeScIdx + 1)
-                                            },
+                                            text = displaySoundscapeTitle(
+                                                rawName = activeSoundscape.name,
+                                                isChinese = isZh,
+                                                fallbackName = tr(R.string.soundscape_prefix, safeScIdx + 1),
+                                            ),
                                             style = MaterialTheme.typography.titleMedium,
                                             fontWeight = FontWeight.SemiBold,
                                         )
                                         Icon(
                                             Icons.Rounded.Edit,
-                                            contentDescription = stringResource(R.string.action_rename),
+                                            contentDescription = tr(R.string.action_rename),
                                             modifier = Modifier.size(16.dp),
                                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
@@ -415,7 +426,7 @@ fun DissolveMixerScreen(
                                                 )
                                                 onUpdateSceneParameters(next)
                                             },
-                                            label = { Text(stringResource(R.string.mute_short)) },
+                                            label = { Text(tr(R.string.mute_short)) },
                                         )
                                         FilterChip(
                                             selected = activeSoundscape.soloed,
@@ -426,7 +437,7 @@ fun DissolveMixerScreen(
                                                 )
                                                 onUpdateSceneParameters(next)
                                             },
-                                            label = { Text(stringResource(R.string.solo_short)) },
+                                            label = { Text(tr(R.string.solo_short)) },
                                         )
                                         if (soundscapes.size > 1) {
                                             IconButton(
@@ -439,7 +450,7 @@ fun DissolveMixerScreen(
                                                 },
                                                 modifier = Modifier.size(44.dp),
                                             ) {
-                                                Icon(Icons.Rounded.Delete, contentDescription = stringResource(R.string.action_delete))
+                                                Icon(Icons.Rounded.Delete, contentDescription = tr(R.string.action_delete))
                                             }
                                         }
                                     }
@@ -451,7 +462,7 @@ fun DissolveMixerScreen(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
                                     Text(
-                                        text = stringResource(
+                                        text = tr(
                                             R.string.soundscape_volume_label,
                                             (activeSoundscape.volume * 100f).roundToInt(),
                                         ),
@@ -486,7 +497,7 @@ fun DissolveMixerScreen(
                             ) {
                                 Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Text(
-                                    text = stringResource(R.string.section_sources, activeSoundscape.sources.size),
+                                    text = tr(R.string.section_sources, activeSoundscape.sources.size),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -494,7 +505,7 @@ fun DissolveMixerScreen(
                             FilledTonalButton(onClick = { activeSheet = ActiveSheet.ADD_SOUND }) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_add_sound))
+                                Text(tr(R.string.action_add_sound))
                             }
                         }
 
@@ -505,7 +516,7 @@ fun DissolveMixerScreen(
                                 color = MaterialTheme.colorScheme.surface,
                             ) {
                                 Text(
-                                    text = stringResource(R.string.empty_sources_hint),
+                                    text = tr(R.string.empty_sources_hint),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(16.dp),
@@ -566,7 +577,7 @@ fun DissolveMixerScreen(
                             ) {
                                 Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                                 Text(
-                                    text = stringResource(R.string.section_filters, activeSoundscape.filters.size),
+                                    text = tr(R.string.section_filters, activeSoundscape.filters.size),
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.SemiBold,
                                 )
@@ -574,7 +585,7 @@ fun DissolveMixerScreen(
                             OutlinedButton(onClick = { activeSheet = ActiveSheet.ADD_FILTER }) {
                                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text(stringResource(R.string.action_add_filter))
+                                Text(tr(R.string.action_add_filter))
                             }
                         }
 
@@ -585,7 +596,7 @@ fun DissolveMixerScreen(
                                 color = MaterialTheme.colorScheme.surface,
                             ) {
                                 Text(
-                                    text = stringResource(R.string.empty_filters_hint),
+                                    text = tr(R.string.empty_filters_hint),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(16.dp),
@@ -659,7 +670,7 @@ fun DissolveMixerScreen(
         if (touchLocked || dimMode) {
             TouchLockOverlay(
                 dimMode = dimMode,
-                presetName = activePreset?.name ?: stringResource(R.string.app_name),
+                presetName = activePreset?.name ?: tr(R.string.app_name),
                 isPlaying = state.isPlaying,
                 sleepState = sleepState,
                 onTogglePlay = onTogglePlay,
@@ -742,7 +753,7 @@ fun DissolveMixerScreen(
         var edited by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
             onDismissRequest = { renamingSoundscape = null },
-            title = { Text(stringResource(R.string.action_rename)) },
+            title = { Text(tr(R.string.action_rename)) },
             text = {
                 OutlinedTextField(
                     value = edited,
@@ -758,12 +769,12 @@ fun DissolveMixerScreen(
                     }
                     renamingSoundscape = null
                 }) {
-                    Text(stringResource(R.string.action_save))
+                    Text(tr(R.string.action_save))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { renamingSoundscape = null }) {
-                    Text(stringResource(R.string.action_cancel))
+                    Text(tr(R.string.action_cancel))
                 }
             },
         )

@@ -1,22 +1,35 @@
 package com.dissolvecrux.app.audio
 
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import com.dissolvecrux.app.data.SoundPack
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Coordinates lazy Ogg->PCM asset decoding and lock-free synchronization with the Oboe native engine.
+ * Coordinates lazy parallel Ogg->PCM asset decoding and lock-free synchronization with Oboe.
  */
 class AudioEngineController(
     private val context: Context,
 ) {
     private val decodeMutex = Mutex()
     private val loadedClipKeys = Collections.synchronizedSet(HashSet<String>())
+    private val _preloadProgress = MutableStateFlow<Pair<Int, Int>?>(null)
+    val preloadProgress: StateFlow<Pair<Int, Int>?> = _preloadProgress.asStateFlow()
 
     @Volatile
     private var initialized = false
@@ -29,23 +42,49 @@ class AudioEngineController(
     }
 
     /**
-     * Decodes all clips belonging to the given SoundSets on IO dispatcher if not already loaded.
+     * Decodes all clips belonging to the given SoundSets concurrently (4-way) on IO dispatcher.
      */
     suspend fun preloadSoundSets(pack: SoundPack, soundSetIds: Set<String>) = withContext(Dispatchers.IO) {
         decodeMutex.withLock {
-            val setsToLoad = pack.soundSets.filter { it.id in soundSetIds }
-            for (set in setsToLoad) {
-                for (clip in set.clips) {
-                    if (loadedClipKeys.contains(clip.key)) continue
-                    val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
-                    NativeAudioBridge.nativeRegisterClip(
-                        key = clip.key,
-                        samples = decoded.samples,
-                        sampleRateHz = decoded.sampleRateHz,
-                        channels = decoded.channels,
-                    )
-                    loadedClipKeys.add(clip.key)
+            val missingClips = pack.soundSets
+                .asSequence()
+                .filter { it.id in soundSetIds }
+                .flatMap { it.clips.asSequence() }
+                .distinctBy { it.key }
+                .filter { !loadedClipKeys.contains(it.key) }
+                .toList()
+            if (missingClips.isEmpty()) return@withLock
+
+            val startedMs = SystemClock.elapsedRealtime()
+            val total = missingClips.size
+            val doneCount = AtomicInteger(0)
+            _preloadProgress.value = 0 to total
+
+            val semaphore = Semaphore(4)
+            try {
+                coroutineScope {
+                    missingClips.map { clip ->
+                        async(Dispatchers.IO) {
+                            semaphore.withPermit {
+                                val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
+                                NativeAudioBridge.nativeRegisterClip(
+                                    key = clip.key,
+                                    samples = decoded.samples,
+                                    sampleRateHz = decoded.sampleRateHz,
+                                    channels = decoded.channels,
+                                )
+                                loadedClipKeys.add(clip.key)
+                                _preloadProgress.value = doneCount.incrementAndGet() to total
+                            }
+                        }
+                    }.awaitAll()
                 }
+            } finally {
+                _preloadProgress.value = null
+                Log.i(
+                    "DissolveAudio",
+                    "Decoded $total Ogg clip(s) in ${SystemClock.elapsedRealtime() - startedMs} ms",
+                )
             }
         }
     }

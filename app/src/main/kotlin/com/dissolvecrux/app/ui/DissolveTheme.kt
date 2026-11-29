@@ -2,14 +2,26 @@ package com.dissolvecrux.app.ui
 
 import android.content.Context
 import android.content.res.Configuration
+import androidx.annotation.StringRes
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.SoundSetDefinition
 import java.util.Locale
+
+val LocalAppContext = staticCompositionLocalOf<Context> {
+    error("LocalAppContext was not provided")
+}
+
+@Composable
+fun tr(@StringRes id: Int, vararg args: Any): String {
+    val ctx = LocalAppContext.current
+    return if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
+}
 
 private val SoftNightColors: ColorScheme = darkColorScheme(
     primary = Color(0xFFD7B4F3),
@@ -72,3 +84,22 @@ fun Context.isChineseLocale(): Boolean {
 
 fun SoundSetDefinition.displayTitle(isChinese: Boolean): String =
     if (isChinese) "$nameZh · $nameEn" else nameEn
+
+private val layerNameEnMap = mapOf(
+    "主腔体混响层" to "Main Reverb Chamber",
+    "呼吸低通声场层" to "Breathing Lowpass",
+    "心跳空间延迟层" to "Heartbeat Delay",
+    "轻柔呼吸" to "Gentle Breathing",
+    "低频水声共鸣" to "Deep Water Resonance",
+)
+
+private val layerNameZhMap = layerNameEnMap.entries.associate { (zh, en) -> en to zh }
+
+fun displaySoundscapeTitle(rawName: String, isChinese: Boolean, fallbackName: String): String {
+    if (rawName.isBlank()) return fallbackName
+    return if (isChinese) {
+        layerNameZhMap[rawName] ?: rawName
+    } else {
+        layerNameEnMap[rawName] ?: rawName
+    }
+}

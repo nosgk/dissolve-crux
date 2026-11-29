@@ -111,4 +111,5 @@
     <string name="edit_value_range">允许范围：%1$s ~ %2$s</string>
     <string name="deleted_item_msg">已移除 %1$s</string>
     <string name="service_connecting">正在初始化离线 Oboe 音频引擎…</string>
+    <string name="service_decoding_progress">正在解码离线音频 (%1$d / %2$d)…</string>
 </resources>
