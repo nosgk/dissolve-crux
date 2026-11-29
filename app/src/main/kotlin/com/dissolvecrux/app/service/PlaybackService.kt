@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.os.Binder
-import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
 import androidx.annotation.OptIn
@@ -40,9 +39,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.Locale
 import java.util.UUID
+import kotlin.time.Duration.Companion.milliseconds
 
 data class PlaybackServiceState(
     val ready: Boolean = false,
+    val audioReady: Boolean = false,
+    val playPending: Boolean = false,
     val isPlaying: Boolean = false,
     val loadingProgress: Pair<Int, Int>? = null,
     val presets: List<SavedPreset> = emptyList(),
@@ -88,6 +90,9 @@ class PlaybackService : MediaSessionService() {
     @Volatile
     private var audioFocusDuckGain = 1.0f
 
+    @Volatile
+    private var cancelPendingPlay = false
+
     private val _runtimeState = MutableStateFlow(PlaybackServiceState())
     val runtimeState: StateFlow<PlaybackServiceState> = _runtimeState.asStateFlow()
 
@@ -109,19 +114,17 @@ class PlaybackService : MediaSessionService() {
             setReferenceCounted(false)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                getString(R.string.notification_channel_name),
-                NotificationManager.IMPORTANCE_LOW,
-            ).apply {
-                setShowBadge(false)
-                setSound(null, null)
-                enableVibration(false)
-            }
-            nm.createNotificationChannel(channel)
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
         }
+        nm.createNotificationChannel(channel)
 
         val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
@@ -190,8 +193,7 @@ class PlaybackService : MediaSessionService() {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
-        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val sessionActivity = PendingIntent.getActivity(this, 0, launchIntent, piFlags)
 
         mediaSession = MediaSession.Builder(this, sessionPlayer)
@@ -228,6 +230,7 @@ class PlaybackService : MediaSessionService() {
                 ?: allPresets[restoredIdx].scene
 
             _runtimeState.value = _runtimeState.value.copy(
+                ready = true,
                 presets = allPresets,
                 activePresetIndex = restoredIdx,
                 scene = restoredScene,
@@ -239,13 +242,21 @@ class PlaybackService : MediaSessionService() {
 
             sceneMutex.withLock {
                 engineController.ensureInitialized()
-                engineController.syncScene(restoredScene, soundPack)
-                _runtimeState.value = _runtimeState.value.copy(ready = true, loadingProgress = null)
+                val neededSets = _runtimeState.value.scene.soundscapes
+                    .flatMap { it.sources }
+                    .map { it.soundSetId }
+                    .toSet()
+                engineController.preloadSoundSets(soundPack, neededSets)
+                engineController.syncScene(_runtimeState.value.scene, soundPack)
+                _runtimeState.value = _runtimeState.value.copy(
+                    audioReady = true,
+                    loadingProgress = null,
+                )
             }
         }
     }
 
-    override fun onBind(intent: Intent?): IBinder? {
+    override fun onBind(intent: Intent?): IBinder {
         val superBinder = super.onBind(intent)
         return superBinder ?: localBinder
     }
@@ -280,7 +291,9 @@ class PlaybackService : MediaSessionService() {
     fun getSoundPack(): SoundPack = soundPack
 
     fun togglePlayPause() {
-        if (_runtimeState.value.isPlaying) {
+        val st = _runtimeState.value
+        if (st.isPlaying || st.playPending) {
+            cancelPendingPlay = true
             pause()
         } else {
             play()
@@ -288,12 +301,17 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun play() {
+        cancelPendingPlay = false
+        if (!_runtimeState.value.audioReady) {
+            _runtimeState.value = _runtimeState.value.copy(playPending = true)
+        }
         serviceScope.launch {
             playInternal(requestFocus = true)
         }
     }
 
     fun pause() {
+        cancelPendingPlay = true
         serviceScope.launch {
             pauseInternal(abandonFocus = true)
         }
@@ -453,7 +471,7 @@ class PlaybackService : MediaSessionService() {
         val activeId = _runtimeState.value.presets.getOrNull(_runtimeState.value.activePresetIndex)?.id
         persistSceneJob?.cancel()
         persistSceneJob = serviceScope.launch {
-            delay(350L)
+            delay(350.milliseconds)
             presetRepository.saveWorkspace(scene, activeId)
         }
     }
@@ -476,10 +494,16 @@ class PlaybackService : MediaSessionService() {
 
     private suspend fun playInternal(requestFocus: Boolean) {
         if (requestFocus && !audioFocusController.requestFocus()) {
+            _runtimeState.value = _runtimeState.value.copy(playPending = false)
             return
         }
         sceneMutex.withLock {
-            if (!_runtimeState.value.ready) {
+            if (cancelPendingPlay) {
+                cancelPendingPlay = false
+                _runtimeState.value = _runtimeState.value.copy(playPending = false)
+                return
+            }
+            if (!_runtimeState.value.audioReady) {
                 engineController.ensureInitialized()
                 engineController.syncScene(_runtimeState.value.scene, soundPack)
             }
@@ -489,13 +513,21 @@ class PlaybackService : MediaSessionService() {
             applyEnvelopeGain()
 
             if (engineController.startPlayback()) {
-                _runtimeState.value = _runtimeState.value.copy(ready = true, isPlaying = true)
+                _runtimeState.value = _runtimeState.value.copy(
+                    ready = true,
+                    audioReady = true,
+                    playPending = false,
+                    loadingProgress = null,
+                    isPlaying = true,
+                )
                 syncMediaSessionMetadata()
                 ContextCompat.startForegroundService(
                     applicationContext,
                     Intent(applicationContext, PlaybackService::class.java),
                 )
                 acquireWakeLock()
+            } else {
+                _runtimeState.value = _runtimeState.value.copy(playPending = false)
             }
         }
     }
@@ -504,7 +536,7 @@ class PlaybackService : MediaSessionService() {
         abandonFocus: Boolean = true,
         resetSleepGainAfterPause: Boolean = false,
     ) {
-        _runtimeState.value = _runtimeState.value.copy(isPlaying = false)
+        _runtimeState.value = _runtimeState.value.copy(isPlaying = false, playPending = false)
         syncMediaSessionMetadata()
         engineController.pausePlaybackWithFade()
         if (resetSleepGainAfterPause) {

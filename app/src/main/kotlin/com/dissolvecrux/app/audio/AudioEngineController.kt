@@ -19,6 +19,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Coordinates lazy parallel Ogg->PCM asset decoding and lock-free synchronization with Oboe.
@@ -248,7 +249,7 @@ class AudioEngineController(
 
     suspend fun pausePlaybackWithFade() {
         NativeAudioBridge.nativePausePlayback()
-        delay(100L)
+        delay(100.milliseconds)
         NativeAudioBridge.nativePauseHardwareStream()
     }
 

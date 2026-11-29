@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         val intent = Intent(this, PlaybackService::class.java)
-        isBound = bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        isBound = bindService(intent, serviceConnection, BIND_AUTO_CREATE)
     }
 
     override fun onStop() {

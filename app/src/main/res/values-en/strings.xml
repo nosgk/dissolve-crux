@@ -11,6 +11,7 @@
 
     <string name="action_play">Play</string>
     <string name="action_pause">Pause</string>
+    <string name="action_preparing">Loading…</string>
     <string name="action_prev_preset">Prev Preset</string>
     <string name="action_next_preset">Next Preset</string>
     <string name="action_add_soundscape">Add Layer</string>
@@ -87,7 +88,7 @@
     <string name="presets_export_json">Copy JSON</string>
     <string name="presets_export_link">Copy Web Link</string>
     <string name="presets_import_title">Import JSON or Web #Link</string>
-    <string name="presets_import_hint">Paste JSON or https://dissolve.crux.sexy/#...</string>
+    <string name="presets_import_hint">Paste JSON or https://dissolve.crux.sexy/#…</string>
     <string name="presets_import_success">Imported preset: %1$s</string>
     <string name="presets_import_failed">Invalid JSON or web hash format</string>
     <string name="copied_to_clipboard">Copied to clipboard</string>

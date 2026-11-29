@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -49,6 +48,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -99,7 +99,6 @@ private enum class ActiveSheet {
     SETTINGS,
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DissolveMixerScreen(
     serviceConnected: Boolean,
@@ -246,17 +245,48 @@ fun DissolveMixerScreen(
                                         },
                                     ),
                                 ) {
-                                    Icon(
-                                        imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        contentDescription = null,
-                                    )
+                                    if (state.playPending && !state.isPlaying) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                            contentDescription = null,
+                                        )
+                                    }
                                     Spacer(Modifier.width(6.dp))
                                     Text(
                                         text = tr(
-                                            if (state.isPlaying) R.string.action_pause else R.string.action_play,
+                                            when {
+                                                state.isPlaying -> R.string.action_pause
+                                                state.playPending -> R.string.action_preparing
+                                                else -> R.string.action_play
+                                            },
                                         ),
                                         fontWeight = FontWeight.SemiBold,
                                     )
+                                }
+                            }
+
+                            state.loadingProgress?.let { (done, total) ->
+                                if (total > 0) {
+                                    Column(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        LinearProgressIndicator(
+                                            progress = { (done.toFloat() / total).coerceIn(0f, 1f) },
+                                            modifier = Modifier.fillMaxWidth(),
+                                        )
+                                        Text(
+                                            text = tr(R.string.service_decoding_progress, done, total),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                             }
 
@@ -442,11 +472,10 @@ fun DissolveMixerScreen(
                                         if (soundscapes.size > 1) {
                                             IconButton(
                                                 onClick = {
-                                                    val prev = scene
                                                     val nextList = soundscapes.filterNot { it.id == activeSoundscape.id }
                                                     onUpdateSceneTopology(scene.copy(soundscapes = nextList))
                                                     selectedSoundscapeIdx = safeScIdx.coerceAtMost(nextList.lastIndex)
-                                                    showUndoableDeletion(activeSoundscape.name, prev)
+                                                    showUndoableDeletion(activeSoundscape.name, scene)
                                                 },
                                                 modifier = Modifier.size(44.dp),
                                             ) {
@@ -554,12 +583,11 @@ fun DissolveMixerScreen(
                                         onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
                                     },
                                     onDelete = {
-                                        val prev = scene
                                         val nextSc = activeSoundscape.copy(
                                             sources = activeSoundscape.sources.filterNot { it.id == src.id },
                                         )
                                         onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
-                                        showUndoableDeletion(setDef?.nameZh ?: src.name, prev)
+                                        showUndoableDeletion(setDef?.nameZh ?: src.name, scene)
                                     },
                                 )
                             }
@@ -649,12 +677,11 @@ fun DissolveMixerScreen(
                                         onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
                                     },
                                     onDelete = {
-                                        val prev = scene
                                         val nextSc = activeSoundscape.copy(
                                             filters = activeSoundscape.filters.filterNot { it.id == flt.id },
                                         )
                                         onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
-                                        showUndoableDeletion(flt.name, prev)
+                                        showUndoableDeletion(flt.name, scene)
                                     },
                                 )
                             }

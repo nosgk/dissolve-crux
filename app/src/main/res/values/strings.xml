@@ -11,6 +11,7 @@
 
     <string name="action_play">播放</string>
     <string name="action_pause">暂停</string>
+    <string name="action_preparing">加载中…</string>
     <string name="action_prev_preset">上一预设</string>
     <string name="action_next_preset">下一预设</string>
     <string name="action_add_soundscape">添加声景</string>
@@ -87,7 +88,7 @@
     <string name="presets_export_json">复制 JSON</string>
     <string name="presets_export_link">复制网页分享码</string>
     <string name="presets_import_title">导入 JSON 或网页版 #分享链接</string>
-    <string name="presets_import_hint">粘贴 JSON 或 https://dissolve.crux.sexy/#...</string>
+    <string name="presets_import_hint">粘贴 JSON 或 https://dissolve.crux.sexy/#…</string>
     <string name="presets_import_success">已导入预设：%1$s</string>
     <string name="presets_import_failed">解析失败，请检查 JSON 或分享链接格式</string>
     <string name="copied_to_clipboard">已复制到剪贴板</string>

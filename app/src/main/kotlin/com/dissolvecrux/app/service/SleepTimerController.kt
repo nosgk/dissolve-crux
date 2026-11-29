@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.min
+import kotlin.time.Duration.Companion.milliseconds
 
 data class SleepTimerState(
     val active: Boolean = false,
@@ -63,7 +64,7 @@ class SleepTimerController(
             var remaining = durationMs
             while (remaining > 0L) {
                 val step = min(tickIntervalMs, remaining)
-                delay(step)
+                delay(step.milliseconds)
                 remaining -= step
 
                 val gain = computeFadeGain(remaining, effectiveFadeMs)

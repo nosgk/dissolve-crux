@@ -4,7 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -334,7 +333,6 @@ private fun formatPlain(v: Float): String {
     return if (s.contains('.')) s.trimEnd('0').trimEnd('.') else s
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SourceTrackCard(
     track: SourceTrackState,
