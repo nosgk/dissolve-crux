@@ -167,17 +167,17 @@ fun AddSoundBottomSheet(
                 },
             )
 
+            val filterChips = listOf(
+                SoundCatalogFilter.ALL to tr(R.string.sounds_filter_all, soundPack.soundSets.size),
+                SoundCatalogFilter.DISSOLVE to tr(R.string.sounds_filter_dissolve),
+                SoundCatalogFilter.VSP_2020 to tr(R.string.sounds_filter_vsp2020),
+                SoundCatalogFilter.VSP_2024 to tr(R.string.sounds_filter_vsp2024),
+                SoundCatalogFilter.INTERVAL to tr(R.string.sounds_filter_interval),
+                SoundCatalogFilter.LOOPING to tr(R.string.sounds_filter_looping),
+            )
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                val filterChips = listOf(
-                    SoundCatalogFilter.ALL to tr(R.string.sounds_filter_all, soundPack.soundSets.size),
-                    SoundCatalogFilter.DISSOLVE to tr(R.string.sounds_filter_dissolve),
-                    SoundCatalogFilter.VSP_2020 to tr(R.string.sounds_filter_vsp2020),
-                    SoundCatalogFilter.VSP_2024 to tr(R.string.sounds_filter_vsp2024),
-                    SoundCatalogFilter.INTERVAL to tr(R.string.sounds_filter_interval),
-                    SoundCatalogFilter.LOOPING to tr(R.string.sounds_filter_looping),
-                )
                 items(filterChips) { (filterType, label) ->
                     FilterChip(
                         selected = selectedFilter == filterType,
