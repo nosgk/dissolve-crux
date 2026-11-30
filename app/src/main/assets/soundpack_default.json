@@ -2,7 +2,7 @@
   "packId": "builtin-dissolve-v1",
   "packNameZh": "Dissolve 原生离线音源库",
   "packNameEn": "Dissolve Built-in SoundPack",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "sourceOrigin": "bundled_assets",
   "soundSets": [
     {
@@ -2366,6 +2366,298 @@
           "sampleRateHz": 44100,
           "durationSec": 1.233469,
           "sizeBytes": 18269
+        }
+      ]
+    },
+    {
+      "id": "VSP_Burps_Rapax_2026",
+      "nameZh": "2026 Rapax 打嗝精选",
+      "nameEn": "2026 Rapax Burps (Sep)",
+      "sourceType": "IntervalSource",
+      "defaults": {
+        "volume": 0.8,
+        "intervalMinSec": 5.0,
+        "intervalMaxSec": 12.0,
+        "pitchMin": 0.88,
+        "pitchMax": 1.12,
+        "panMin": -0.6,
+        "panMax": 0.6
+      },
+      "clips": [
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_1_5d14b2",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_1_5d14b2.ogg",
+          "titleEn": "Rapax Burp (1)",
+          "titleZh": "Rapax Burp (1)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 1.285708,
+          "sizeBytes": 18507
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_10_738d51",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_10_738d51.ogg",
+          "titleEn": "Rapax Burp (10)",
+          "titleZh": "Rapax Burp (10)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 1.821438,
+          "sizeBytes": 28289
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_11_f673a2",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_11_f673a2.ogg",
+          "titleEn": "Rapax Burp (11)",
+          "titleZh": "Rapax Burp (11)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.25,
+          "sizeBytes": 39851
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_12_1937b8",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_12_1937b8.ogg",
+          "titleEn": "Rapax Burp (12)",
+          "titleZh": "Rapax Burp (12)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 4.178562,
+          "sizeBytes": 74071
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_13_bf72cd",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_13_bf72cd.ogg",
+          "titleEn": "Rapax Burp (13)",
+          "titleZh": "Rapax Burp (13)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.142854,
+          "sizeBytes": 33738
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_14_25f715",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_14_25f715.ogg",
+          "titleEn": "Rapax Burp (14)",
+          "titleZh": "Rapax Burp (14)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 0.857146,
+          "sizeBytes": 14706
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_15_6c39be",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_15_6c39be.ogg",
+          "titleEn": "Rapax Burp (15)",
+          "titleZh": "Rapax Burp (15)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.464292,
+          "sizeBytes": 44168
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_16_10a6dc",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_16_10a6dc.ogg",
+          "titleEn": "Rapax Burp (16)",
+          "titleZh": "Rapax Burp (16)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.142854,
+          "sizeBytes": 37861
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_17_5c399b",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_17_5c399b.ogg",
+          "titleEn": "Rapax Burp (17)",
+          "titleZh": "Rapax Burp (17)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 1.821438,
+          "sizeBytes": 29336
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_18_793fa9",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_18_793fa9.ogg",
+          "titleEn": "Rapax Burp (18)",
+          "titleZh": "Rapax Burp (18)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.089292,
+          "sizeBytes": 40369
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_19_ce1b68",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_19_ce1b68.ogg",
+          "titleEn": "Rapax Burp (19)",
+          "titleZh": "Rapax Burp (19)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.142854,
+          "sizeBytes": 35670
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_2_5d47b6",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_2_5d47b6.ogg",
+          "titleEn": "Rapax Burp (2)",
+          "titleZh": "Rapax Burp (2)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 3.214292,
+          "sizeBytes": 54182
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_20_149791",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_20_149791.ogg",
+          "titleEn": "Rapax Burp (20)",
+          "titleZh": "Rapax Burp (20)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 3.428562,
+          "sizeBytes": 62959
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_21_0fa8a5",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_21_0fa8a5.ogg",
+          "titleEn": "Rapax Burp (21)",
+          "titleZh": "Rapax Burp (21)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.25,
+          "sizeBytes": 40092
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_22_d4c308",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_22_d4c308.ogg",
+          "titleEn": "Rapax Burp (22)",
+          "titleZh": "Rapax Burp (22)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.25,
+          "sizeBytes": 38005
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_23_eb1453",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_23_eb1453.ogg",
+          "titleEn": "Rapax Burp (23)",
+          "titleZh": "Rapax Burp (23)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 1.607146,
+          "sizeBytes": 23710
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_24_80662b",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_24_80662b.ogg",
+          "titleEn": "Rapax Burp (24)",
+          "titleZh": "Rapax Burp (24)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 0.642854,
+          "sizeBytes": 10508
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_25_b10364",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_25_b10364.ogg",
+          "titleEn": "Rapax Burp (25)",
+          "titleZh": "Rapax Burp (25)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 1.071438,
+          "sizeBytes": 21461
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_3_b6b164",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_3_b6b164.ogg",
+          "titleEn": "Rapax Burp (3)",
+          "titleZh": "Rapax Burp (3)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 3.107146,
+          "sizeBytes": 54815
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_4_bb10ef",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_4_bb10ef.ogg",
+          "titleEn": "Rapax Burp (4)",
+          "titleZh": "Rapax Burp (4)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.892854,
+          "sizeBytes": 48356
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_5_b01f02",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_5_b01f02.ogg",
+          "titleEn": "Rapax Burp (5)",
+          "titleZh": "Rapax Burp (5)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 0.964292,
+          "sizeBytes": 15719
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_6_fa984c",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_6_fa984c.ogg",
+          "titleEn": "Rapax Burp (6)",
+          "titleZh": "Rapax Burp (6)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.678562,
+          "sizeBytes": 45883
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_7_3dd1ca",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_7_3dd1ca.ogg",
+          "titleEn": "Rapax Burp (7)",
+          "titleZh": "Rapax Burp (7)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 3.107146,
+          "sizeBytes": 50777
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_8_e4e037",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_8_e4e037.ogg",
+          "titleEn": "Rapax Burp (8)",
+          "titleZh": "Rapax Burp (8)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 2.464292,
+          "sizeBytes": 40453
+        },
+        {
+          "key": "vsp/burps_rapax_2026/rapax_burp_9_8f5139",
+          "assetPath": "audio/vsp/burps_rapax_2026/rapax_burp_9_8f5139.ogg",
+          "titleEn": "Rapax Burp (9)",
+          "titleZh": "Rapax Burp (9)",
+          "groupTag": "Rapax · Sep 2026",
+          "channels": 2,
+          "sampleRateHz": 48000,
+          "durationSec": 0.535708,
+          "sizeBytes": 11153
         }
       ]
     },

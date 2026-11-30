@@ -356,6 +356,26 @@ void testStrictPresetSwapVariantUpdateAndPreview() {
                 peakA, peakHigh, prevPeak);
 }
 
+void testIntervalNudgeTriggerSoon() {
+    auto clip = makeSineClip("nudge_tone", 44100, 1, 22050, 440.0f, 0.5f);
+    IntervalSourceNode node("i_nudge", "Guts", {clip}, 99);
+    node.setParameters(1.0f, 15.0f, 30.0f, 1.0f, 1.0f, 0.0f, 0.0f, true, false);
+    node.prepare(48000.0f);
+
+    // Even when initially active with a long interval, nudging (e.g. Solo) triggers within ~80ms
+    node.nudgeTriggerSoon();
+    std::vector<float> outL(4096, 0.0f), outR(4096, 0.0f);
+    float energy = 0.0f;
+    for (int blk = 0; blk < 2; ++blk) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        node.render(outL.data(), outR.data(), 4096);
+        for (float s : outL) energy += s * s;
+    }
+    assert(energy > 1e-2f);
+    std::printf("[PASS] testIntervalNudgeTriggerSoon\n");
+}
+
 }  // namespace
 
 int main() {
@@ -367,6 +387,7 @@ int main() {
     testEngineStressAndLimiter();
     testStrictTrackMuteDisableAndActivation();
     testStrictPresetSwapVariantUpdateAndPreview();
+    testIntervalNudgeTriggerSoon();
     std::printf("ALL C++ DSP & SCHEDULER TESTS PASSED.\n");
     return 0;
 }

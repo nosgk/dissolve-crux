@@ -31,6 +31,8 @@ object BuiltInPresets {
 
         val gentleScene = MixerSceneState(
             masterVolume = 0.85f,
+            multiLayerMixEnabled = false,
+            selectedSoundscapeId = "gentle_sc0",
             soundscapes = listOf(
                 SoundscapeState(
                     id = "gentle_sc0",
@@ -69,6 +71,8 @@ object BuiltInPresets {
 
         val deepScene = MixerSceneState(
             masterVolume = 0.85f,
+            multiLayerMixEnabled = false,
+            selectedSoundscapeId = "deep_sc0",
             soundscapes = listOf(
                 SoundscapeState(
                     id = "deep_sc0",

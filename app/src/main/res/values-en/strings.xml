@@ -44,8 +44,19 @@
 
     <string name="badge_interval">Random · %1$d clips</string>
     <string name="badge_loop">Seamless Loop</string>
-    <string name="mute_short">M</string>
-    <string name="solo_short">S</string>
+    <string name="mute_short">Mute M</string>
+    <string name="solo_short">Solo S</string>
+
+    <string name="mix_mode_single">Selected Layer Only</string>
+    <string name="mix_mode_multi">Multi-Layer Mix</string>
+    <string name="mix_mode_single_desc">Only active tracks (%2$d on) &amp; FX in "%1$s" are playing</string>
+    <string name="mix_mode_multi_desc">Mixing %1$d active layer(s) simultaneously (layer Switch / Mute M / Solo S)</string>
+    <string name="layer_silent_hint">No active audible tracks in this soundscape layer (silent output)</string>
+    <string name="layer_muted_hint">This soundscape layer is muted or silenced by another layer\'s Solo</string>
+    <string name="track_status_off">Off</string>
+    <string name="track_status_muted">Muted (M)</string>
+    <string name="track_status_solo_blocked">Muted by Solo (S)</string>
+    <string name="ms_help_hint">Mute(M) silences this track · Solo(S) isolates only this track (auto-enables)</string>
 
     <string name="param_volume">Volume</string>
     <string name="param_pitch">Pitch / Speed</string>
@@ -130,7 +141,7 @@
     <string name="sounds_filter_all">All (%1$d)</string>
     <string name="sounds_filter_dissolve">Dissolve Orig</string>
     <string name="sounds_filter_vsp2020">VSP 2020</string>
-    <string name="sounds_filter_vsp2024">VSP 2024 &amp; VRC</string>
+    <string name="sounds_filter_vsp2024">VSP 2024–26</string>
     <string name="sounds_filter_interval">Interval</string>
     <string name="sounds_filter_looping">Looping</string>
     <string name="sounds_meta_interval">Random · %1$d clips · %2$s</string>

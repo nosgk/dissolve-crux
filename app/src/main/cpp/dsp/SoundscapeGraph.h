@@ -118,10 +118,21 @@ public:
         timerInitialized_ = true;
     }
 
+    /**
+     * Caps the next interval trigger wait to <=80ms (used when user solos a slow interval track).
+     */
+    void nudgeTriggerSoon() {
+        nudgeSoon_.store(true, std::memory_order_release);
+    }
+
     void render(float* outL, float* outR, int numFrames) {
         if (numFrames <= 0) return;
         if (paramsDirty_.exchange(false, std::memory_order_acquire)) {
             applyPendingParams(false);
+        }
+        if (nudgeSoon_.exchange(false, std::memory_order_acquire) && active_ && !effectiveMuted_) {
+            const int64_t cap = std::max<int64_t>(1, static_cast<int64_t>(0.08f * sampleRate_));
+            remainingFrames_ = std::min<int64_t>(std::max<int64_t>(0, remainingFrames_), cap);
         }
 
         // Precompute per-frame combined gain once (not per voice).
@@ -238,6 +249,7 @@ private:
     std::atomic<bool> pendingActive_{true};
     std::atomic<bool> pendingEffectiveMuted_{false};
     std::atomic<bool> paramsDirty_{false};
+    std::atomic<bool> nudgeSoon_{false};
 
     float volume_ = 1.0f;
     float intervalMinSec_ = 4.0f;
@@ -490,6 +502,7 @@ private:
     std::atomic<bool> pendingActive_{true};
     std::atomic<bool> pendingEffectiveMuted_{false};
     std::atomic<bool> paramsDirty_{false};
+    std::atomic<bool> nudgeSoon_{false};
 
     float volume_ = 1.0f;
     float pitch_ = 1.0f;

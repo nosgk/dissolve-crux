@@ -503,6 +503,19 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateIntervalNode(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeNudgeIntervalNode(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jNodeId) {
+    const std::string id = jstringToStd(env, jNodeId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gIntervalNodes.find(id);
+    if (it != gIntervalNodes.end()) {
+        it->second->nudgeTriggerSoon();
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateLoopingNode(
         JNIEnv* env,
         jobject /* thiz */,

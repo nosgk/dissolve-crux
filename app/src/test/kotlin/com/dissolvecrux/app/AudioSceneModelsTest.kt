@@ -57,21 +57,57 @@ class AudioSceneModelsTest {
         val sc1 = SoundscapeState(id = "sc1", name = "A", sources = listOf(s1, s2), soloed = false)
         val sc2 = SoundscapeState(id = "sc2", name = "B", sources = listOf(s3), soloed = true)
 
-        val mutes = SceneMixCalculator.computeEffectiveMutes(MixerSceneState(listOf(sc1, sc2)))
+        val mutes = SceneMixCalculator.computeEffectiveMutes(
+            MixerSceneState(listOf(sc1, sc2), multiLayerMixEnabled = true),
+        )
         assertTrue(mutes.soundscapeMuted["sc1"] == true)
         assertFalse(mutes.soundscapeMuted["sc2"] == true)
         assertTrue(mutes.sourceMuted["s1"] == true)
         assertTrue(mutes.sourceMuted["s2"] == true)
         assertFalse(mutes.sourceMuted["s3"] == true)
 
-        // With no soundscape solo, track-level solo inside sc1 isolates s1 over s2.
+        // With no soundscape solo in multi-layer mode, track-level solo inside sc1 isolates s1 over s2.
         val sc1SoloOnly = sc1.copy(soloed = false)
         val mutes2 = SceneMixCalculator.computeEffectiveMutes(
-            MixerSceneState(listOf(sc1SoloOnly, sc2.copy(soloed = false))),
+            MixerSceneState(listOf(sc1SoloOnly, sc2.copy(soloed = false)), multiLayerMixEnabled = true),
         )
         assertFalse(mutes2.sourceMuted["s1"] == true)
         assertTrue(mutes2.sourceMuted["s2"] == true)
         assertFalse(mutes2.sourceMuted["s3"] == true)
+
+        // Deactivating sc2 mutes sc2 and its tracks even without M.
+        val mutes3 = SceneMixCalculator.computeEffectiveMutes(
+            MixerSceneState(listOf(sc1SoloOnly, sc2.copy(active = false, soloed = false)), multiLayerMixEnabled = true),
+        )
+        assertTrue(mutes3.soundscapeMuted["sc2"] == true)
+        assertTrue(mutes3.sourceMuted["s3"] == true)
+    }
+
+    @Test
+    fun mixCalculator_planBDefaultIsolatesSelectedSoundscapeOnly() {
+        val s1 = SourceTrackState(id = "s1", soundSetId = "Rumble", name = "Rumble", isInterval = false)
+        val s2 = SourceTrackState(id = "s2", soundSetId = "Guts", name = "Guts", isInterval = true)
+        val s3 = SourceTrackState(id = "s3", soundSetId = "Breathing", name = "Breathing", isInterval = false)
+        val sc1 = SoundscapeState(id = "sc1", name = "A", sources = listOf(s1, s2))
+        val sc2 = SoundscapeState(id = "sc2", name = "B", sources = listOf(s3), soloed = true)
+
+        // Default single-layer focus: only sc1 (selected) is unmuted; sc2 and s3 stay silent.
+        val focusSc1 = SceneMixCalculator.computeEffectiveMutes(
+            MixerSceneState(soundscapes = listOf(sc1, sc2), multiLayerMixEnabled = false, selectedSoundscapeId = "sc1"),
+        )
+        assertFalse(focusSc1.soundscapeMuted["sc1"] == true)
+        assertTrue(focusSc1.soundscapeMuted["sc2"] == true)
+        assertFalse(focusSc1.sourceMuted["s1"] == true)
+        assertTrue(focusSc1.sourceMuted["s3"] == true)
+
+        // Switching selectedSoundscapeId to sc2 plays sc2 only and mutes sc1.
+        val focusSc2 = SceneMixCalculator.computeEffectiveMutes(
+            MixerSceneState(soundscapes = listOf(sc1, sc2), multiLayerMixEnabled = false, selectedSoundscapeId = "sc2"),
+        )
+        assertTrue(focusSc2.soundscapeMuted["sc1"] == true)
+        assertFalse(focusSc2.soundscapeMuted["sc2"] == true)
+        assertTrue(focusSc2.sourceMuted["s1"] == true)
+        assertFalse(focusSc2.sourceMuted["s3"] == true)
     }
 
     @Test

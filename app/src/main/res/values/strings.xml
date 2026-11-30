@@ -44,8 +44,19 @@
 
     <string name="badge_interval">随机 · %1$d 变体</string>
     <string name="badge_loop">连续循环</string>
-    <string name="mute_short">M</string>
-    <string name="solo_short">S</string>
+    <string name="mute_short">静音 M</string>
+    <string name="solo_short">独奏 S</string>
+
+    <string name="mix_mode_single">仅播所选声景</string>
+    <string name="mix_mode_multi">多层并行叠加</string>
+    <string name="mix_mode_single_desc">严格只播放当前页签「%1$s」内的启用轨道（%2$d 轨开启）与效果器</string>
+    <string name="mix_mode_multi_desc">多层混音开启：当前共 %1$d 个声景层并行发声，可独立开关/静音/独奏</string>
+    <string name="layer_silent_hint">当前声景下已无启用的发声轨道（输出静音）</string>
+    <string name="layer_muted_hint">当前声景层已静音或未在独奏选中范围内</string>
+    <string name="track_status_off">已关闭</string>
+    <string name="track_status_muted">已静音 (M)</string>
+    <string name="track_status_solo_blocked">已被其他独奏 (S) 屏蔽</string>
+    <string name="ms_help_hint">静音(M)=仅静音本条 · 独奏(S)=只听本条（会自动开启并解除自身静音）</string>
 
     <string name="param_volume">音量</string>
     <string name="param_pitch">音调 / 变速</string>
@@ -130,7 +141,7 @@
     <string name="sounds_filter_all">全部 (%1$d)</string>
     <string name="sounds_filter_dissolve">Dissolve 原版</string>
     <string name="sounds_filter_vsp2020">2020 VSP</string>
-    <string name="sounds_filter_vsp2024">2024 &amp; VRC</string>
+    <string name="sounds_filter_vsp2024">2024–26 &amp; VRC</string>
     <string name="sounds_filter_interval">随机触发</string>
     <string name="sounds_filter_looping">连续循环</string>
     <string name="sounds_meta_interval">随机 %1$d 变体 · %2$s</string>

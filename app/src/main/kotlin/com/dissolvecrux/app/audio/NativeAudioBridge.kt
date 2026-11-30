@@ -121,6 +121,8 @@ object NativeAudioBridge {
         effectiveMuted: Boolean,
     )
 
+    external fun nativeNudgeIntervalNode(nodeId: String)
+
     external fun nativeUpdateLoopingNode(
         nodeId: String,
         volume: Float,

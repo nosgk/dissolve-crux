@@ -362,10 +362,15 @@ class PlaybackService : MediaSessionService() {
 
     fun updateSceneParameters(nextScene: MixerSceneState) {
         userModifiedSceneBeforeRestore = true
+        val prevScene = _runtimeState.value.scene
+        val mutes = com.dissolvecrux.app.audio.SceneMixCalculator.computeEffectiveMutes(nextScene)
         val needsLazyDecode = nextScene.soundscapes.any { sc ->
-            sc.sources.any { src ->
-                src.active && !engineController.hasAllClipsLoaded(src, soundPack)
-            }
+            mutes.soundscapeMuted[sc.id] != true &&
+                sc.sources.any { src ->
+                    src.active &&
+                        mutes.sourceMuted[src.id] != true &&
+                        !engineController.hasAllClipsLoaded(src, soundPack)
+                }
         }
         if (needsLazyDecode) {
             updateSceneTopology(nextScene)
@@ -374,6 +379,18 @@ class PlaybackService : MediaSessionService() {
         _runtimeState.value = _runtimeState.value.copy(scene = nextScene)
         if (_runtimeState.value.audioReady) {
             engineController.updateParametersOnly(nextScene)
+            // Nudge newly soloed active interval tracks so Solo feels responsive right away.
+            val prevTracks = prevScene.soundscapes.flatMap { it.sources }.associateBy { it.id }
+            nextScene.soundscapes.forEach { sc ->
+                if (mutes.soundscapeMuted[sc.id] != true) {
+                    sc.sources.forEach { src ->
+                        val wasSolo = prevTracks[src.id]?.soloed == true
+                        if (src.isInterval && src.active && src.soloed && !wasSolo) {
+                            engineController.nudgeIntervalTrackSoon(src.id)
+                        }
+                    }
+                }
+            }
         }
         schedulePersistWorkspace(nextScene)
     }

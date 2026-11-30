@@ -114,6 +114,7 @@ sealed interface FilterNodeState {
 data class SoundscapeState(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
+    val active: Boolean = true,
     val volume: Float = 1.0f,
     val muted: Boolean = false,
     val soloed: Boolean = false,
@@ -125,7 +126,18 @@ data class SoundscapeState(
 data class MixerSceneState(
     val soundscapes: List<SoundscapeState> = emptyList(),
     val masterVolume: Float = 1.0f,
-)
+    val multiLayerMixEnabled: Boolean = false,
+    val selectedSoundscapeId: String? = null,
+) {
+    fun resolvedSelectedIndex(): Int {
+        if (soundscapes.isEmpty()) return 0
+        val sid = selectedSoundscapeId ?: return 0
+        return soundscapes.indexOfFirst { it.id == sid }.takeIf { it >= 0 } ?: 0
+    }
+
+    fun resolvedSelectedSoundscape(): SoundscapeState? =
+        soundscapes.getOrNull(resolvedSelectedIndex())
+}
 
 data class EffectiveMuteMap(
     val soundscapeMuted: Map<String, Boolean>,
@@ -133,19 +145,35 @@ data class EffectiveMuteMap(
 )
 
 /**
- * Computes DAW-standard Mute & Solo effective states across soundscapes and sibling tracks.
+ * Computes effective Mute & Solo states under either single-soundscape focus mode (Plan B default)
+ * or multi-layer parallel mixing mode.
  */
 object SceneMixCalculator {
     fun computeEffectiveMutes(scene: MixerSceneState): EffectiveMuteMap {
-        val anySoundscapeSolo = scene.soundscapes.any { it.soloed }
         val scMuted = HashMap<String, Boolean>(scene.soundscapes.size)
         val srcMuted = HashMap<String, Boolean>()
 
+        if (!scene.multiLayerMixEnabled) {
+            val selectedId = scene.resolvedSelectedSoundscape()?.id
+            for (sc in scene.soundscapes) {
+                val effScMute = (sc.id != selectedId) || !sc.active || sc.muted
+                scMuted[sc.id] = effScMute
+
+                val anySourceSolo = sc.sources.any { it.active && it.soloed && !it.muted }
+                for (src in sc.sources) {
+                    val effSrcMute = effScMute || src.muted || (anySourceSolo && !src.soloed)
+                    srcMuted[src.id] = effSrcMute
+                }
+            }
+            return EffectiveMuteMap(soundscapeMuted = scMuted, sourceMuted = srcMuted)
+        }
+
+        val anySoundscapeSolo = scene.soundscapes.any { it.active && it.soloed && !it.muted }
         for (sc in scene.soundscapes) {
-            val effScMute = sc.muted || (anySoundscapeSolo && !sc.soloed)
+            val effScMute = !sc.active || sc.muted || (anySoundscapeSolo && !sc.soloed)
             scMuted[sc.id] = effScMute
 
-            val anySourceSolo = sc.sources.any { it.soloed }
+            val anySourceSolo = sc.sources.any { it.active && it.soloed && !it.muted }
             for (src in sc.sources) {
                 val effSrcMute = effScMute || src.muted || (anySourceSolo && !src.soloed)
                 srcMuted[src.id] = effSrcMute
@@ -250,7 +278,11 @@ object WebPermalinkCodec {
                 filters = filters,
             )
         }
-        return MixerSceneState(soundscapes = soundscapes)
+        return MixerSceneState(
+            soundscapes = soundscapes,
+            multiLayerMixEnabled = false,
+            selectedSoundscapeId = soundscapes.firstOrNull()?.id,
+        )
     }
 
     fun encodeWebHash(scene: MixerSceneState): String {

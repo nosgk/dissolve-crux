@@ -59,12 +59,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -130,7 +130,6 @@ fun DissolveMixerScreen(
     val snackbarHostState = remember { SnackbarHostState() }
 
     var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
-    var selectedSoundscapeIdx by remember { mutableIntStateOf(0) }
     var touchLocked by remember { mutableStateOf(false) }
     var dimMode by remember { mutableStateOf(false) }
     var renamingSoundscape by remember { mutableStateOf<SoundscapeState?>(null) }
@@ -141,8 +140,8 @@ fun DissolveMixerScreen(
     }
     val scene = state.scene
     val soundscapes = scene.soundscapes
-    val safeScIdx = selectedSoundscapeIdx.coerceIn(0, (soundscapes.size - 1).coerceAtLeast(0))
-    val activeSoundscape = soundscapes.getOrNull(safeScIdx)
+    val safeScIdx = scene.resolvedSelectedIndex()
+    val activeSoundscape = scene.resolvedSelectedSoundscape()
     val effectiveMutes = remember(scene) { SceneMixCalculator.computeEffectiveMutes(scene) }
     val activePreset = state.presets.getOrNull(state.activePresetIndex)
 
@@ -362,7 +361,84 @@ fun DissolveMixerScreen(
                         }
                     }
 
-                    // 2. Soundscape Layer Tab Strip
+                    // 2. Mix Mode Selector (Plan B: Selected Layer Only by default, optional Multi-Layer Mix)
+                    val activeAudibleLayers = soundscapes.count { sc ->
+                        effectiveMutes.soundscapeMuted[sc.id] != true &&
+                            sc.sources.any { it.active && effectiveMutes.sourceMuted[it.id] != true }
+                    }
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                FilterChip(
+                                    selected = !scene.multiLayerMixEnabled,
+                                    onClick = {
+                                        if (scene.multiLayerMixEnabled) {
+                                            onUpdateSceneParameters(
+                                                scene.copy(
+                                                    multiLayerMixEnabled = false,
+                                                    selectedSoundscapeId = activeSoundscape?.id,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(tr(R.string.mix_mode_single)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
+                                    ),
+                                )
+                                FilterChip(
+                                    selected = scene.multiLayerMixEnabled,
+                                    onClick = {
+                                        if (!scene.multiLayerMixEnabled) {
+                                            onUpdateSceneParameters(
+                                                scene.copy(
+                                                    multiLayerMixEnabled = true,
+                                                    selectedSoundscapeId = activeSoundscape?.id,
+                                                ),
+                                            )
+                                        }
+                                    },
+                                    label = { Text(tr(R.string.mix_mode_multi)) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),
+                                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
+                                    ),
+                                )
+                            }
+                            val selectedName = activeSoundscape?.let {
+                                displaySoundscapeTitle(
+                                    rawName = it.name,
+                                    isChinese = isZh,
+                                    fallbackName = tr(R.string.soundscape_prefix, safeScIdx + 1),
+                                )
+                            } ?: ""
+                            val selectedActiveTracks = activeSoundscape?.sources?.count {
+                                it.active && effectiveMutes.sourceMuted[it.id] != true
+                            } ?: 0
+                            Text(
+                                text = if (scene.multiLayerMixEnabled) {
+                                    tr(R.string.mix_mode_multi_desc, activeAudibleLayers)
+                                } else {
+                                    tr(R.string.mix_mode_single_desc, selectedName, selectedActiveTracks)
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+
+                    // 3. Soundscape Layer Tab Strip
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         contentPadding = PaddingValues(horizontal = 2.dp),
@@ -375,14 +451,30 @@ fun DissolveMixerScreen(
                                 isChinese = isZh,
                                 fallbackName = tr(R.string.soundscape_prefix, idx + 1),
                             )
+                            val audibleTracks = sc.sources.count {
+                                it.active && effectiveMutes.sourceMuted[it.id] != true
+                            }
+                            val isLayerAudible = effectiveMutes.soundscapeMuted[sc.id] != true && audibleTracks > 0
+                            val chipLabel = buildString {
+                                if (isLayerAudible) append("● ")
+                                append(label)
+                                append(" ($audibleTracks)")
+                                if (scene.multiLayerMixEnabled) {
+                                    when {
+                                        !sc.active -> append(" · ${tr(R.string.track_status_off)}")
+                                        sc.muted -> append(" (M)")
+                                        sc.soloed -> append(" (S)")
+                                    }
+                                } else if (sc.muted && isSelected) {
+                                    append(" (M)")
+                                }
+                            }
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { selectedSoundscapeIdx = idx },
-                                label = {
-                                    Text(
-                                        text = if (sc.muted) "$label (M)" else if (sc.soloed) "$label (S)" else label,
-                                    )
+                                onClick = {
+                                    onUpdateSceneParameters(scene.copy(selectedSoundscapeId = sc.id))
                                 },
+                                label = { Text(text = chipLabel) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
                                     selectedLabelColor = MaterialTheme.colorScheme.primary,
@@ -397,9 +489,11 @@ fun DissolveMixerScreen(
                                         id = "sc_${UUID.randomUUID()}",
                                         name = context.getString(R.string.soundscape_prefix, newIndex),
                                     )
-                                    val updated = scene.copy(soundscapes = soundscapes + newLayer)
+                                    val updated = scene.copy(
+                                        soundscapes = soundscapes + newLayer,
+                                        selectedSoundscapeId = newLayer.id,
+                                    )
                                     onUpdateSceneTopology(updated)
-                                    selectedSoundscapeIdx = updated.soundscapes.lastIndex
                                 },
                                 modifier = Modifier.heightIn(min = 40.dp),
                             ) {
@@ -410,9 +504,12 @@ fun DissolveMixerScreen(
                         }
                     }
 
-                    // 3. Active Soundscape Layer Controls + Sources + Filter Chain
+                    // 4. Active Soundscape Layer Controls + Sources + Filter Chain
                     if (activeSoundscape != null) {
                         val scEffMuted = effectiveMutes.soundscapeMuted[activeSoundscape.id] == true
+                        val layerAudibleCount = activeSoundscape.sources.count {
+                            it.active && effectiveMutes.sourceMuted[it.id] != true
+                        }
                         Card(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(18.dp),
@@ -451,35 +548,68 @@ fun DissolveMixerScreen(
                                         )
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        if (scene.multiLayerMixEnabled) {
+                                            Switch(
+                                                checked = activeSoundscape.active,
+                                                onCheckedChange = { enabled ->
+                                                    val next = replaceSoundscape(
+                                                        scene,
+                                                        activeSoundscape.copy(active = enabled),
+                                                    )
+                                                    onUpdateSceneParameters(next)
+                                                },
+                                            )
+                                        }
                                         FilterChip(
                                             selected = activeSoundscape.muted,
                                             onClick = {
+                                                val nextMuted = !activeSoundscape.muted
                                                 val next = replaceSoundscape(
                                                     scene,
-                                                    activeSoundscape.copy(muted = !activeSoundscape.muted),
+                                                    activeSoundscape.copy(
+                                                        muted = nextMuted,
+                                                        soloed = if (nextMuted) false else activeSoundscape.soloed,
+                                                    ),
                                                 )
                                                 onUpdateSceneParameters(next)
                                             },
                                             label = { Text(tr(R.string.mute_short)) },
                                         )
-                                        FilterChip(
-                                            selected = activeSoundscape.soloed,
-                                            onClick = {
-                                                val next = replaceSoundscape(
-                                                    scene,
-                                                    activeSoundscape.copy(soloed = !activeSoundscape.soloed),
-                                                )
-                                                onUpdateSceneParameters(next)
-                                            },
-                                            label = { Text(tr(R.string.solo_short)) },
-                                        )
+                                        if (scene.multiLayerMixEnabled) {
+                                            FilterChip(
+                                                selected = activeSoundscape.soloed,
+                                                onClick = {
+                                                    val nextSolo = !activeSoundscape.soloed
+                                                    val next = replaceSoundscape(
+                                                        scene,
+                                                        activeSoundscape.copy(
+                                                            soloed = nextSolo,
+                                                            muted = if (nextSolo) false else activeSoundscape.muted,
+                                                            active = if (nextSolo) true else activeSoundscape.active,
+                                                        ),
+                                                    )
+                                                    onUpdateSceneParameters(next)
+                                                },
+                                                label = { Text(tr(R.string.solo_short)) },
+                                            )
+                                        }
                                         if (soundscapes.size > 1) {
                                             IconButton(
                                                 onClick = {
                                                     val nextList = soundscapes.filterNot { it.id == activeSoundscape.id }
-                                                    onUpdateSceneTopology(scene.copy(soundscapes = nextList))
-                                                    selectedSoundscapeIdx = safeScIdx.coerceAtMost(nextList.lastIndex)
+                                                    val nextSelectedId = nextList.getOrNull(
+                                                        safeScIdx.coerceAtMost(nextList.lastIndex),
+                                                    )?.id
+                                                    onUpdateSceneTopology(
+                                                        scene.copy(
+                                                            soundscapes = nextList,
+                                                            selectedSoundscapeId = nextSelectedId,
+                                                        ),
+                                                    )
                                                     showUndoableDeletion(activeSoundscape.name, scene)
                                                 },
                                                 modifier = Modifier.size(44.dp),
@@ -516,31 +646,54 @@ fun DissolveMixerScreen(
                                             .heightIn(min = 48.dp),
                                     )
                                 }
+
+                                if (scEffMuted || layerAudibleCount == 0) {
+                                    Text(
+                                        text = if (scEffMuted) {
+                                            tr(R.string.layer_muted_hint)
+                                        } else {
+                                            tr(R.string.layer_silent_hint)
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (scEffMuted) {
+                                            MaterialTheme.colorScheme.error
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                }
                             }
                         }
 
                         // Sources Section
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
-                                Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                Text(
-                                    text = tr(R.string.section_sources, activeSoundscape.sources.size),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                    Text(
+                                        text = tr(R.string.section_sources, activeSoundscape.sources.size),
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                    )
+                                }
+                                FilledTonalButton(onClick = { activeSheet = ActiveSheet.ADD_SOUND }) {
+                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(tr(R.string.action_add_sound))
+                                }
                             }
-                            FilledTonalButton(onClick = { activeSheet = ActiveSheet.ADD_SOUND }) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr(R.string.action_add_sound))
-                            }
+                            Text(
+                                text = tr(R.string.ms_help_hint),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
 
                         if (activeSoundscape.sources.isEmpty()) {

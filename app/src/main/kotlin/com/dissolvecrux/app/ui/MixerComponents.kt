@@ -356,13 +356,20 @@ fun SourceTrackCard(
         val spec = soundSet?.clips?.firstOrNull { it.key == key }
         spec?.displayTitle(isZh) ?: ""
     }
-    val badgeText = if (track.isInterval) {
+    val baseBadge = if (track.isInterval) {
         tr(R.string.badge_interval, activeClipKeys.size.coerceAtLeast(1))
     } else if (activeLoopTitle.isNotBlank() && totalClips > 1) {
         tr(R.string.variants_loop_current, activeLoopTitle)
     } else {
         tr(R.string.badge_loop)
     }
+    val statusSuffix = when {
+        !track.active -> " · ${tr(R.string.track_status_off)}"
+        track.muted -> " · ${tr(R.string.track_status_muted)}"
+        effectivelyMuted -> " · ${tr(R.string.track_status_solo_blocked)}"
+        else -> ""
+    }
+    val badgeText = baseBadge + statusSuffix
 
     Card(
         modifier = Modifier
@@ -394,7 +401,11 @@ fun SourceTrackCard(
                     Text(
                         text = badgeText,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (track.muted || (track.active && effectivelyMuted)) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                     )
                 }
 
@@ -410,7 +421,15 @@ fun SourceTrackCard(
             ) {
                 FilterChip(
                     selected = track.muted,
-                    onClick = { onUpdate(track.copy(muted = !track.muted)) },
+                    onClick = {
+                        val nextMuted = !track.muted
+                        onUpdate(
+                            track.copy(
+                                muted = nextMuted,
+                                soloed = if (nextMuted) false else track.soloed,
+                            ),
+                        )
+                    },
                     label = { Text(tr(R.string.mute_short)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.25f),
@@ -419,7 +438,16 @@ fun SourceTrackCard(
                 )
                 FilterChip(
                     selected = track.soloed,
-                    onClick = { onUpdate(track.copy(soloed = !track.soloed)) },
+                    onClick = {
+                        val nextSolo = !track.soloed
+                        onUpdate(
+                            track.copy(
+                                soloed = nextSolo,
+                                muted = if (nextSolo) false else track.muted,
+                                active = if (nextSolo) true else track.active,
+                            ),
+                        )
+                    },
                     label = { Text(tr(R.string.solo_short)) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),

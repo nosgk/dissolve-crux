@@ -60,12 +60,14 @@ class AudioEngineController(
         priorityPerTrack: Int = 8,
     ): Pair<List<String>, List<String>> {
         val setById = pack.soundSets.associateBy { it.id }
+        val mutes = SceneMixCalculator.computeEffectiveMutes(scene)
         val priority = LinkedHashSet<String>()
         val deferred = LinkedHashSet<String>()
 
         for (sc in scene.soundscapes) {
+            if (mutes.soundscapeMuted[sc.id] == true) continue
             for (src in sc.sources) {
-                if (!src.active) continue
+                if (!src.active || mutes.sourceMuted[src.id] == true) continue
                 val keys = src.resolveActiveClipKeys(setById[src.soundSetId])
                 keys.forEachIndexed { idx, key ->
                     if (!loadedClipKeys.contains(key)) {
@@ -80,6 +82,10 @@ class AudioEngineController(
         }
         deferred.removeAll(priority)
         return priority.toList() to deferred.toList()
+    }
+
+    fun nudgeIntervalTrackSoon(nodeId: String) {
+        NativeAudioBridge.nativeNudgeIntervalNode(nodeId)
     }
 
     suspend fun preloadClipKeys(
