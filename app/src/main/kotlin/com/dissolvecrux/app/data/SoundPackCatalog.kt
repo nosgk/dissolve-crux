@@ -56,7 +56,15 @@ data class AudioClipSpec(
     val sampleRateHz: Int,
     val durationSec: Double,
     val sizeBytes: Long,
-)
+    val titleEn: String = "",
+    val titleZh: String = "",
+    val groupTag: String = "",
+) {
+    fun displayTitle(isChinese: Boolean): String {
+        val candidate = if (isChinese) titleZh else titleEn
+        return candidate.ifBlank { titleEn.ifBlank { key.substringAfterLast('/') } }
+    }
+}
 
 @Serializable
 data class SoundSetDefinition(
@@ -66,7 +74,10 @@ data class SoundSetDefinition(
     val sourceType: SoundSourceType,
     val defaults: SoundSetDefaults,
     val clips: List<AudioClipSpec>,
-)
+) {
+    val totalDurationSec: Double
+        get() = clips.sumOf { it.durationSec }
+}
 
 @Serializable
 data class SoundSetRefDto(

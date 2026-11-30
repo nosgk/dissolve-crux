@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace {
@@ -27,6 +28,8 @@ struct StagedScene {
     std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::IntervalSourceNode>> intervalMap;
     std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::LoopingSourceNode>> loopingMap;
     std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::DspFilter>> filterMap;
+    std::vector<dissolve::dsp::IntervalClipUpdate> intervalClipUpdates;
+    std::vector<dissolve::dsp::LoopingClipUpdate> loopingClipUpdates;
     std::vector<std::pair<std::string, std::shared_ptr<dissolve::dsp::PartitionedReverbFilter>>> reverbTargets;
 };
 
@@ -238,11 +241,14 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
     if (!sc) return;
 
     std::shared_ptr<dissolve::dsp::IntervalSourceNode> node;
+    auto clips = ensureDriverLocked().engine().resolveClips(keys);
     auto existing = gIntervalNodes.find(nodeId);
     if (existing != gIntervalNodes.end() && existing->second->soundSetId() == setId) {
         node = existing->second;
+        if (!node->clipsMatch(clips)) {
+            gStaged->intervalClipUpdates.push_back({node, std::move(clips)});
+        }
     } else {
-        auto clips = ensureDriverLocked().engine().resolveClips(keys);
         node = std::make_shared<dissolve::dsp::IntervalSourceNode>(nodeId, setId, std::move(clips));
     }
     node->setParameters(
@@ -276,11 +282,14 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
     if (!sc) return;
 
     std::shared_ptr<dissolve::dsp::LoopingSourceNode> node;
+    auto clips = ensureDriverLocked().engine().resolveClips(keys);
     auto existing = gLoopingNodes.find(nodeId);
     if (existing != gLoopingNodes.end() && existing->second->soundSetId() == setId) {
         node = existing->second;
+        if (!node->clipsMatch(clips)) {
+            gStaged->loopingClipUpdates.push_back({node, std::move(clips)});
+        }
     } else {
-        auto clips = ensureDriverLocked().engine().resolveClips(keys);
         node = std::make_shared<dissolve::dsp::LoopingSourceNode>(nodeId, setId, std::move(clips));
     }
     node->setParameters(volume, pitch, active == JNI_TRUE, effectiveMuted == JNI_TRUE);
@@ -301,6 +310,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddBiquadFilter(
     const std::string scId = jstringToStd(env, jSoundscapeId);
     const std::string filterId = jstringToStd(env, jFilterId);
     const bool highpass = (isHighpass == JNI_TRUE);
+    const auto desiredMode = highpass
+            ? dissolve::dsp::BiquadFilter::Mode::Highpass
+            : dissolve::dsp::BiquadFilter::Mode::Lowpass;
     const std::string typeName = highpass ? "HighpassFilter" : "LowpassFilter";
 
     std::lock_guard<std::mutex> lock(gControlMutex);
@@ -310,13 +322,13 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddBiquadFilter(
     std::shared_ptr<dissolve::dsp::BiquadFilter> dsp;
     auto existing = gFilterNodes.find(filterId);
     if (existing != gFilterNodes.end()) {
-        dsp = std::dynamic_pointer_cast<dissolve::dsp::BiquadFilter>(existing->second);
+        auto candidate = std::dynamic_pointer_cast<dissolve::dsp::BiquadFilter>(existing->second);
+        if (candidate && candidate->mode() == desiredMode) {
+            dsp = candidate;
+        }
     }
     if (!dsp) {
-        dsp = std::make_shared<dissolve::dsp::BiquadFilter>(
-                highpass ? dissolve::dsp::BiquadFilter::Mode::Highpass
-                         : dissolve::dsp::BiquadFilter::Mode::Lowpass,
-                cutoffHz);
+        dsp = std::make_shared<dissolve::dsp::BiquadFilter>(desiredMode, cutoffHz);
     }
     dsp->setCutoffHz(cutoffHz);
     dsp->setActive(active == JNI_TRUE);
@@ -439,7 +451,10 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeCommitSceneUpdate(
         driver.registerReverbTarget(pair.first, pair.second);
     }
 
-    driver.engine().replaceSoundscapes(std::move(gStaged->soundscapes));
+    driver.engine().commitScene(
+            std::move(gStaged->soundscapes),
+            std::move(gStaged->intervalClipUpdates),
+            std::move(gStaged->loopingClipUpdates));
     gSoundscapes = std::move(gStaged->soundscapeMap);
     gIntervalNodes = std::move(gStaged->intervalMap);
     gLoopingNodes = std::move(gStaged->loopingMap);
@@ -605,6 +620,49 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeGetXRunCount(
         jobject /* thiz */) {
     std::lock_guard<std::mutex> lock(gControlMutex);
     return gDriver ? gDriver->getXRunCount() : 0;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeRetainClips(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jobjectArray jKeptKeys) {
+    const auto keys = jstringArrayToVec(env, jKeptKeys);
+    std::unordered_set<std::string> kept(keys.begin(), keys.end());
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->engine().retainClips(kept);
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeTriggerPreview(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jKey,
+        jfloat gain) {
+    const std::string key = jstringToStd(env, jKey);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto& driver = ensureDriverLocked();
+    return driver.triggerPreview(key, gain) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeStopPreview(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->stopPreview();
+    }
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeIsPreviewActive(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    return (gDriver && gDriver->engine().isPreviewActive()) ? JNI_TRUE : JNI_FALSE;
 }
 
 }  // extern "C"

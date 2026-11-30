@@ -103,3 +103,20 @@ fun displaySoundscapeTitle(rawName: String, isChinese: Boolean, fallbackName: St
         layerNameEnMap[rawName] ?: rawName
     }
 }
+
+fun formatDurationCompact(totalSec: Double, isChinese: Boolean): String {
+    val secInt = totalSec.coerceAtLeast(0.0).toInt()
+    return when {
+        totalSec < 60.0 -> String.format(Locale.US, "%.1fs", totalSec)
+        secInt < 3600 -> {
+            val m = secInt / 60
+            val s = secInt % 60
+            if (isChinese) "${m}分${s}秒" else String.format(Locale.US, "%dm %02ds", m, s)
+        }
+        else -> {
+            val h = secInt / 3600
+            val m = (secInt % 3600) / 60
+            if (isChinese) "${h}小时${m}分" else String.format(Locale.US, "%dh %02dm", h, m)
+        }
+    }
+}

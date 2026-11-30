@@ -3,6 +3,7 @@ package com.dissolvecrux.app.audio
 import com.dissolvecrux.app.data.PresetFilterDto
 import com.dissolvecrux.app.data.PresetSourceDto
 import com.dissolvecrux.app.data.SoundPack
+import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSetRefDto
 import com.dissolvecrux.app.data.SoundSourceType
 import com.dissolvecrux.app.data.SoundscapePresetDto
@@ -33,7 +34,25 @@ data class SourceTrackState(
     val pitchMax: Float = 1.1f,
     val panMin: Float = -0.2f,
     val panMax: Float = 0.2f,
-)
+    val selectedClipKeys: List<String>? = null,
+) {
+    fun resolveActiveClipKeys(soundSet: SoundSetDefinition?): List<String> {
+        val clips = soundSet?.clips ?: return emptyList()
+        if (clips.isEmpty()) return emptyList()
+        val available = clips.asSequence().map { it.key }.toHashSet()
+        val chosen = selectedClipKeys
+            ?.asSequence()
+            ?.filter { it in available }
+            ?.distinct()
+            ?.toList()
+            .orEmpty()
+        return if (isInterval) {
+            chosen.ifEmpty { clips.map { it.key } }
+        } else {
+            listOf(chosen.firstOrNull() ?: clips.first().key)
+        }
+    }
+}
 
 @Serializable
 sealed interface FilterNodeState {

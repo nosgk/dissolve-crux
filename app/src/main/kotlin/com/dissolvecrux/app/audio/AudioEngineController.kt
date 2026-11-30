@@ -3,12 +3,14 @@ package com.dissolvecrux.app.audio
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.SoundPack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,13 +24,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Coordinates lazy parallel Ogg->PCM asset decoding and lock-free synchronization with Oboe.
+ * Coordinates lazy parallel Ogg->PCM asset decoding, clip preview audition,
+ * cache pruning, and lock-free synchronization with Oboe.
  */
 class AudioEngineController(
     private val context: Context,
 ) {
     private val decodeMutex = Mutex()
-    private val loadedClipKeys = Collections.synchronizedSet(HashSet<String>())
+    private val loadedClipKeys = Collections.synchronizedSet(LinkedHashSet<String>())
     private val _preloadProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val preloadProgress: StateFlow<Pair<Int, Int>?> = _preloadProgress.asStateFlow()
 
@@ -42,31 +45,78 @@ class AudioEngineController(
         initialized
     }
 
+    fun hasAllClipsLoaded(track: SourceTrackState, pack: SoundPack): Boolean {
+        val set = pack.soundSets.firstOrNull { it.id == track.soundSetId } ?: return true
+        return track.resolveActiveClipKeys(set).all { loadedClipKeys.contains(it) }
+    }
+
     /**
-     * Decodes all clips belonging to the given SoundSets concurrently (4-way) on IO dispatcher.
+     * Returns priority (first [priorityPerTrack] clips per active track) and deferred remaining
+     * active clip keys for progressive streaming without blocking playback startup.
      */
-    suspend fun preloadSoundSets(pack: SoundPack, soundSetIds: Set<String>) = withContext(Dispatchers.IO) {
+    fun planSceneClipLoads(
+        scene: MixerSceneState,
+        pack: SoundPack,
+        priorityPerTrack: Int = 8,
+    ): Pair<List<String>, List<String>> {
+        val setById = pack.soundSets.associateBy { it.id }
+        val priority = LinkedHashSet<String>()
+        val deferred = LinkedHashSet<String>()
+
+        for (sc in scene.soundscapes) {
+            for (src in sc.sources) {
+                if (!src.active) continue
+                val keys = src.resolveActiveClipKeys(setById[src.soundSetId])
+                keys.forEachIndexed { idx, key ->
+                    if (!loadedClipKeys.contains(key)) {
+                        if (idx < priorityPerTrack) {
+                            priority.add(key)
+                        } else if (key !in priority) {
+                            deferred.add(key)
+                        }
+                    }
+                }
+            }
+        }
+        deferred.removeAll(priority)
+        return priority.toList() to deferred.toList()
+    }
+
+    suspend fun preloadClipKeys(
+        pack: SoundPack,
+        clipKeys: Collection<String>,
+        reportProgress: Boolean = true,
+    ) = withContext(Dispatchers.IO) {
+        if (clipKeys.isEmpty()) return@withContext
+        val clipByKey = pack.soundSets
+            .asSequence()
+            .flatMap { it.clips.asSequence() }
+            .associateBy { it.key }
+
+        val targetSet = clipKeys.toHashSet()
         decodeMutex.withLock {
-            val missingClips = pack.soundSets
+            val missingClips = targetSet
                 .asSequence()
-                .filter { it.id in soundSetIds }
-                .flatMap { it.clips.asSequence() }
-                .distinctBy { it.key }
-                .filter { !loadedClipKeys.contains(it.key) }
+                .filter { !loadedClipKeys.contains(it) }
+                .mapNotNull { clipByKey[it] }
                 .toList()
             if (missingClips.isEmpty()) return@withLock
 
             val startedMs = SystemClock.elapsedRealtime()
             val total = missingClips.size
             val doneCount = AtomicInteger(0)
-            _preloadProgress.value = 0 to total
+            if (reportProgress) {
+                _preloadProgress.value = 0 to total
+            }
 
             val semaphore = Semaphore(4)
             try {
                 coroutineScope {
                     missingClips.map { clip ->
                         async(Dispatchers.IO) {
+                            coroutineContext.ensureActive()
                             semaphore.withPermit {
+                                coroutineContext.ensureActive()
                                 val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
                                 NativeAudioBridge.nativeRegisterClip(
                                     key = clip.key,
@@ -75,13 +125,17 @@ class AudioEngineController(
                                     channels = decoded.channels,
                                 )
                                 loadedClipKeys.add(clip.key)
-                                _preloadProgress.value = doneCount.incrementAndGet() to total
+                                if (reportProgress) {
+                                    _preloadProgress.value = doneCount.incrementAndGet() to total
+                                }
                             }
                         }
                     }.awaitAll()
                 }
             } finally {
-                _preloadProgress.value = null
+                if (reportProgress) {
+                    _preloadProgress.value = null
+                }
                 Log.i(
                     "DissolveAudio",
                     "Decoded $total Ogg clip(s) in ${SystemClock.elapsedRealtime() - startedMs} ms",
@@ -90,23 +144,85 @@ class AudioEngineController(
         }
     }
 
-    suspend fun preloadAllClips(pack: SoundPack) {
-        preloadSoundSets(pack, pack.soundSets.map { it.id }.toSet())
+    suspend fun preloadSoundSets(pack: SoundPack, soundSetIds: Set<String>) {
+        val keys = pack.soundSets
+            .asSequence()
+            .filter { it.id in soundSetIds }
+            .flatMap { it.clips.asSequence() }
+            .map { it.key }
+            .toList()
+        preloadClipKeys(pack, keys)
+    }
+
+    suspend fun previewClip(clip: AudioClipSpec, gain: Float = 0.85f): Boolean = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        if (!loadedClipKeys.contains(clip.key)) {
+            decodeMutex.withLock {
+                if (!loadedClipKeys.contains(clip.key)) {
+                    val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
+                    NativeAudioBridge.nativeRegisterClip(
+                        key = clip.key,
+                        samples = decoded.samples,
+                        sampleRateHz = decoded.sampleRateHz,
+                        channels = decoded.channels,
+                    )
+                    loadedClipKeys.add(clip.key)
+                }
+            }
+        }
+        NativeAudioBridge.nativeTriggerPreview(clip.key, gain)
+    }
+
+    fun stopPreview() {
+        NativeAudioBridge.nativeStopPreview()
+    }
+
+    /**
+     * Keeps active scene clips and trims surplus inactive decoded clips when memory cache grows large.
+     */
+    fun pruneUnusedClips(scene: MixerSceneState, pack: SoundPack, maxCachedClips: Int = 160) {
+        val snapshotSize = synchronized(loadedClipKeys) { loadedClipKeys.size }
+        if (snapshotSize <= maxCachedClips) return
+
+        val setById = pack.soundSets.associateBy { it.id }
+        val activeKeys = HashSet<String>()
+        for (sc in scene.soundscapes) {
+            for (src in sc.sources) {
+                activeKeys.addAll(src.resolveActiveClipKeys(setById[src.soundSetId]))
+            }
+        }
+
+        val retained = synchronized(loadedClipKeys) {
+            val recentInactive = loadedClipKeys
+                .filter { it !in activeKeys }
+                .takeLast((maxCachedClips - activeKeys.size).coerceAtLeast(32))
+            val keep = (activeKeys + recentInactive).toHashSet()
+            loadedClipKeys.retainAll(keep)
+            keep.toTypedArray()
+        }
+        NativeAudioBridge.nativeRetainClips(retained)
     }
 
     /**
      * Commits full scene topology to C++ engine while preserving active node phase/delay state.
+     * Preloads priority clips when requested; deferred clips may be loaded progressively afterward.
      */
-    suspend fun syncScene(scene: MixerSceneState, pack: SoundPack) {
-        val neededSets = scene.soundscapes
-            .flatMap { it.sources }
-            .map { it.soundSetId }
-            .toSet()
-        preloadSoundSets(pack, neededSets)
-
-        val clipKeyMap = pack.soundSets.associate { set ->
-            set.id to set.clips.map { it.key }.toTypedArray()
+    suspend fun syncScene(
+        scene: MixerSceneState,
+        pack: SoundPack,
+        preloadPriority: Boolean = true,
+    ) {
+        if (preloadPriority) {
+            val (priorityKeys, _) = planSceneClipLoads(scene, pack)
+            if (priorityKeys.isNotEmpty()) {
+                preloadClipKeys(pack, priorityKeys)
+            }
         }
+        commitNativeSceneGraph(scene, pack)
+    }
+
+    fun commitNativeSceneGraph(scene: MixerSceneState, pack: SoundPack) {
+        val setById = pack.soundSets.associateBy { it.id }
         val mutes = SceneMixCalculator.computeEffectiveMutes(scene)
 
         NativeAudioBridge.nativeBeginSceneUpdate()
@@ -118,7 +234,7 @@ class AudioEngineController(
                 effectiveMuted = mutes.soundscapeMuted[sc.id] ?: false,
             )
             for (src in sc.sources) {
-                val keys = clipKeyMap[src.soundSetId] ?: emptyArray()
+                val keys = src.resolveActiveClipKeys(setById[src.soundSetId]).toTypedArray()
                 val effMuted = mutes.sourceMuted[src.id] ?: false
                 if (src.isInterval) {
                     NativeAudioBridge.nativeAddIntervalSource(

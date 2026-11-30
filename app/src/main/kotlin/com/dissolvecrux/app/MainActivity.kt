@@ -2,7 +2,6 @@ package com.dissolvecrux.app
 
 import android.Manifest
 import android.content.ComponentName
-import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
@@ -108,6 +107,8 @@ class MainActivity : ComponentActivity() {
                         onCancelSleepTimer = { boundService?.cancelSleepTimer() },
                         onToggleOledBlack = { enabled -> boundService?.setOledPureBlack(enabled) },
                         onSelectLanguage = { lang -> boundService?.setAppLanguage(lang) },
+                        onPreviewClip = { clip -> boundService?.previewClip(clip) },
+                        onStopPreview = { boundService?.stopPreview() },
                     )
                 }
             }

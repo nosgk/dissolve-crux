@@ -113,4 +113,26 @@
     <string name="deleted_item_msg">Removed %1$s</string>
     <string name="service_connecting">Initializing offline Oboe audio engine…</string>
     <string name="service_decoding_progress">Decoding offline audio (%1$d / %2$d)…</string>
+
+    <string name="variants_title">Variants &amp; Audition · %1$s</string>
+    <string name="variants_button">Variants (%1$d/%2$d)</string>
+    <string name="variants_loop_current">Loop clip: %1$s</string>
+    <string name="variants_search_hint">Search clip name or microphone tag…</string>
+    <string name="variants_group_all">All Tags</string>
+    <string name="variants_select_all">Select Shown</string>
+    <string name="variants_keep_one">Keep 1st Only</string>
+    <string name="variants_selected_summary_interval">%1$d / %2$d variants active in pool (min 1)</string>
+    <string name="variants_selected_summary_loop">1 seamless loop active (%1$d available)</string>
+    <string name="variants_audition_play">Audition</string>
+    <string name="variants_audition_stop">Stop</string>
+    <string name="variants_empty_match">No matching variants found.</string>
+    <string name="sounds_search_hint">Search sounds (Burps, Stomach, Gulps, Squish…)</string>
+    <string name="sounds_filter_all">All (%1$d)</string>
+    <string name="sounds_filter_dissolve">Dissolve Orig</string>
+    <string name="sounds_filter_vsp2020">VSP 2020</string>
+    <string name="sounds_filter_vsp2024">VSP 2024 &amp; VRC</string>
+    <string name="sounds_filter_interval">Interval</string>
+    <string name="sounds_filter_looping">Looping</string>
+    <string name="sounds_meta_interval">Random · %1$d clips · %2$s</string>
+    <string name="sounds_meta_loop">Loop · %1$d clips · %2$s</string>
 </resources>

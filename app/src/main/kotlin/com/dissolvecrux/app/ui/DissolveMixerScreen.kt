@@ -63,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -80,6 +81,7 @@ import com.dissolvecrux.app.audio.SceneMixCalculator
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.AppLanguage
+import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
@@ -119,6 +121,8 @@ fun DissolveMixerScreen(
     onCancelSleepTimer: () -> Unit,
     onToggleOledBlack: (Boolean) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onPreviewClip: (AudioClipSpec) -> Unit = {},
+    onStopPreview: () -> Unit = {},
 ) {
     val context = LocalAppContext.current
     val isZh = context.isChineseLocale()
@@ -130,6 +134,7 @@ fun DissolveMixerScreen(
     var touchLocked by remember { mutableStateOf(false) }
     var dimMode by remember { mutableStateOf(false) }
     var renamingSoundscape by remember { mutableStateOf<SoundscapeState?>(null) }
+    var variantPickerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val soundSetById = remember(soundPack) {
         soundPack?.soundSets?.associateBy { it.id }.orEmpty()
@@ -555,6 +560,7 @@ fun DissolveMixerScreen(
                             AdaptiveCardGrid(
                                 items = activeSoundscape.sources,
                                 columns = if (isWide) 2 else 1,
+                                keySelector = { it.id },
                             ) { src ->
                                 val setDef = soundSetById[src.soundSetId]
                                 SourceTrackCard(
@@ -568,6 +574,9 @@ fun DissolveMixerScreen(
                                             },
                                         )
                                         onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                    },
+                                    onOpenVariants = {
+                                        variantPickerTarget = activeSoundscape.id to src.id
                                     },
                                     onReset = {
                                         val resetTrack = if (setDef != null) {
@@ -634,6 +643,7 @@ fun DissolveMixerScreen(
                             AdaptiveIndexedCardGrid(
                                 items = activeSoundscape.filters,
                                 columns = if (isWide) 2 else 1,
+                                keySelector = { it.id },
                             ) { idx, flt ->
                                 FilterNodeCard(
                                     filter = flt,
@@ -776,6 +786,35 @@ fun DissolveMixerScreen(
         ActiveSheet.NONE -> Unit
     }
 
+    variantPickerTarget?.let { (scId, trackId) ->
+        val targetSc = scene.soundscapes.firstOrNull { it.id == scId }
+        val targetTrack = targetSc?.sources?.firstOrNull { it.id == trackId }
+        val targetSet = targetTrack?.let { soundSetById[it.soundSetId] }
+        if (targetSc != null && targetTrack != null && targetSet != null && targetSet.clips.isNotEmpty()) {
+            VariantSelectorBottomSheet(
+                track = targetTrack,
+                soundSet = targetSet,
+                onSelectedKeysChanged = { keys ->
+                    val updatedTrack = targetTrack.copy(selectedClipKeys = keys)
+                    val nextSc = targetSc.copy(
+                        sources = targetSc.sources.map {
+                            if (it.id == updatedTrack.id) updatedTrack else it
+                        },
+                    )
+                    onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                },
+                onPreviewClip = onPreviewClip,
+                onStopPreview = onStopPreview,
+                onDismiss = {
+                    onStopPreview()
+                    variantPickerTarget = null
+                },
+            )
+        } else {
+            variantPickerTarget = null
+        }
+    }
+
     renamingSoundscape?.let { target ->
         var edited by remember(target.id) { mutableStateOf(target.name) }
         AlertDialog(
@@ -812,11 +851,16 @@ fun DissolveMixerScreen(
 private fun <T> AdaptiveCardGrid(
     items: List<T>,
     columns: Int,
+    keySelector: (T) -> Any,
     itemContent: @Composable (T) -> Unit,
 ) {
     if (columns <= 1) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items.forEach { itemContent(it) }
+            items.forEach { item ->
+                key(keySelector(item)) {
+                    itemContent(item)
+                }
+            }
         }
         return
     }
@@ -827,8 +871,10 @@ private fun <T> AdaptiveCardGrid(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 rowItems.forEach { item ->
-                    Box(modifier = Modifier.weight(1f)) {
-                        itemContent(item)
+                    key(keySelector(item)) {
+                        Box(modifier = Modifier.weight(1f)) {
+                            itemContent(item)
+                        }
                     }
                 }
                 if (rowItems.size < columns) {
@@ -845,10 +891,15 @@ private fun <T> AdaptiveCardGrid(
 private fun <T> AdaptiveIndexedCardGrid(
     items: List<T>,
     columns: Int,
+    keySelector: (T) -> Any,
     itemContent: @Composable (Int, T) -> Unit,
 ) {
     val indexed = items.mapIndexed { i, v -> i to v }
-    AdaptiveCardGrid(items = indexed, columns = columns) { (idx, value) ->
+    AdaptiveCardGrid(
+        items = indexed,
+        columns = columns,
+        keySelector = { (_, value) -> keySelector(value) },
+    ) { (idx, value) ->
         itemContent(idx, value)
     }
 }

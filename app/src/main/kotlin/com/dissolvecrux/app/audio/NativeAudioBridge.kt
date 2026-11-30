@@ -162,4 +162,12 @@ object NativeAudioBridge {
     external fun nativeGetActiveVoiceCount(): Int
 
     external fun nativeGetXRunCount(): Int
+
+    external fun nativeRetainClips(keptKeys: Array<String>)
+
+    external fun nativeTriggerPreview(key: String, gain: Float = 0.85f): Boolean
+
+    external fun nativeStopPreview()
+
+    external fun nativeIsPreviewActive(): Boolean
 }

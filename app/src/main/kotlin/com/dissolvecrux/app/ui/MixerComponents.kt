@@ -18,8 +18,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalIconButton
@@ -339,14 +341,25 @@ fun SourceTrackCard(
     soundSet: SoundSetDefinition?,
     effectivelyMuted: Boolean,
     onUpdate: (SourceTrackState) -> Unit,
+    onOpenVariants: () -> Unit,
     onReset: () -> Unit,
     onDelete: () -> Unit,
 ) {
     val isZh = LocalAppContext.current.isChineseLocale()
     val title = soundSet?.displayTitle(isZh) ?: track.name
-    val clipCount = soundSet?.clips?.size ?: 1
+    val totalClips = soundSet?.clips?.size ?: 1
+    val activeClipKeys = remember(track.selectedClipKeys, track.isInterval, soundSet) {
+        track.resolveActiveClipKeys(soundSet)
+    }
+    val activeLoopTitle = remember(activeClipKeys, soundSet, isZh) {
+        val key = activeClipKeys.firstOrNull()
+        val spec = soundSet?.clips?.firstOrNull { it.key == key }
+        spec?.displayTitle(isZh) ?: ""
+    }
     val badgeText = if (track.isInterval) {
-        tr(R.string.badge_interval, clipCount)
+        tr(R.string.badge_interval, activeClipKeys.size.coerceAtLeast(1))
+    } else if (activeLoopTitle.isNotBlank() && totalClips > 1) {
+        tr(R.string.variants_loop_current, activeLoopTitle)
     } else {
         tr(R.string.badge_loop)
     }
@@ -413,6 +426,27 @@ fun SourceTrackCard(
                         selectedLabelColor = MaterialTheme.colorScheme.secondary,
                     ),
                 )
+                if (soundSet != null && soundSet.clips.isNotEmpty()) {
+                    AssistChip(
+                        onClick = onOpenVariants,
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Rounded.LibraryMusic,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = tr(
+                                    R.string.variants_button,
+                                    activeClipKeys.size.coerceAtLeast(1),
+                                    totalClips,
+                                ),
+                            )
+                        },
+                    )
+                }
                 Spacer(modifier = Modifier.width(4.dp))
                 FilledTonalIconButton(
                     onClick = onReset,

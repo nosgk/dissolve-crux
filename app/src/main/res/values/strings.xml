@@ -113,4 +113,26 @@
     <string name="deleted_item_msg">已移除 %1$s</string>
     <string name="service_connecting">正在初始化离线 Oboe 音频引擎…</string>
     <string name="service_decoding_progress">正在解码离线音频 (%1$d / %2$d)…</string>
+
+    <string name="variants_title">变体选择与试听 · %1$s</string>
+    <string name="variants_button">选择变体 (%1$d/%2$d)</string>
+    <string name="variants_loop_current">循环变体：%1$s</string>
+    <string name="variants_search_hint">搜索变体文件名或麦克风标签…</string>
+    <string name="variants_group_all">全部标签</string>
+    <string name="variants_select_all">全选当前</string>
+    <string name="variants_keep_one">仅留首条</string>
+    <string name="variants_selected_summary_interval">已启用 %1$d / %2$d 个随机触发变体（至少保留 1 个）</string>
+    <string name="variants_selected_summary_loop">当前单选 1 个无缝循环变体（共 %1$d 个可选）</string>
+    <string name="variants_audition_play">试听</string>
+    <string name="variants_audition_stop">停止试听</string>
+    <string name="variants_empty_match">没有匹配的变体，请调整筛选条件。</string>
+    <string name="sounds_search_hint">搜索音源（如：打嗝、腹鸣、吞咽、Squish…）</string>
+    <string name="sounds_filter_all">全部 (%1$d)</string>
+    <string name="sounds_filter_dissolve">Dissolve 原版</string>
+    <string name="sounds_filter_vsp2020">2020 VSP</string>
+    <string name="sounds_filter_vsp2024">2024 &amp; VRC</string>
+    <string name="sounds_filter_interval">随机触发</string>
+    <string name="sounds_filter_looping">连续循环</string>
+    <string name="sounds_meta_interval">随机 %1$d 变体 · %2$s</string>
+    <string name="sounds_meta_loop">循环 %1$d 变体 · %2$s</string>
 </resources>

@@ -22,25 +22,41 @@ class DspFilter {
 public:
     virtual ~DspFilter() = default;
 
+    bool isPreparedFor(float sampleRate) const {
+        return prepared_ && std::abs(sampleRate - preparedSampleRate_) <= 1.0f;
+    }
+
+    /**
+     * Optional off-lock heavy precomputation (e.g., FFT IR generation) for unprepared nodes.
+     */
+    virtual void prepareOffLock(float /* sampleRate */) {}
+
     virtual void prepare(float sampleRate) {
+        if (isPreparedFor(sampleRate)) return;
+        const bool wasPrepared = prepared_;
         sampleRate_ = sampleRate;
+        active_ = targetActive_.load(std::memory_order_acquire);
         bypassSmoother_.configure(0.3f, sampleRate);
-        bypassSmoother_.reset(active_ ? 1.0f : 0.0f);
-        dryScratch_.reserve(8192);
+        if (!wasPrepared) {
+            bypassSmoother_.reset(active_ ? 1.0f : 0.0f);
+            dryScratch_.reserve(8192);
+        }
+        prepared_ = true;
+        preparedSampleRate_ = sampleRate;
     }
 
     virtual void setActive(bool active) {
-        active_ = active;
-        bypassSmoother_.setTarget(active ? 1.0f : 0.0f);
+        targetActive_.store(active, std::memory_order_release);
     }
 
-    bool isActive() const { return active_; }
+    bool isActive() const { return targetActive_.load(std::memory_order_relaxed); }
 
     /**
      * Processes stereo buffers in-place with smooth wet/bypass crossfade.
      */
     void process(float* left, float* right, int numFrames) {
         if (numFrames <= 0) return;
+        syncTargetsOnAudioThread();
 
         // Fast bypass path once crossfade has completely settled to inactive.
         if (!active_ && bypassSmoother_.isSettled(1e-5f) && bypassSmoother_.current() < 1e-5f) {
@@ -66,9 +82,20 @@ public:
     }
 
 protected:
+    virtual void syncTargetsOnAudioThread() {
+        const bool desiredActive = targetActive_.load(std::memory_order_acquire);
+        if (desiredActive != active_) {
+            active_ = desiredActive;
+            bypassSmoother_.setTarget(desiredActive ? 1.0f : 0.0f);
+        }
+    }
+
     virtual void processWet(float* left, float* right, int numFrames) = 0;
 
     float sampleRate_ = 48000.0f;
+    bool prepared_ = false;
+    float preparedSampleRate_ = 0.0f;
+    std::atomic<bool> targetActive_{true};
     bool active_ = true;
     ExpSmoother bypassSmoother_;
 
@@ -84,22 +111,32 @@ public:
     enum class Mode { Lowpass, Highpass };
 
     explicit BiquadFilter(Mode mode, float initialCutoffHz = 1000.0f)
-            : mode_(mode), targetCutoffHz_(initialCutoffHz) {}
+            : mode_(mode),
+              targetCutoffHz_(initialCutoffHz),
+              pendingCutoffHz_(initialCutoffHz) {}
+
+    Mode mode() const { return mode_; }
 
     void prepare(float sampleRate) override {
+        if (isPreparedFor(sampleRate)) return;
+        const bool wasPrepared = prepared_;
         DspFilter::prepare(sampleRate);
+        targetCutoffHz_ = pendingCutoffHz_.load(std::memory_order_acquire);
         cutoffSmoother_.configure(0.04f, sampleRate);
-        cutoffSmoother_.reset(clampCutoff(targetCutoffHz_));
-        resetState();
+        if (!wasPrepared) {
+            cutoffSmoother_.reset(clampCutoff(targetCutoffHz_));
+            resetState();
+        } else {
+            cutoffSmoother_.setTarget(clampCutoff(targetCutoffHz_));
+        }
         updateCoefficients(cutoffSmoother_.current());
     }
 
     void setCutoffHz(float hz) {
-        targetCutoffHz_ = hz;
-        cutoffSmoother_.setTarget(clampCutoff(hz));
+        pendingCutoffHz_.store(hz, std::memory_order_release);
     }
 
-    float cutoffHz() const { return targetCutoffHz_; }
+    float cutoffHz() const { return pendingCutoffHz_.load(std::memory_order_relaxed); }
 
     void resetState() {
         z1L_ = z2L_ = 0.0f;
@@ -126,6 +163,15 @@ public:
     }
 
 protected:
+    void syncTargetsOnAudioThread() override {
+        DspFilter::syncTargetsOnAudioThread();
+        const float desired = pendingCutoffHz_.load(std::memory_order_acquire);
+        if (std::abs(desired - targetCutoffHz_) > 1e-4f) {
+            targetCutoffHz_ = desired;
+            cutoffSmoother_.setTarget(clampCutoff(desired));
+        }
+    }
+
     void processWet(float* left, float* right, int numFrames) override {
         for (int i = 0; i < numFrames; ++i) {
             processSample(left[i], right[i]);
@@ -135,6 +181,7 @@ protected:
 private:
     Mode mode_;
     float targetCutoffHz_;
+    std::atomic<float> pendingCutoffHz_;
     float lastComputedCutoff_ = -1.0f;
     ExpSmoother cutoffSmoother_;
 
@@ -178,20 +225,37 @@ private:
  */
 class StereoWidthFilter final : public DspFilter {
 public:
-    explicit StereoWidthFilter(float width = 1.0f) : targetWidth_(width) {}
+    explicit StereoWidthFilter(float width = 1.0f)
+            : targetWidth_(std::clamp(width, 0.0f, 1.0f)),
+              pendingWidth_(targetWidth_) {}
 
     void prepare(float sampleRate) override {
+        if (isPreparedFor(sampleRate)) return;
+        const bool wasPrepared = prepared_;
         DspFilter::prepare(sampleRate);
+        targetWidth_ = pendingWidth_.load(std::memory_order_acquire);
         widthSmoother_.configure(0.05f, sampleRate);
-        widthSmoother_.reset(std::clamp(targetWidth_, 0.0f, 1.0f));
+        if (!wasPrepared) {
+            widthSmoother_.reset(targetWidth_);
+        } else {
+            widthSmoother_.setTarget(targetWidth_);
+        }
     }
 
     void setWidth(float width) {
-        targetWidth_ = std::clamp(width, 0.0f, 1.0f);
-        widthSmoother_.setTarget(targetWidth_);
+        pendingWidth_.store(std::clamp(width, 0.0f, 1.0f), std::memory_order_release);
     }
 
 protected:
+    void syncTargetsOnAudioThread() override {
+        DspFilter::syncTargetsOnAudioThread();
+        const float desired = pendingWidth_.load(std::memory_order_acquire);
+        if (std::abs(desired - targetWidth_) > 1e-5f) {
+            targetWidth_ = desired;
+            widthSmoother_.setTarget(desired);
+        }
+    }
+
     void processWet(float* left, float* right, int numFrames) override {
         for (int i = 0; i < numFrames; ++i) {
             const float w = widthSmoother_.next();
@@ -206,6 +270,7 @@ protected:
 
 private:
     float targetWidth_;
+    std::atomic<float> pendingWidth_;
     ExpSmoother widthSmoother_;
 };
 
@@ -215,32 +280,58 @@ private:
 class DelayFilter final : public DspFilter {
 public:
     DelayFilter(float leftDelayMs = 1.0f, float rightDelayMs = 50.0f)
-            : targetLeftMs_(leftDelayMs), targetRightMs_(rightDelayMs) {}
+            : targetLeftMs_(std::clamp(leftDelayMs, 0.0f, 1000.0f)),
+              targetRightMs_(std::clamp(rightDelayMs, 0.0f, 1000.0f)),
+              pendingLeftMs_(targetLeftMs_),
+              pendingRightMs_(targetRightMs_) {}
 
     void prepare(float sampleRate) override {
+        if (isPreparedFor(sampleRate)) return;
+        const bool wasPrepared = prepared_;
         DspFilter::prepare(sampleRate);
         const size_t minCap = static_cast<size_t>(std::ceil(sampleRate * 1.05f)) + 4;
         size_t pow2 = 1;
         while (pow2 < minCap) pow2 <<= 1;
-        bufL_.assign(pow2, 0.0f);
-        bufR_.assign(pow2, 0.0f);
-        mask_ = pow2 - 1;
-        writePos_ = 0;
+        if (!wasPrepared || bufL_.size() != pow2) {
+            bufL_.assign(pow2, 0.0f);
+            bufR_.assign(pow2, 0.0f);
+            mask_ = pow2 - 1;
+            writePos_ = 0;
+        }
 
+        targetLeftMs_ = pendingLeftMs_.load(std::memory_order_acquire);
+        targetRightMs_ = pendingRightMs_.load(std::memory_order_acquire);
         leftDelaySmoother_.configure(0.3f, sampleRate);
         rightDelaySmoother_.configure(0.3f, sampleRate);
-        leftDelaySmoother_.reset(std::clamp(targetLeftMs_, 0.0f, 1000.0f));
-        rightDelaySmoother_.reset(std::clamp(targetRightMs_, 0.0f, 1000.0f));
+        if (!wasPrepared) {
+            leftDelaySmoother_.reset(targetLeftMs_);
+            rightDelaySmoother_.reset(targetRightMs_);
+        } else {
+            leftDelaySmoother_.setTarget(targetLeftMs_);
+            rightDelaySmoother_.setTarget(targetRightMs_);
+        }
     }
 
     void setDelaysMs(float leftMs, float rightMs) {
-        targetLeftMs_ = std::clamp(leftMs, 0.0f, 1000.0f);
-        targetRightMs_ = std::clamp(rightMs, 0.0f, 1000.0f);
-        leftDelaySmoother_.setTarget(targetLeftMs_);
-        rightDelaySmoother_.setTarget(targetRightMs_);
+        pendingLeftMs_.store(std::clamp(leftMs, 0.0f, 1000.0f), std::memory_order_release);
+        pendingRightMs_.store(std::clamp(rightMs, 0.0f, 1000.0f), std::memory_order_release);
     }
 
 protected:
+    void syncTargetsOnAudioThread() override {
+        DspFilter::syncTargetsOnAudioThread();
+        const float desiredL = pendingLeftMs_.load(std::memory_order_acquire);
+        const float desiredR = pendingRightMs_.load(std::memory_order_acquire);
+        if (std::abs(desiredL - targetLeftMs_) > 1e-4f) {
+            targetLeftMs_ = desiredL;
+            leftDelaySmoother_.setTarget(desiredL);
+        }
+        if (std::abs(desiredR - targetRightMs_) > 1e-4f) {
+            targetRightMs_ = desiredR;
+            rightDelaySmoother_.setTarget(desiredR);
+        }
+    }
+
     void processWet(float* left, float* right, int numFrames) override {
         if (bufL_.empty()) return;
         const float msToSamples = sampleRate_ * 0.001f;
@@ -263,6 +354,8 @@ protected:
 private:
     float targetLeftMs_;
     float targetRightMs_;
+    std::atomic<float> pendingLeftMs_;
+    std::atomic<float> pendingRightMs_;
     ExpSmoother leftDelaySmoother_;
     ExpSmoother rightDelaySmoother_;
     std::vector<float> bufL_;
@@ -386,47 +479,69 @@ public:
     PartitionedReverbFilter(float timeSec = 1.0f, float decayRate = 1.0f, float dryMix = 1.0f, float wetMix = 0.5f)
             : timeSec_(timeSec),
               decayRate_(decayRate),
-              targetDry_(dryMix),
-              targetWet_(wetMix),
+              targetDry_(std::clamp(dryMix, 0.0f, 1.0f)),
+              targetWet_(std::clamp(wetMix, 0.0f, 1.0f)),
+              pendingDry_(targetDry_),
+              pendingWet_(targetWet_),
               fft_(ReverbIr::kFftSize),
               wetLowpass_(BiquadFilter::Mode::Lowpass, 20000.0f) {}
 
+    void prepareOffLock(float sampleRate) override {
+        if (isPreparedFor(sampleRate)) return;
+        const float t = timeSec_.load(std::memory_order_acquire);
+        const float d = decayRate_.load(std::memory_order_acquire);
+        if (!ir_ || std::abs(ir_->sampleRate - sampleRate) > 1.0f) {
+            ir_ = buildReverbIr(sampleRate, t, d);
+        }
+    }
+
     void prepare(float sampleRate) override {
+        if (isPreparedFor(sampleRate)) return;
+        const bool wasPrepared = prepared_;
         DspFilter::prepare(sampleRate);
+        targetDry_ = pendingDry_.load(std::memory_order_acquire);
+        targetWet_ = pendingWet_.load(std::memory_order_acquire);
         drySmoother_.configure(0.3f, sampleRate);
         wetSmoother_.configure(0.3f, sampleRate);
-        drySmoother_.reset(std::clamp(targetDry_, 0.0f, 1.0f));
-        wetSmoother_.reset(std::clamp(targetWet_, 0.0f, 1.0f));
+        if (!wasPrepared) {
+            drySmoother_.reset(targetDry_);
+            wetSmoother_.reset(targetWet_);
+        } else {
+            drySmoother_.setTarget(targetDry_);
+            wetSmoother_.setTarget(targetWet_);
+        }
 
-        wetLowpass_.prepare(sampleRate);
         wetLowpass_.setCutoffHz(std::min(20000.0f, 0.45f * sampleRate));
+        wetLowpass_.prepare(sampleRate);
 
         const size_t maxPartitions = static_cast<size_t>((5.0f * sampleRate) / ReverbIr::kBlockSize) + 4;
-        fdlCapacity_ = maxPartitions;
-        fdlL_.assign(fdlCapacity_ * ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
-        fdlR_.assign(fdlCapacity_ * ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
-        fdlHead_ = 0;
+        if (!wasPrepared || fdlCapacity_ != maxPartitions) {
+            fdlCapacity_ = maxPartitions;
+            fdlL_.assign(fdlCapacity_ * ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            fdlR_.assign(fdlCapacity_ * ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            fdlHead_ = 0;
 
-        overlapInL_.assign(ReverbIr::kFftSize, 0.0f);
-        overlapInR_.assign(ReverbIr::kFftSize, 0.0f);
-        wetQueueL_.assign(ReverbIr::kBlockSize, 0.0f);
-        wetQueueR_.assign(ReverbIr::kBlockSize, 0.0f);
-        workSpecL_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
-        workSpecR_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
-        accumSpecL_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
-        accumSpecR_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
-        blockCursor_ = 0;
+            overlapInL_.assign(ReverbIr::kFftSize, 0.0f);
+            overlapInR_.assign(ReverbIr::kFftSize, 0.0f);
+            wetQueueL_.assign(ReverbIr::kBlockSize, 0.0f);
+            wetQueueR_.assign(ReverbIr::kBlockSize, 0.0f);
+            workSpecL_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            workSpecR_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            accumSpecL_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            accumSpecR_.assign(ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            blockCursor_ = 0;
+        }
 
+        const float t = timeSec_.load(std::memory_order_acquire);
+        const float d = decayRate_.load(std::memory_order_acquire);
         if (!ir_ || std::abs(ir_->sampleRate - sampleRate) > 1.0f) {
-            ir_ = buildReverbIr(sampleRate, timeSec_, decayRate_);
+            ir_ = buildReverbIr(sampleRate, t, d);
         }
     }
 
     void setMix(float dryMix, float wetMix) {
-        targetDry_ = std::clamp(dryMix, 0.0f, 1.0f);
-        targetWet_ = std::clamp(wetMix, 0.0f, 1.0f);
-        drySmoother_.setTarget(targetDry_);
-        wetSmoother_.setTarget(targetWet_);
+        pendingDry_.store(std::clamp(dryMix, 0.0f, 1.0f), std::memory_order_release);
+        pendingWet_.store(std::clamp(wetMix, 0.0f, 1.0f), std::memory_order_release);
     }
 
     void setPreparedIr(std::shared_ptr<const ReverbIr> newIr) {
@@ -436,16 +551,30 @@ public:
         hasPendingIr_.store(true, std::memory_order_release);
     }
 
-    float timeSec() const { return timeSec_; }
-    float decayRate() const { return decayRate_; }
+    float timeSec() const { return timeSec_.load(std::memory_order_relaxed); }
+    float decayRate() const { return decayRate_.load(std::memory_order_relaxed); }
 
 protected:
+    void syncTargetsOnAudioThread() override {
+        DspFilter::syncTargetsOnAudioThread();
+        const float desiredDry = pendingDry_.load(std::memory_order_acquire);
+        const float desiredWet = pendingWet_.load(std::memory_order_acquire);
+        if (std::abs(desiredDry - targetDry_) > 1e-5f) {
+            targetDry_ = desiredDry;
+            drySmoother_.setTarget(desiredDry);
+        }
+        if (std::abs(desiredWet - targetWet_) > 1e-5f) {
+            targetWet_ = desiredWet;
+            wetSmoother_.setTarget(desiredWet);
+        }
+    }
+
     void processWet(float* left, float* right, int numFrames) override {
         if (hasPendingIr_.load(std::memory_order_acquire)) {
             std::unique_lock<std::mutex> lock(pendingIrMutex_, std::try_to_lock);
             if (lock.owns_lock() && pendingIr_) {
-                timeSec_ = pendingIr_->timeSec;
-                decayRate_ = pendingIr_->decayRate;
+                timeSec_.store(pendingIr_->timeSec, std::memory_order_release);
+                decayRate_.store(pendingIr_->decayRate, std::memory_order_release);
                 ir_ = std::move(pendingIr_);
                 hasPendingIr_.store(false, std::memory_order_release);
             }
@@ -478,10 +607,12 @@ protected:
     }
 
 private:
-    float timeSec_;
-    float decayRate_;
+    std::atomic<float> timeSec_;
+    std::atomic<float> decayRate_;
     float targetDry_;
     float targetWet_;
+    std::atomic<float> pendingDry_;
+    std::atomic<float> pendingWet_;
     ExpSmoother drySmoother_;
     ExpSmoother wetSmoother_;
 

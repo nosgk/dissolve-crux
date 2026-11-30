@@ -233,6 +233,129 @@ void testEngineStressAndLimiter() {
     std::printf("[PASS] testEngineStressAndLimiter\n");
 }
 
+void testStrictTrackMuteDisableAndActivation() {
+    auto clip = makeSineClip("tone", 44100, 1, 22050, 440.0f, 0.5f);
+
+    // 1. Track starting active=false emits exact zeros and spawns 0 voices even with long interval
+    IntervalSourceNode disabledNode("i_off", "Guts", {clip}, 77);
+    disabledNode.setParameters(1.0f, 5.0f, 12.0f, 1.0f, 1.0f, 0.0f, 0.0f, false, false);
+    disabledNode.prepare(48000.0f);
+
+    std::vector<float> outL(4096, 0.0f), outR(4096, 0.0f);
+    for (int blk = 0; blk < 20; ++blk) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        disabledNode.render(outL.data(), outR.data(), 4096);
+        assert(disabledNode.activeVoiceCount() == 0);
+        for (float s : outL) assert(std::abs(s) < 1e-6f);
+    }
+
+    // 2. Enabling active=true wakes promptly (<= 0.12s countdown cap) rather than waiting 12s
+    disabledNode.setParameters(1.0f, 5.0f, 12.0f, 1.0f, 1.0f, 0.0f, 0.0f, true, false);
+    float energy = 0.0f;
+    for (int blk = 0; blk < 10; ++blk) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        disabledNode.render(outL.data(), outR.data(), 4096);
+        for (float s : outL) energy += s * s;
+    }
+    assert(energy > 1e-2f);
+
+    // 3. Muted track spawns zero new voices once muted
+    IntervalSourceNode mutedNode("i_muted", "Guts", {clip}, 88);
+    mutedNode.setParameters(1.0f, 0.1f, 0.2f, 1.0f, 1.0f, 0.0f, 0.0f, true, true);
+    mutedNode.prepare(48000.0f);
+    mutedNode.triggerNowForTest();
+    for (int blk = 0; blk < 8; ++blk) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        mutedNode.render(outL.data(), outR.data(), 4096);
+        assert(mutedNode.activeVoiceCount() == 0);
+        for (float s : outL) assert(std::abs(s) < 1e-6f);
+    }
+    std::printf("[PASS] testStrictTrackMuteDisableAndActivation\n");
+}
+
+void testStrictPresetSwapVariantUpdateAndPreview() {
+    constexpr float kSr = 48000.0f;
+    AudioMixerEngine engine(kSr);
+    auto clipLow = makeSineClip("clip_low", 44100, 2, 4410, 0.0f, 0.25f, 10);
+    auto clipHigh = makeSineClip("clip_high", 44100, 2, 4410, 0.0f, 0.80f, 44);
+    engine.registerClip(clipLow);
+    engine.registerClip(clipHigh);
+
+    // Build Scene A with looping clipLow (active=true) + Lowpass 500Hz bypassed (active=false)
+    auto scA = std::make_shared<SoundscapeNode>("scA", "Scene A");
+    auto loopNode = std::make_shared<LoopingSourceNode>("loop_1", "SetLoop", engine.resolveClips({"clip_low"}), 1);
+    loopNode->setParameters(1.0f, 1.0f, true, false);
+    scA->loopingSources_.push_back(loopNode);
+
+    auto lpf = std::make_shared<BiquadFilter>(BiquadFilter::Mode::Lowpass, 500.0f);
+    lpf->setActive(false);  // Bypassed!
+    scA->filters_.push_back({"flt_1", "LowpassFilter", lpf});
+
+    engine.commitScene({scA});
+    engine.setMasterVolume(1.0f);
+    engine.setPlaying(true, 0.01f);
+
+    std::vector<float> buf(1024 * 2, 0.0f);
+    // Re-prepare idempotency check
+    scA->prepare(kSr);
+
+    for (int b = 0; b < 5; ++b) engine.renderFrames(buf.data(), 1024);
+    float peakA = 0.0f;
+    for (float s : buf) peakA = std::max(peakA, std::abs(s));
+    assert(peakA > 0.15f && peakA < 0.35f);
+
+    // Swap variant live from clip_low (amp 0.25) -> clip_high (amp 0.80) via commitScene update
+    auto scA2 = std::make_shared<SoundscapeNode>("scA", "Scene A");
+    scA2->loopingSources_.push_back(loopNode);
+    scA2->filters_.push_back({"flt_1", "LowpassFilter", lpf});
+    engine.commitScene({scA2}, {}, {{loopNode, engine.resolveClips({"clip_high"})}});
+
+    for (int b = 0; b < 5; ++b) engine.renderFrames(buf.data(), 1024);
+    float peakHigh = 0.0f;
+    for (float s : buf) peakHigh = std::max(peakHigh, std::abs(s));
+    assert(peakHigh > 0.60f);
+
+    // Swap to Scene B with no active tracks -> settles to strict silence
+    auto scB = std::make_shared<SoundscapeNode>("scB", "Scene B");
+    auto offLoop = std::make_shared<LoopingSourceNode>("loop_b", "SetLoop", engine.resolveClips({"clip_high"}), 2);
+    offLoop->setParameters(1.0f, 1.0f, false, false);
+    scB->loopingSources_.push_back(offLoop);
+    engine.commitScene({scB});
+
+    engine.renderFrames(buf.data(), 1024);
+    float silentEnergy = 0.0f;
+    for (float s : buf) silentEnergy += s * s;
+    assert(silentEnergy < 1e-6f);
+
+    // Pause main engine and verify PreviewVoice renders cleanly even while main playback is paused
+    engine.setPlaying(false, 0.01f);
+    for (int b = 0; b < 3; ++b) engine.renderFrames(buf.data(), 1024);
+    assert(!engine.isPreviewActive());
+
+    assert(engine.triggerPreviewByKey("clip_high", 0.9f));
+    assert(engine.isPreviewActive());
+    float prevPeak = 0.0f;
+    for (int b = 0; b < 3; ++b) {
+        engine.renderFrames(buf.data(), 1024);
+        for (float s : buf) prevPeak = std::max(prevPeak, std::abs(s));
+    }
+    assert(prevPeak > 0.40f);
+    engine.stopPreview();
+    for (int b = 0; b < 5; ++b) engine.renderFrames(buf.data(), 1024);
+    assert(!engine.isPreviewActive());
+
+    // Prune retaining only clip_low drops clip_high from registry without crashing
+    engine.retainClips({"clip_low"});
+    assert(engine.resolveClip("clip_low") != nullptr);
+    assert(engine.resolveClip("clip_high") == nullptr);
+
+    std::printf("[PASS] testStrictPresetSwapVariantUpdateAndPreview (peakA=%.3f, peakHigh=%.3f, prev=%.3f)\n",
+                peakA, peakHigh, prevPeak);
+}
+
 }  // namespace
 
 int main() {
@@ -242,6 +365,8 @@ int main() {
     testIntervalSchedulerBoundsAndPolyphony();
     testFiltersAndReverb();
     testEngineStressAndLimiter();
+    testStrictTrackMuteDisableAndActivation();
+    testStrictPresetSwapVariantUpdateAndPreview();
     std::printf("ALL C++ DSP & SCHEDULER TESTS PASSED.\n");
     return 0;
 }

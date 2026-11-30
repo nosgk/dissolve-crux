@@ -21,22 +21,29 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -49,11 +56,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,7 +80,9 @@ import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
+import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.AppLanguage
+import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.PresetShareCodec
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
@@ -83,6 +94,15 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
+private enum class SoundCatalogFilter {
+    ALL,
+    DISSOLVE,
+    VSP_2020,
+    VSP_2024,
+    INTERVAL,
+    LOOPING,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddSoundBottomSheet(
@@ -91,18 +111,36 @@ fun AddSoundBottomSheet(
     onDismiss: () -> Unit,
 ) {
     val isZh = LocalAppContext.current.isChineseLocale()
-    val intervalSets = remember(soundPack) {
-        soundPack.soundSets.filter { it.sourceType == SoundSourceType.INTERVAL }
-    }
-    val loopingSets = remember(soundPack) {
-        soundPack.soundSets.filter { it.sourceType == SoundSourceType.LOOPING }
+    var query by remember { mutableStateOf("") }
+    var selectedFilter by remember { mutableStateOf(SoundCatalogFilter.ALL) }
+
+    val filteredSets = remember(soundPack, query, selectedFilter) {
+        val needle = query.trim().lowercase(Locale.US)
+        soundPack.soundSets.filter { set ->
+            val matchesFilter = when (selectedFilter) {
+                SoundCatalogFilter.ALL -> true
+                SoundCatalogFilter.DISSOLVE -> !set.id.startsWith("VSP_")
+                SoundCatalogFilter.VSP_2020 ->
+                    set.id.startsWith("VSP_") &&
+                        (set.nameEn.startsWith("2020") || set.clips.any { it.assetPath.contains("2020") } || set.id == "VSP_Slurps")
+                SoundCatalogFilter.VSP_2024 ->
+                    set.id.startsWith("VSP_") &&
+                        !(set.nameEn.startsWith("2020") || set.clips.any { it.assetPath.contains("2020") } || set.id == "VSP_Slurps")
+                SoundCatalogFilter.INTERVAL -> set.sourceType == SoundSourceType.INTERVAL
+                SoundCatalogFilter.LOOPING -> set.sourceType == SoundSourceType.LOOPING
+            }
+            if (!matchesFilter) return@filter false
+            if (needle.isEmpty()) return@filter true
+            set.id.lowercase(Locale.US).contains(needle) ||
+                set.nameZh.lowercase(Locale.US).contains(needle) ||
+                set.nameEn.lowercase(Locale.US).contains(needle)
+        }
     }
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -113,32 +151,315 @@ fun AddSoundBottomSheet(
                 fontWeight = FontWeight.SemiBold,
             )
 
-            intervalSets.forEach { set ->
-                ListItem(
-                    headlineContent = { Text(set.displayTitle(isZh)) },
-                    supportingContent = { Text(tr(R.string.badge_interval, set.clips.size)) },
-                    trailingContent = {
-                        Icon(Icons.Rounded.Add, contentDescription = null)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectSoundSet(set) },
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text(tr(R.string.sounds_search_hint)) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = null)
+                        }
+                    }
+                },
+            )
+
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                val filterChips = listOf(
+                    SoundCatalogFilter.ALL to tr(R.string.sounds_filter_all, soundPack.soundSets.size),
+                    SoundCatalogFilter.DISSOLVE to tr(R.string.sounds_filter_dissolve),
+                    SoundCatalogFilter.VSP_2020 to tr(R.string.sounds_filter_vsp2020),
+                    SoundCatalogFilter.VSP_2024 to tr(R.string.sounds_filter_vsp2024),
+                    SoundCatalogFilter.INTERVAL to tr(R.string.sounds_filter_interval),
+                    SoundCatalogFilter.LOOPING to tr(R.string.sounds_filter_looping),
                 )
+                items(filterChips) { (filterType, label) ->
+                    FilterChip(
+                        selected = selectedFilter == filterType,
+                        onClick = { selectedFilter = filterType },
+                        label = { Text(label) },
+                    )
+                }
             }
-            HorizontalDivider()
-            loopingSets.forEach { set ->
-                ListItem(
-                    headlineContent = { Text(set.displayTitle(isZh)) },
-                    supportingContent = { Text(tr(R.string.badge_loop)) },
-                    trailingContent = {
-                        Icon(Icons.Rounded.Add, contentDescription = null)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectSoundSet(set) },
-                )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp, max = 420.dp),
+            ) {
+                if (filteredSets.isEmpty()) {
+                    item {
+                        Text(
+                            text = tr(R.string.variants_empty_match),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    }
+                } else {
+                    items(filteredSets, key = { it.id }) { set ->
+                        val durLabel = formatDurationCompact(set.totalDurationSec, isZh)
+                        val meta = if (set.sourceType == SoundSourceType.INTERVAL) {
+                            tr(R.string.sounds_meta_interval, set.clips.size, durLabel)
+                        } else {
+                            tr(R.string.sounds_meta_loop, set.clips.size, durLabel)
+                        }
+                        ListItem(
+                            headlineContent = { Text(set.displayTitle(isZh)) },
+                            supportingContent = { Text(meta) },
+                            trailingContent = {
+                                Icon(Icons.Rounded.Add, contentDescription = null)
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelectSoundSet(set) },
+                        )
+                        HorizontalDivider()
+                    }
+                }
             }
-            Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(12.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun VariantSelectorBottomSheet(
+    track: SourceTrackState,
+    soundSet: SoundSetDefinition,
+    onSelectedKeysChanged: (List<String>) -> Unit,
+    onPreviewClip: (AudioClipSpec) -> Unit,
+    onStopPreview: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isZh = LocalAppContext.current.isChineseLocale()
+    var query by remember(track.id) { mutableStateOf("") }
+    var selectedTag by remember(track.id) { mutableStateOf<String?>(null) }
+    var previewingKey by remember(track.id) { mutableStateOf<String?>(null) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            onStopPreview()
+        }
+    }
+
+    LaunchedEffect(previewingKey) {
+        if (previewingKey != null) {
+            delay(280.milliseconds)
+            while (NativeAudioBridge.nativeIsPreviewActive()) {
+                delay(200.milliseconds)
+            }
+            previewingKey = null
+        }
+    }
+
+    val groupTags = remember(soundSet) {
+        soundSet.clips.map { it.groupTag }.filter { it.isNotBlank() }.distinct()
+    }
+    val activeKeys = remember(track.selectedClipKeys, track.isInterval, soundSet) {
+        track.resolveActiveClipKeys(soundSet).toSet()
+    }
+    val filteredClips = remember(soundSet, query, selectedTag, isZh) {
+        val needle = query.trim().lowercase(Locale.US)
+        soundSet.clips.filter { clip ->
+            val tagOk = selectedTag == null || clip.groupTag == selectedTag
+            if (!tagOk) return@filter false
+            if (needle.isEmpty()) return@filter true
+            clip.displayTitle(isZh).lowercase(Locale.US).contains(needle) ||
+                clip.titleEn.lowercase(Locale.US).contains(needle) ||
+                clip.groupTag.lowercase(Locale.US).contains(needle)
+        }
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(
+                text = tr(R.string.variants_title, soundSet.displayTitle(isZh)),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
+
+            Text(
+                text = if (track.isInterval) {
+                    tr(R.string.variants_selected_summary_interval, activeKeys.size, soundSet.clips.size)
+                } else {
+                    tr(R.string.variants_selected_summary_loop, soundSet.clips.size)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                placeholder = { Text(tr(R.string.variants_search_hint)) },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { query = "" }) {
+                            Icon(Icons.Rounded.Close, contentDescription = null)
+                        }
+                    }
+                },
+            )
+
+            if (groupTags.size > 1) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    item {
+                        FilterChip(
+                            selected = selectedTag == null,
+                            onClick = { selectedTag = null },
+                            label = { Text(tr(R.string.variants_group_all)) },
+                        )
+                    }
+                    items(groupTags) { tag ->
+                        FilterChip(
+                            selected = selectedTag == tag,
+                            onClick = { selectedTag = if (selectedTag == tag) null else tag },
+                            label = { Text(tag) },
+                        )
+                    }
+                }
+            }
+
+            if (track.isInterval && soundSet.clips.size > 1) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            val merged = (activeKeys + filteredClips.map { it.key }).distinct()
+                            if (merged.isNotEmpty()) onSelectedKeysChanged(merged)
+                        },
+                        enabled = filteredClips.isNotEmpty(),
+                    ) {
+                        Text(tr(R.string.variants_select_all))
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val first = filteredClips.firstOrNull() ?: soundSet.clips.firstOrNull()
+                            if (first != null) onSelectedKeysChanged(listOf(first.key))
+                        },
+                        enabled = filteredClips.isNotEmpty(),
+                    ) {
+                        Text(tr(R.string.variants_keep_one))
+                    }
+                }
+            }
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 160.dp, max = 400.dp),
+            ) {
+                if (filteredClips.isEmpty()) {
+                    item {
+                        Text(
+                            text = tr(R.string.variants_empty_match),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 24.dp),
+                        )
+                    }
+                } else {
+                    items(filteredClips, key = { it.key }) { clip ->
+                        val checked = clip.key in activeKeys
+                        val isPreviewing = previewingKey == clip.key
+                        val durStr = formatDurationCompact(clip.durationSec, isZh)
+                        val subline = buildString {
+                            if (clip.groupTag.isNotBlank()) {
+                                append(clip.groupTag)
+                                append(" · ")
+                            }
+                            append(durStr)
+                        }
+
+                        fun toggleSelection() {
+                            if (track.isInterval) {
+                                val next = if (checked) {
+                                    if (activeKeys.size <= 1) return
+                                    activeKeys.filterNot { it == clip.key }
+                                } else {
+                                    (activeKeys + clip.key).toList()
+                                }
+                                onSelectedKeysChanged(next)
+                            } else {
+                                onSelectedKeysChanged(listOf(clip.key))
+                            }
+                        }
+
+                        ListItem(
+                            leadingContent = {
+                                if (track.isInterval) {
+                                    Checkbox(
+                                        checked = checked,
+                                        onCheckedChange = { toggleSelection() },
+                                    )
+                                } else {
+                                    RadioButton(
+                                        selected = checked,
+                                        onClick = { toggleSelection() },
+                                    )
+                                }
+                            },
+                            headlineContent = {
+                                Text(
+                                    text = clip.displayTitle(isZh),
+                                    style = MaterialTheme.typography.bodyLarge,
+                                )
+                            },
+                            supportingContent = {
+                                Text(
+                                    text = subline,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            },
+                            trailingContent = {
+                                IconButton(
+                                    onClick = {
+                                        if (isPreviewing) {
+                                            previewingKey = null
+                                            onStopPreview()
+                                        } else {
+                                            previewingKey = clip.key
+                                            onPreviewClip(clip)
+                                        }
+                                    },
+                                ) {
+                                    Icon(
+                                        imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
+                                        contentDescription = tr(
+                                            if (isPreviewing) R.string.variants_audition_stop else R.string.variants_audition_play,
+                                        ),
+                                        tint = if (isPreviewing) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                    )
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { toggleSelection() },
+                        )
+                        HorizontalDivider()
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 }

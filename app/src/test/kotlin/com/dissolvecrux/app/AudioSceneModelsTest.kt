@@ -73,4 +73,39 @@ class AudioSceneModelsTest {
         assertTrue(mutes2.sourceMuted["s2"] == true)
         assertFalse(mutes2.sourceMuted["s3"] == true)
     }
+
+    @Test
+    fun variantSelection_resolvesLoopAndIntervalClipsStrictly() {
+        val pack = loadPack()
+        val loopSet = pack.soundSets.first { it.id == "VSP_Pumpkin_Passives_Loop" }
+        assertTrue(loopSet.clips.size > 5)
+
+        val defaultLoop = SourceTrackState(
+            id = "l_def",
+            soundSetId = loopSet.id,
+            name = loopSet.nameEn,
+            isInterval = false,
+        )
+        assertEquals(listOf(loopSet.clips.first().key), defaultLoop.resolveActiveClipKeys(loopSet))
+
+        val pickedKey = loopSet.clips[4].key
+        val customLoop = defaultLoop.copy(selectedClipKeys = listOf(pickedKey, loopSet.clips[5].key))
+        assertEquals(listOf(pickedKey), customLoop.resolveActiveClipKeys(loopSet))
+
+        val intervalSet = pack.soundSets.first { it.id == "VSP_Burps_X2_ISO" }
+        val defaultInterval = SourceTrackState(
+            id = "i_def",
+            soundSetId = intervalSet.id,
+            name = intervalSet.nameEn,
+            isInterval = true,
+        )
+        assertEquals(intervalSet.clips.size, defaultInterval.resolveActiveClipKeys(intervalSet).size)
+
+        val chosen = listOf(intervalSet.clips[1].key, intervalSet.clips[3].key, "nonexistent/key")
+        val customInterval = defaultInterval.copy(selectedClipKeys = chosen)
+        assertEquals(
+            listOf(intervalSet.clips[1].key, intervalSet.clips[3].key),
+            customInterval.resolveActiveClipKeys(intervalSet),
+        )
+    }
 }

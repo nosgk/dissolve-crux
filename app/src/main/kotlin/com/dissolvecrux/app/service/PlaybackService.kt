@@ -21,6 +21,7 @@ import com.dissolvecrux.app.audio.AudioEngineController
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
 import com.dissolvecrux.app.data.AppLanguage
+import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.BundledSoundPackRepository
 import com.dissolvecrux.app.data.PresetRepository
 import com.dissolvecrux.app.data.PresetShareCodec
@@ -83,6 +84,14 @@ class PlaybackService : MediaSessionService() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var mediaSession: MediaSession? = null
     private var persistSceneJob: Job? = null
+    private var sceneSyncJob: Job? = null
+    private var deferredLoadJob: Job? = null
+
+    @Volatile
+    private var sceneRevision: Long = 0L
+
+    @Volatile
+    private var userModifiedSceneBeforeRestore = false
 
     @Volatile
     private var sleepFadeGain = 1.0f
@@ -225,6 +234,25 @@ class PlaybackService : MediaSessionService() {
             val appLang = AppLanguage.fromCode(prefs.languageCode)
             val localizedBuiltIns = buildLocalizedBuiltIns(appLang)
             val allPresets = localizedBuiltIns + prefs.userPresets
+            if (userModifiedSceneBeforeRestore) {
+                val cur = _runtimeState.value
+                val curActiveId = cur.presets.getOrNull(cur.activePresetIndex)?.id
+                val preservedIdx = allPresets.indexOfFirst { it.id == curActiveId }.takeIf { it >= 0 } ?: 0
+                _runtimeState.value = cur.copy(
+                    ready = true,
+                    presets = allPresets,
+                    activePresetIndex = preservedIdx,
+                    oledPureBlack = prefs.oledPureBlack,
+                    language = appLang,
+                    customSleepMinutes = prefs.lastCustomSleepMinutes,
+                )
+                syncMediaSessionMetadata()
+                if (sceneSyncJob == null) {
+                    scheduleSceneSync()
+                }
+                return@launch
+            }
+
             val restoredIdx = allPresets.indexOfFirst { it.id == prefs.activePresetId }.takeIf { it >= 0 } ?: 0
             val restoredScene = prefs.lastWorkspaceScene?.takeIf { it.soundscapes.isNotEmpty() }
                 ?: allPresets[restoredIdx].scene
@@ -239,20 +267,7 @@ class PlaybackService : MediaSessionService() {
                 customSleepMinutes = prefs.lastCustomSleepMinutes,
             )
             syncMediaSessionMetadata()
-
-            sceneMutex.withLock {
-                engineController.ensureInitialized()
-                val neededSets = _runtimeState.value.scene.soundscapes
-                    .flatMap { it.sources }
-                    .map { it.soundSetId }
-                    .toSet()
-                engineController.preloadSoundSets(soundPack, neededSets)
-                engineController.syncScene(_runtimeState.value.scene, soundPack)
-                _runtimeState.value = _runtimeState.value.copy(
-                    audioReady = true,
-                    loadingProgress = null,
-                )
-            }
+            scheduleSceneSync()
         }
     }
 
@@ -273,6 +288,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         persistSceneJob?.cancel()
+        sceneSyncJob?.cancel()
+        deferredLoadJob?.cancel()
         sleepTimerController.cancel()
         becomingNoisyReceiver.unregister()
         audioFocusController.abandonFocus()
@@ -320,35 +337,55 @@ class PlaybackService : MediaSessionService() {
     fun selectPreset(index: Int) {
         val list = _runtimeState.value.presets
         if (list.isEmpty()) return
+        userModifiedSceneBeforeRestore = true
+        persistSceneJob?.cancel()
+        engineController.stopPreview()
         val safeIdx = index.coerceIn(0, list.lastIndex)
         val targetPreset = list[safeIdx]
-        serviceScope.launch {
-            sceneMutex.withLock {
-                engineController.syncScene(targetPreset.scene, soundPack)
-                _runtimeState.value = _runtimeState.value.copy(
-                    activePresetIndex = safeIdx,
-                    scene = targetPreset.scene,
-                )
-                syncMediaSessionMetadata()
-            }
+        _runtimeState.value = _runtimeState.value.copy(
+            activePresetIndex = safeIdx,
+            scene = targetPreset.scene,
+        )
+        syncMediaSessionMetadata()
+        scheduleSceneSync()
+        persistSceneJob = serviceScope.launch {
             presetRepository.saveWorkspace(targetPreset.scene, targetPreset.id)
         }
     }
 
     fun updateSceneTopology(nextScene: MixerSceneState) {
+        userModifiedSceneBeforeRestore = true
         _runtimeState.value = _runtimeState.value.copy(scene = nextScene)
-        serviceScope.launch {
-            sceneMutex.withLock {
-                engineController.syncScene(nextScene, soundPack)
-            }
-        }
+        scheduleSceneSync()
         schedulePersistWorkspace(nextScene)
     }
 
     fun updateSceneParameters(nextScene: MixerSceneState) {
+        userModifiedSceneBeforeRestore = true
+        val needsLazyDecode = nextScene.soundscapes.any { sc ->
+            sc.sources.any { src ->
+                src.active && !engineController.hasAllClipsLoaded(src, soundPack)
+            }
+        }
+        if (needsLazyDecode) {
+            updateSceneTopology(nextScene)
+            return
+        }
         _runtimeState.value = _runtimeState.value.copy(scene = nextScene)
-        engineController.updateParametersOnly(nextScene)
+        if (_runtimeState.value.audioReady) {
+            engineController.updateParametersOnly(nextScene)
+        }
         schedulePersistWorkspace(nextScene)
+    }
+
+    fun previewClip(clip: AudioClipSpec) {
+        serviceScope.launch {
+            engineController.previewClip(clip)
+        }
+    }
+
+    fun stopPreview() {
+        engineController.stopPreview()
     }
 
     fun setMasterVolume(volume: Float) {
@@ -415,17 +452,16 @@ class PlaybackService : MediaSessionService() {
             val imported = PresetShareCodec.importPreset(rawText, soundPack, fallbackName)
             val updated = _runtimeState.value.presets + imported
             val newIdx = updated.lastIndex
+            userModifiedSceneBeforeRestore = true
+            persistSceneJob?.cancel()
+            engineController.stopPreview()
             _runtimeState.value = _runtimeState.value.copy(
                 presets = updated,
                 activePresetIndex = newIdx,
                 scene = imported.scene,
             )
             syncMediaSessionMetadata()
-            serviceScope.launch {
-                sceneMutex.withLock {
-                    engineController.syncScene(imported.scene, soundPack)
-                }
-            }
+            scheduleSceneSync()
             persistUserPresetsAndWorkspace(updated, imported.id)
             imported
         }
@@ -492,10 +528,78 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    private fun scheduleSceneSync() {
+        val targetRev = ++sceneRevision
+        deferredLoadJob?.cancel()
+        sceneSyncJob?.cancel()
+        sceneSyncJob = serviceScope.launch {
+            engineController.ensureInitialized()
+            val snapshotAtStart = _runtimeState.value.scene
+            val (initialPriority, _) = engineController.planSceneClipLoads(
+                snapshotAtStart,
+                soundPack,
+                priorityPerTrack = 8,
+            )
+            if (initialPriority.isNotEmpty()) {
+                engineController.preloadClipKeys(soundPack, initialPriority, reportProgress = true)
+            }
+            if (sceneRevision != targetRev) return@launch
+
+            val deferredKeys: List<String> = sceneMutex.withLock {
+                if (sceneRevision != targetRev) return@launch
+                var latestScene = _runtimeState.value.scene
+                var plan = engineController.planSceneClipLoads(
+                    latestScene,
+                    soundPack,
+                    priorityPerTrack = 8,
+                )
+                if (plan.first.isNotEmpty()) {
+                    engineController.preloadClipKeys(soundPack, plan.first, reportProgress = true)
+                    latestScene = _runtimeState.value.scene
+                    plan = engineController.planSceneClipLoads(
+                        latestScene,
+                        soundPack,
+                        priorityPerTrack = 8,
+                    )
+                }
+                if (sceneRevision != targetRev) return@launch
+                engineController.commitNativeSceneGraph(latestScene, soundPack)
+                engineController.pruneUnusedClips(latestScene, soundPack)
+                _runtimeState.value = _runtimeState.value.copy(
+                    audioReady = true,
+                    loadingProgress = null,
+                )
+                plan.second
+            }
+
+            if (deferredKeys.isNotEmpty() && sceneRevision == targetRev) {
+                deferredLoadJob = serviceScope.launch {
+                    for (batch in deferredKeys.chunked(12)) {
+                        if (sceneRevision != targetRev) return@launch
+                        engineController.preloadClipKeys(soundPack, batch, reportProgress = false)
+                        if (sceneRevision != targetRev) return@launch
+                        sceneMutex.withLock {
+                            if (sceneRevision != targetRev) return@launch
+                            engineController.commitNativeSceneGraph(_runtimeState.value.scene, soundPack)
+                        }
+                    }
+                    if (sceneRevision == targetRev) {
+                        engineController.pruneUnusedClips(_runtimeState.value.scene, soundPack)
+                    }
+                }
+            }
+        }
+    }
+
     private suspend fun playInternal(requestFocus: Boolean) {
         if (requestFocus && !audioFocusController.requestFocus()) {
             _runtimeState.value = _runtimeState.value.copy(playPending = false)
             return
+        }
+        while (true) {
+            val pendingJob = sceneSyncJob ?: break
+            if (!pendingJob.isActive) break
+            pendingJob.join()
         }
         sceneMutex.withLock {
             if (cancelPendingPlay) {
@@ -503,9 +607,12 @@ class PlaybackService : MediaSessionService() {
                 _runtimeState.value = _runtimeState.value.copy(playPending = false)
                 return
             }
+            val latestScene = _runtimeState.value.scene
             if (!_runtimeState.value.audioReady) {
                 engineController.ensureInitialized()
-                engineController.syncScene(_runtimeState.value.scene, soundPack)
+                engineController.syncScene(latestScene, soundPack)
+            } else {
+                engineController.updateParametersOnly(latestScene)
             }
             sleepFadeGain = sleepTimerController.state.value.fadeGain.takeIf {
                 sleepTimerController.state.value.active
@@ -536,6 +643,9 @@ class PlaybackService : MediaSessionService() {
         abandonFocus: Boolean = true,
         resetSleepGainAfterPause: Boolean = false,
     ) {
+        if (abandonFocus) {
+            engineController.stopPreview()
+        }
         _runtimeState.value = _runtimeState.value.copy(isPlaying = false, playPending = false)
         syncMediaSessionMetadata()
         engineController.pausePlaybackWithFade()

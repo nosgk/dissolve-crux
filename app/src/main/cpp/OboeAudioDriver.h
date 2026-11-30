@@ -68,8 +68,31 @@ public:
         engine_.setPlaying(false, 0.08f);
     }
 
+    bool triggerPreview(const std::string& key, float gain) {
+        {
+            std::lock_guard<std::mutex> lock(streamMutex_);
+            if (!stream_ && !openStreamLocked()) {
+                return false;
+            }
+            if (stream_->getState() != oboe::StreamState::Started) {
+                const auto result = stream_->requestStart();
+                if (result != oboe::Result::OK) {
+                    return false;
+                }
+            }
+        }
+        return engine_.triggerPreviewByKey(key, gain);
+    }
+
+    void stopPreview() {
+        engine_.stopPreview();
+    }
+
     void pauseHardwareStream() {
         std::lock_guard<std::mutex> lock(streamMutex_);
+        if (engine_.isPreviewActive()) {
+            return;
+        }
         if (stream_ && stream_->getState() == oboe::StreamState::Started) {
             stream_->requestPause();
         }

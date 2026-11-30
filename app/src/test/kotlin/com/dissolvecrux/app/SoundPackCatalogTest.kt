@@ -18,7 +18,7 @@ class SoundPackCatalogTest {
     }
 
     @Test
-    fun bundledSoundPack_containsAll67VerifiedOggAssetsAndDefaultPreset() {
+    fun bundledSoundPack_containsAll1460VerifiedOggAssetsAndDefaultPreset() {
         val assetsDir = resolveAssetsDir()
         val catalogFile = File(assetsDir, "soundpack_default.json")
         assertTrue("Missing soundpack_default.json", catalogFile.isFile)
@@ -26,18 +26,22 @@ class SoundPackCatalogTest {
         val pack = catalogFile.inputStream().use { SoundPackCodec.decodeFromStream(it) }
 
         assertEquals("builtin-dissolve-v1", pack.packId)
-        assertEquals(11, pack.soundSets.size)
-        assertEquals(5, pack.soundSets.count { it.sourceType == SoundSourceType.INTERVAL })
-        assertEquals(6, pack.soundSets.count { it.sourceType == SoundSourceType.LOOPING })
-        assertEquals(67, pack.totalClipCount)
-        assertEquals(7_144_840L, pack.totalAudioBytes)
+        assertEquals("1.1.0", pack.version)
+        assertEquals(34, pack.soundSets.size)
+        assertEquals(24, pack.soundSets.count { it.sourceType == SoundSourceType.INTERVAL })
+        assertEquals(10, pack.soundSets.count { it.sourceType == SoundSourceType.LOOPING })
+        assertEquals(1460, pack.totalClipCount)
+        assertEquals(68_315_540L, pack.totalAudioBytes)
         assertEquals(3, pack.defaultSoundscapes.size)
 
         pack.soundSets.forEach { set ->
+            assertTrue("Empty clips in ${set.id}", set.clips.isNotEmpty())
             set.clips.forEach { clip ->
                 val audioFile = File(assetsDir, clip.assetPath)
                 assertTrue("Missing asset file: ${clip.assetPath}", audioFile.isFile)
                 assertEquals(clip.sizeBytes, audioFile.length())
+                assertTrue("Blank titleEn in ${clip.key}", clip.displayTitle(false).isNotBlank())
+                assertTrue("Blank titleZh in ${clip.key}", clip.displayTitle(true).isNotBlank())
             }
         }
     }
