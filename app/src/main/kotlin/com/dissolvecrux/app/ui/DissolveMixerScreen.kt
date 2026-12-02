@@ -51,8 +51,10 @@ import com.dissolvecrux.app.audio.NativeAudioBridge
 import com.dissolvecrux.app.audio.SceneMixCalculator
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
+import com.dissolvecrux.app.audio.resetToDefaults
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.AudioClipSpec
+import com.dissolvecrux.app.data.RandomizerConfig
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
@@ -85,7 +87,14 @@ private enum class ActiveStudioSheet {
     ADD_SOUND,
     ADD_FILTER,
     SLEEP_TIMER,
+    RANDOMIZER,
 }
+
+private data class FolderSheetTarget(
+    val soundSetId: String,
+    val soundscapeId: String? = null,
+    val trackId: String? = null,
+)
 
 @Composable
 fun DissolveMixerScreen(
@@ -93,6 +102,7 @@ fun DissolveMixerScreen(
     state: PlaybackServiceState,
     sleepState: SleepTimerState,
     soundPack: SoundPack?,
+    allMaterialsPool: List<AudioClipSpec> = emptyList(),
     onTogglePlay: () -> Unit,
     onSelectPreset: (Int) -> Unit,
     onMasterVolumeChange: (Float) -> Unit,
@@ -108,10 +118,22 @@ fun DissolveMixerScreen(
     onToggleOledBlack: (Boolean) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleFavorite: (String) -> Unit = {},
+    onBatchSetFavorites: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onSetStereoBalance: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSetOrientationMode: (StudioOrientationMode) -> Unit = {},
     onPreviewClip: (AudioClipSpec) -> Unit = {},
     onStopPreview: () -> Unit = {},
+    onCreateFolder: (String, StudioSoundCategory, SoundSourceType) -> String = { _, _, _ -> "" },
+    onRenameFolder: (String, String) -> Unit = { _, _ -> },
+    onChangeFolderCategory: (String, StudioSoundCategory) -> Unit = { _, _ -> },
+    onDeleteCustomFolder: (String) -> Unit = {},
+    onRenameMaterial: (String, String) -> Unit = { _, _ -> },
+    onLinkMaterialsToFolder: (String, List<String>) -> Unit = { _, _ -> },
+    onUnlinkMaterialFromFolder: (String, String) -> Unit = { _, _ -> },
+    onRequestImportAudio: (String?) -> Unit = {},
+    onUpdateRandomizerConfig: (RandomizerConfig) -> Unit = {},
+    onRandomizeActiveSoundscape: (RandomizerConfig) -> Unit = {},
+    onRandomizePreset: (RandomizerConfig, Boolean) -> SavedPreset? = { _, _ -> null },
 ) {
     val context = LocalAppContext.current
     val palette = StudioTheme.colors
@@ -135,7 +157,8 @@ fun DissolveMixerScreen(
     var touchLocked by remember { mutableStateOf(false) }
     var dimMode by remember { mutableStateOf(false) }
     var renamingSoundscape by remember { mutableStateOf<SoundscapeState?>(null) }
-    var variantPickerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var folderSheetTarget by remember { mutableStateOf<FolderSheetTarget?>(null) }
+    var showCreateFolderDialog by remember { mutableStateOf(false) }
     var previewPulseNonce by remember { mutableIntStateOf(0) }
 
     val envelopeRevision by WaveformEnvelopeCache.revision.collectAsState()
@@ -143,13 +166,11 @@ fun DissolveMixerScreen(
     var telemetry by remember { mutableStateOf(AudioTelemetrySnapshot.Silent) }
     val studioScrollState = rememberScrollState()
 
-    // Protect bedtime touch lock from accidental system back-swipes, and return secondary tabs to Studio
     BackHandler(enabled = touchLocked || dimMode) { /* Intentionally blocked until 1.2s unlock */ }
     BackHandler(enabled = !touchLocked && !dimMode && activeTab != StudioWorkspaceTab.SPATIAL_STUDIO) {
         activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
     }
 
-    // Battery-aware ~30fps lock-free audio telemetry loop (halted when paused, dimmed, or reduced motion)
     LaunchedEffect(
         serviceConnected,
         state.ready,
@@ -176,7 +197,7 @@ fun DissolveMixerScreen(
         }
     }
 
-    val soundSetById = remember(soundPack) {
+    val soundSetById = remember(soundPack, state.libraryRevision) {
         soundPack?.soundSets?.associateBy { it.id }.orEmpty()
     }
     val scene = state.scene
@@ -218,8 +239,23 @@ fun DissolveMixerScreen(
         }
     }
 
-    fun stepLeftTrim(delta: Float) {
-        val nextL = (state.leftTrimDb + delta).coerceIn(-24f, 6f)
+    fun batchMountSoundSetsToActiveLayer(sets: List<SoundSetDefinition>, switchToStudio: Boolean = false) {
+        val sc = activeSoundscape ?: return
+        if (sets.isEmpty()) return
+        val newTracks = sets.map { buildTrackFromDefaults(it) }
+        val nextSc = sc.copy(
+            sources = sc.sources + newTracks,
+            selectedSourceId = newTracks.last().id,
+        )
+        onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+        matrixCategory = StudioSoundCategory.ACTIVE_SCENE
+        if (switchToStudio) {
+            activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+        }
+    }
+
+    // Unbounded Left / Right output gain helpers
+    fun setLeftTrimExact(nextL: Float) {
         onSetStereoBalance(
             state.stereoBalanceLocked,
             nextL,
@@ -227,8 +263,7 @@ fun DissolveMixerScreen(
         )
     }
 
-    fun stepRightTrim(delta: Float) {
-        val nextR = (state.rightTrimDb + delta).coerceIn(-24f, 6f)
+    fun setRightTrimExact(nextR: Float) {
         onSetStereoBalance(
             state.stereoBalanceLocked,
             if (state.stereoBalanceLocked) nextR else state.leftTrimDb,
@@ -236,10 +271,14 @@ fun DissolveMixerScreen(
         )
     }
 
+    fun stepLeftTrim(delta: Float) = setLeftTrimExact(state.leftTrimDb + delta)
+
+    fun stepRightTrim(delta: Float) = setRightTrimExact(state.rightTrimDb + delta)
+
     fun toggleStereoLink() {
         val nextLocked = !state.stereoBalanceLocked
         val synced = if (nextLocked) {
-            ((state.leftTrimDb + state.rightTrimDb) * 0.5f).coerceIn(-24f, 6f)
+            (state.leftTrimDb + state.rightTrimDb) * 0.5f
         } else {
             state.leftTrimDb
         }
@@ -295,6 +334,7 @@ fun DissolveMixerScreen(
                             multiLayerEnabled = scene.multiLayerMixEnabled,
                             onSelectTab = { activeTab = it },
                             onOpenQuickAdd = { activeSheet = ActiveStudioSheet.ADD_SOUND },
+                            onOpenRandomizer = { activeSheet = ActiveStudioSheet.RANDOMIZER },
                             onToggleMultiLayer = {
                                 onUpdateSceneParameters(
                                     scene.copy(
@@ -389,13 +429,10 @@ fun DissolveMixerScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(studioScrollState)
-                                        .padding(
-                                            horizontal = 10.dp,
-                                            vertical = 6.dp,
-                                        ),
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    // ROW 1: Dual L/R Output Monitors + 3D Spatial DSP Rack (precision equal-height)
+                                    // ROW 1: Dual Unbounded L/R Output Monitors + 3D Spatial ASMR DSP Rack
                                     if (isLandscapeConsole) {
                                         Row(
                                             modifier = Modifier
@@ -412,6 +449,7 @@ fun DissolveMixerScreen(
                                                 stereoLocked = state.stereoBalanceLocked,
                                                 onToggleStereoLock = ::toggleStereoLink,
                                                 onStepTrimDb = ::stepLeftTrim,
+                                                onSetTrimDb = ::setLeftTrimExact,
                                                 onResetTrimDb = {
                                                     onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
@@ -456,7 +494,7 @@ fun DissolveMixerScreen(
                                                     }
                                                 },
                                                 onResetFilter = { flt ->
-                                                    val resetFlt = resetFilterDefaults(flt)
+                                                    val resetFlt = flt.resetToDefaults()
                                                     val nextSc = activeSoundscape.copy(
                                                         filters = activeSoundscape.filters.map {
                                                             if (it.id == flt.id) resetFlt else it
@@ -497,6 +535,7 @@ fun DissolveMixerScreen(
                                                 stereoLocked = state.stereoBalanceLocked,
                                                 onToggleStereoLock = ::toggleStereoLink,
                                                 onStepTrimDb = ::stepRightTrim,
+                                                onSetTrimDb = ::setRightTrimExact,
                                                 onResetTrimDb = {
                                                     onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
@@ -506,7 +545,6 @@ fun DissolveMixerScreen(
                                             )
                                         }
                                     } else {
-                                        // Portrait Stack: Compact Expandable Dual Meter + 3D Spatial Rack
                                         CompactStereoMeterStrip(
                                             telemetry = telemetry,
                                             stereoLocked = state.stereoBalanceLocked,
@@ -517,6 +555,8 @@ fun DissolveMixerScreen(
                                             onToggleStereoLock = ::toggleStereoLink,
                                             onAdjustLeftDb = ::stepLeftTrim,
                                             onAdjustRightDb = ::stepRightTrim,
+                                            onSetLeftDb = ::setLeftTrimExact,
+                                            onSetRightDb = ::setRightTrimExact,
                                             onResetBothDb = {
                                                 onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                             },
@@ -558,7 +598,7 @@ fun DissolveMixerScreen(
                                                 }
                                             },
                                             onResetFilter = { flt ->
-                                                val resetFlt = resetFilterDefaults(flt)
+                                                val resetFlt = flt.resetToDefaults()
                                                 val nextSc = activeSoundscape.copy(
                                                     filters = activeSoundscape.filters.map {
                                                         if (it.id == flt.id) resetFlt else it
@@ -589,7 +629,7 @@ fun DissolveMixerScreen(
                                         )
                                     }
 
-                                    // ROW 2: Selected Source Editor ("音源细控区")
+                                    // ROW 2: Selected Source Editor ("音源细控区" — ALL controls for EVERY source)
                                     SelectedSourceEditor(
                                         soundscape = activeSoundscape,
                                         track = selectedTrack,
@@ -605,14 +645,27 @@ fun DissolveMixerScreen(
                                             )
                                             onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
                                         },
+                                        onTogglePlaybackMode = { track ->
+                                            val toggled = track.copy(isInterval = !track.isInterval)
+                                            val nextSc = activeSoundscape.copy(
+                                                sources = activeSoundscape.sources.map {
+                                                    if (it.id == toggled.id) toggled else it
+                                                },
+                                            )
+                                            onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                        },
                                         onUpdateLayerVolume = { nextVol ->
                                             onUpdateSceneParameters(
                                                 replaceSoundscape(scene, activeSoundscape.copy(volume = nextVol)),
                                             )
                                         },
-                                        onOpenVariants = {
+                                        onOpenMaterials = {
                                             if (selectedTrack != null) {
-                                                variantPickerTarget = activeSoundscape.id to selectedTrack.id
+                                                folderSheetTarget = FolderSheetTarget(
+                                                    soundSetId = selectedTrack.soundSetId,
+                                                    soundscapeId = activeSoundscape.id,
+                                                    trackId = selectedTrack.id,
+                                                )
                                             }
                                         },
                                         onAuditionTrack = {
@@ -635,7 +688,7 @@ fun DissolveMixerScreen(
                                                         if (it.id == selectedTrack.id) resetTrack else it
                                                     },
                                                 )
-                                                onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                                onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
                                             }
                                         },
                                         onDeleteTrack = {
@@ -657,7 +710,7 @@ fun DissolveMixerScreen(
                                         onOpenAddSound = { activeSheet = ActiveStudioSheet.ADD_SOUND },
                                     )
 
-                                    // ROW 3: Waveform Pad Matrix ("波形来源" + Category Filter + Glowing Pad Grid)
+                                    // ROW 3: Waveform Pad Matrix (Active materials count + Long-press batch ops)
                                     WaveformPadMatrix(
                                         soundscape = activeSoundscape,
                                         soundscapeIndex = safeScIdx,
@@ -687,8 +740,33 @@ fun DissolveMixerScreen(
                                             )
                                             onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
                                         },
-                                        onOpenTrackVariants = { track ->
-                                            variantPickerTarget = activeSoundscape.id to track.id
+                                        onOpenTrackMaterials = { track ->
+                                            folderSheetTarget = FolderSheetTarget(
+                                                soundSetId = track.soundSetId,
+                                                soundscapeId = activeSoundscape.id,
+                                                trackId = track.id,
+                                            )
+                                        },
+                                        onBatchSetTracksActive = { ids, active ->
+                                            val nextSc = activeSoundscape.copy(
+                                                sources = activeSoundscape.sources.map { src ->
+                                                    if (src.id in ids) src.copy(active = active) else src
+                                                },
+                                            )
+                                            onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                        },
+                                        onBatchRemoveTracks = { ids ->
+                                            val nextList = activeSoundscape.sources.filterNot { it.id in ids }
+                                            val nextSc = activeSoundscape.copy(
+                                                sources = nextList,
+                                                selectedSourceId = nextList.firstOrNull()?.id,
+                                            )
+                                            onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                            showUndoableDeletion("${ids.size}", scene)
+                                        },
+                                        onBatchSetFavorites = onBatchSetFavorites,
+                                        onBatchMountSoundSets = { sets ->
+                                            batchMountSoundSetsToActiveLayer(sets, switchToStudio = false)
                                         },
                                         onMountSoundSet = { setDef ->
                                             mountSoundSetToActiveLayer(setDef, switchToStudio = false)
@@ -713,9 +791,20 @@ fun DissolveMixerScreen(
                                 onMountSoundSet = { setDef ->
                                     mountSoundSetToActiveLayer(setDef, switchToStudio = true)
                                 },
+                                onBatchMountSoundSets = { sets ->
+                                    batchMountSoundSetsToActiveLayer(sets, switchToStudio = true)
+                                },
+                                onOpenFolderMaterials = { setDef ->
+                                    folderSheetTarget = FolderSheetTarget(soundSetId = setDef.id)
+                                },
+                                onCreateNewFolder = { showCreateFolderDialog = true },
+                                onRenameFolder = onRenameFolder,
+                                onDeleteCustomFolder = onDeleteCustomFolder,
+                                onImportLocalAudio = { onRequestImportAudio(null) },
                                 onPreviewClip = ::triggerAuditionClip,
                                 onStopPreview = onStopPreview,
                                 onToggleFavorite = onToggleFavorite,
+                                onBatchSetFavorites = onBatchSetFavorites,
                             )
                         }
 
@@ -734,6 +823,7 @@ fun DissolveMixerScreen(
                                 onRenamePreset = onRenamePreset,
                                 onDeletePreset = onDeletePreset,
                                 onImportText = onImportPresetText,
+                                onOpenRandomizer = { activeSheet = ActiveStudioSheet.RANDOMIZER },
                                 onShowMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },
@@ -756,7 +846,6 @@ fun DissolveMixerScreen(
             }
         }
 
-        // Touch Lock & Bedtime Ultra-Dim Pure Black Overlay
         if (touchLocked || dimMode) {
             TouchLockOverlay(
                 dimMode = dimMode,
@@ -802,12 +891,11 @@ fun DissolveMixerScreen(
                         ),
                     )
                 },
+                onOpenRandomizer = { activeSheet = ActiveStudioSheet.RANDOMIZER },
                 onUpdateSoundscape = { updatedSc ->
                     onUpdateSceneParameters(replaceSoundscape(scene, updatedSc))
                 },
-                onRenameSoundscape = { target ->
-                    renamingSoundscape = target
-                },
+                onRenameSoundscape = { target -> renamingSoundscape = target },
                 onDeleteSoundscape = { target ->
                     if (soundscapes.size > 1) {
                         val nextList = soundscapes.filterNot { it.id == target.id }
@@ -831,6 +919,10 @@ fun DissolveMixerScreen(
                 onSelectSoundSet = { setDef ->
                     mountSoundSetToActiveLayer(setDef, switchToStudio = false)
                     activeSheet = ActiveStudioSheet.NONE
+                },
+                onCreateNewFolder = {
+                    activeSheet = ActiveStudioSheet.NONE
+                    showCreateFolderDialog = true
                 },
                 onDismiss = { activeSheet = ActiveStudioSheet.NONE },
             )
@@ -860,36 +952,86 @@ fun DissolveMixerScreen(
             )
         }
 
+        ActiveStudioSheet.RANDOMIZER -> {
+            RandomizerBottomSheet(
+                initialConfig = state.randomizerConfig,
+                onConfigChanged = onUpdateRandomizerConfig,
+                onRandomizeSoundscape = { cfg ->
+                    onRandomizeActiveSoundscape(cfg)
+                    scope.launch {
+                        snackbarHostState.showSnackbar(context.getString(R.string.randomizer_applied_soundscape))
+                    }
+                },
+                onRandomizePreset = { cfg, save ->
+                    val created = onRandomizePreset(cfg, save)
+                    activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+                    scope.launch {
+                        val msg = if (created != null) {
+                            context.getString(R.string.randomizer_saved_preset, created.name)
+                        } else {
+                            context.getString(R.string.randomizer_applied_soundscape)
+                        }
+                        snackbarHostState.showSnackbar(msg)
+                    }
+                },
+                onDismiss = { activeSheet = ActiveStudioSheet.NONE },
+            )
+        }
+
         ActiveStudioSheet.NONE -> Unit
     }
 
-    variantPickerTarget?.let { (scId, trackId) ->
-        val targetSc = scene.soundscapes.firstOrNull { it.id == scId }
-        val targetTrack = targetSc?.sources?.firstOrNull { it.id == trackId }
-        val targetSet = targetTrack?.let { soundSetById[it.soundSetId] }
-        if (targetSc != null && targetTrack != null && targetSet != null && targetSet.clips.isNotEmpty()) {
-            VariantSelectorBottomSheet(
-                track = targetTrack,
+    folderSheetTarget?.let { target ->
+        val targetSet = soundSetById[target.soundSetId]
+        val targetSc = target.soundscapeId?.let { scId -> scene.soundscapes.firstOrNull { it.id == scId } }
+        val targetTrack = target.trackId?.let { tId -> targetSc?.sources?.firstOrNull { it.id == tId } }
+        if (targetSet != null) {
+            MaterialFolderBottomSheet(
                 soundSet = targetSet,
-                onSelectedKeysChanged = { keys ->
-                    val updatedTrack = targetTrack.copy(selectedClipKeys = keys)
-                    val nextSc = targetSc.copy(
-                        sources = targetSc.sources.map {
-                            if (it.id == updatedTrack.id) updatedTrack else it
-                        },
-                    )
-                    onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                track = targetTrack,
+                allMaterialsPool = allMaterialsPool,
+                onSelectedKeysChanged = if (targetSc != null && targetTrack != null) {
+                    { keys ->
+                        val updatedTrack = targetTrack.copy(selectedClipKeys = keys)
+                        val nextSc = targetSc.copy(
+                            sources = targetSc.sources.map {
+                                if (it.id == updatedTrack.id) updatedTrack else it
+                            },
+                        )
+                        onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                    }
+                } else {
+                    null
                 },
+                onRenameFolder = onRenameFolder,
+                onChangeFolderCategory = onChangeFolderCategory,
+                onRenameMaterial = onRenameMaterial,
+                onLinkMaterialsToFolder = onLinkMaterialsToFolder,
+                onUnlinkMaterialFromFolder = onUnlinkMaterialFromFolder,
+                onImportLocalAudioToFolder = { folderId -> onRequestImportAudio(folderId) },
                 onPreviewClip = ::triggerAuditionClip,
                 onStopPreview = onStopPreview,
                 onDismiss = {
                     onStopPreview()
-                    variantPickerTarget = null
+                    folderSheetTarget = null
                 },
             )
         } else {
-            variantPickerTarget = null
+            folderSheetTarget = null
         }
+    }
+
+    if (showCreateFolderDialog) {
+        CreateSoundFolderDialog(
+            onCreate = { name, cat, type ->
+                val newId = onCreateFolder(name, cat, type)
+                showCreateFolderDialog = false
+                if (newId.isNotBlank()) {
+                    folderSheetTarget = FolderSheetTarget(soundSetId = newId)
+                }
+            },
+            onDismiss = { showCreateFolderDialog = false },
+        )
     }
 
     renamingSoundscape?.let { target ->
@@ -942,6 +1084,7 @@ private fun buildTrackFromDefaults(
             isInterval = true,
             active = true,
             volume = d.volume,
+            pitch = d.pitch ?: 1.0f,
             intervalMinSec = d.intervalMinSec ?: 4f,
             intervalMaxSec = d.intervalMaxSec ?: 6f,
             pitchMin = d.pitchMin ?: 0.9f,
@@ -958,14 +1101,12 @@ private fun buildTrackFromDefaults(
             active = true,
             volume = d.volume,
             pitch = d.pitch ?: 1f,
+            intervalMinSec = d.intervalMinSec ?: 6f,
+            intervalMaxSec = d.intervalMaxSec ?: 12f,
+            pitchMin = d.pitchMin ?: 1.0f,
+            pitchMax = d.pitchMax ?: 1.0f,
+            panMin = d.panMin ?: 0f,
+            panMax = d.panMax ?: 0f,
         )
     }
-}
-
-private fun resetFilterDefaults(filter: FilterNodeState): FilterNodeState = when (filter) {
-    is FilterNodeState.Lowpass -> filter.copy(active = true, cutoffHz = 1000f)
-    is FilterNodeState.Highpass -> filter.copy(active = true, cutoffHz = 200f)
-    is FilterNodeState.StereoWidth -> filter.copy(active = true, width = 1f)
-    is FilterNodeState.Delay -> filter.copy(active = true, leftDelayMs = 1f, rightDelayMs = 50f)
-    is FilterNodeState.Reverb -> filter.copy(active = true, timeSec = 1f, decayRate = 1f, dryMix = 1f, wetMix = 0.5f)
 }

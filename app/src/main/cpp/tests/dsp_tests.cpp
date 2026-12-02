@@ -432,6 +432,142 @@ void testChannelTrimAndLockFreeTelemetry() {
                 peakL, peakR, voices);
 }
 
+void testAll15AsmrFilters() {
+    constexpr float kSr = 48000.0f;
+    constexpr int kN = 4096;
+
+    struct Case {
+        const char* type;
+        float p0, p1, p2, p3;
+    };
+    const Case cases[] = {
+            {"BinauralOrbit", 0.25f, 0.90f, 0.80f, 1.0f},
+            {"ProximityPull", 0.30f, 0.70f, 0.15f, 0.50f},
+            {"OrganicDrift", 0.50f, 0.85f, 0.40f, 0.65f},
+            {"DopplerSweep", 0.35f, 0.60f, 0.85f, 0.90f},
+            {"OcclusionFilter", 0.85f, 0.60f, 0.20f, 1.0f},
+            {"BoneConduction", 0.50f, 0.70f, 0.55f, 0.75f},
+            {"MicroSpaceReverb", 2.0f, 0.50f, 0.60f, 0.18f},
+            {"ParallelIntimateComp", 0.65f, 0.50f, 0.50f, 0.55f},
+            {"SilkyDeEsser", 0.75f, 6500.0f, 0.20f, 0.30f},
+            {"TactileSubBass", 0.60f, 0.50f, 65.0f, 0.80f},
+            {"PingPongEcho", 200.0f, 0.40f, 2200.0f, 0.45f},
+            {"GranularMelt", 0.72f, 100.0f, 0.50f, 0.70f},
+            {"BreathingModulator", 6.0f, 0.40f, 0.65f, 0.75f},
+            {"BinauralBeats", 180.0f, 5.5f, 0.10f, 0.35f},
+            {"Whisperizer", 0.75f, 0.50f, 0.65f, 0.40f},
+    };
+
+    for (const auto& c : cases) {
+        auto f = createAsmrFilter(c.type, c.p0, c.p1, c.p2, c.p3);
+        assert(f != nullptr);
+        assert(std::string(f->asmrType()) == c.type);
+        f->prepare(kSr);
+
+        std::vector<float> l(kN), r(kN);
+        for (int i = 0; i < kN; ++i) {
+            const float t = static_cast<float>(i) / kSr;
+            l[i] = 0.25f * std::sin(6.2831853f * 220.0f * t) + 0.15f * std::sin(6.2831853f * 6500.0f * t);
+            r[i] = 0.25f * std::sin(6.2831853f * 220.0f * t) + 0.15f * std::sin(6.2831853f * 6500.0f * t);
+        }
+
+        f->process(l.data(), r.data(), kN);
+        float energy = 0.0f;
+        for (int i = 0; i < kN; ++i) {
+            assert(std::isfinite(l[i]) && std::isfinite(r[i]));
+            assert(std::abs(l[i]) < 10.0f && std::abs(r[i]) < 10.0f);
+            energy += l[i] * l[i] + r[i] * r[i];
+        }
+        assert(energy > 1e-4f);
+
+        // Verify live parameter update + bypass stability
+        f->setParams(c.p0, c.p1 * 0.8f, c.p2, c.p3);
+        f->setActive(false);
+        f->process(l.data(), r.data(), kN);
+        for (int i = 0; i < kN; ++i) {
+            assert(std::isfinite(l[i]) && std::isfinite(r[i]));
+        }
+    }
+
+    // Specific acoustic check: OcclusionFilter strongly attenuates 7kHz vs 100Hz at depth=0.95
+    auto occ = createAsmrFilter("OcclusionFilter", 0.95f, 0.5f, 0.0f, 1.0f);
+    occ->prepare(kSr);
+    std::vector<float> loL(kN), loR(kN), hiL(kN), hiR(kN);
+    for (int i = 0; i < kN; ++i) {
+        loL[i] = loR[i] = 0.5f * std::sin(6.2831853f * 100.0f * i / kSr);
+        hiL[i] = hiR[i] = 0.5f * std::sin(6.2831853f * 7000.0f * i / kSr);
+    }
+    occ->process(loL.data(), loR.data(), kN);
+    auto occ2 = createAsmrFilter("OcclusionFilter", 0.95f, 0.5f, 0.0f, 1.0f);
+    occ2->prepare(kSr);
+    occ2->process(hiL.data(), hiR.data(), kN);
+    float eLo = 0.0f, eHi = 0.0f;
+    for (int i = 1024; i < kN; ++i) {
+        eLo += loL[i] * loL[i];
+        eHi += hiL[i] * hiL[i];
+    }
+    assert(eLo > eHi * 500.0f);
+
+    // Specific acoustic check: BinauralBeats generates non-zero stereo carrier even on silent input
+    auto bb = createAsmrFilter("BinauralBeats", 180.0f, 6.0f, 0.12f, 0.2f);
+    bb->prepare(kSr);
+    std::vector<float> silL(kN, 0.0f), silR(kN, 0.0f);
+    bb->process(silL.data(), silR.data(), kN);
+    float beatDiff = 0.0f;
+    for (int i = 0; i < kN; ++i) beatDiff += std::abs(silL[i] - silR[i]);
+    assert(beatDiff > 5.0f);
+
+    std::printf("[PASS] testAll15AsmrFilters\n");
+}
+
+void testUnifiedLoopingSourceAndUnboundedTrim() {
+    constexpr float kSr = 48000.0f;
+    auto clipA = makeSineClip("loop_a", 44100, 1, 4410, 0.0f, 0.4f, 22);
+    auto clipB = makeSineClip("loop_b", 44100, 1, 4410, 0.0f, 0.6f, 44);
+
+    // Test LoopingSourceNode panning to hard left [-0.9, -0.9] and multi-clip crossfading
+    LoopingSourceNode loop("u_loop", "CustomFolder", {clipA, clipB}, 55);
+    loop.setParameters(1.0f, 1.0f, 0.25f, 0.30f, 0.95f, 1.05f, -0.90f, -0.90f, true, false);
+    loop.prepare(kSr);
+
+    std::vector<float> outL(4096, 0.0f), outR(4096, 0.0f);
+    float sumL = 0.0f, sumR = 0.0f;
+    for (int b = 0; b < 8; ++b) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        loop.render(outL.data(), outR.data(), 4096);
+        for (int i = 0; i < 4096; ++i) {
+            assert(std::isfinite(outL[i]) && std::isfinite(outR[i]));
+            sumL += outL[i] * outL[i];
+            sumR += outR[i] * outR[i];
+        }
+    }
+    assert(sumL > sumR * 8.0f);
+
+    // Test unbounded high channel trim (+30dB = ~31.6x) safely soft-limited
+    AudioMixerEngine engine(kSr);
+    engine.registerClip(clipA);
+    auto sc = std::make_shared<SoundscapeNode>("sc_ub", "Unbounded");
+    auto lNode = std::make_shared<LoopingSourceNode>("l_ub", "Set", engine.resolveClips({"loop_a"}), 9);
+    lNode->setParameters(0.05f, 1.0f, true, false);
+    sc->loopingSources_.push_back(lNode);
+    engine.commitScene({sc});
+    engine.setChannelTrim(31.6227f, 0.001f);  // L = +30dB, R = -60dB
+    engine.setPlaying(true, 0.01f);
+
+    std::vector<float> buf(1024 * 2, 0.0f);
+    for (int b = 0; b < 14; ++b) engine.renderFrames(buf.data(), 1024);
+    float maxL = 0.0f, maxR = 0.0f;
+    for (int i = 0; i < 1024; ++i) {
+        assert(std::isfinite(buf[i * 2]) && std::isfinite(buf[i * 2 + 1]));
+        assert(std::abs(buf[i * 2]) <= 1.0f && std::abs(buf[i * 2 + 1]) <= 1.0f);
+        maxL = std::max(maxL, std::abs(buf[i * 2]));
+        maxR = std::max(maxR, std::abs(buf[i * 2 + 1]));
+    }
+    assert(maxL > 0.50f && maxR < 0.01f);
+    std::printf("[PASS] testUnifiedLoopingSourceAndUnboundedTrim (maxL=%.3f, maxR=%.5f)\n", maxL, maxR);
+}
+
 }  // namespace
 
 int main() {
@@ -445,6 +581,8 @@ int main() {
     testStrictPresetSwapVariantUpdateAndPreview();
     testIntervalNudgeTriggerSoon();
     testChannelTrimAndLockFreeTelemetry();
+    testAll15AsmrFilters();
+    testUnifiedLoopingSourceAndUnboundedTrim();
     std::printf("ALL C++ DSP & SCHEDULER TESTS PASSED.\n");
     return 0;
 }

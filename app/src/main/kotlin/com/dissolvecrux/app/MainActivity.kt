@@ -10,6 +10,7 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -36,9 +37,28 @@ import kotlinx.coroutines.flow.MutableStateFlow
 class MainActivity : ComponentActivity() {
     private val serviceFlow = MutableStateFlow<PlaybackService?>(null)
     private var isBound = false
+    private var pendingImportFolderId: String? = null
 
     private val requestNotificationPermission =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
+    private val pickAudioDocuments =
+        registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+            val svc = serviceFlow.value
+            val folderId = pendingImportFolderId
+            pendingImportFolderId = null
+            if (svc != null && uris.isNotEmpty()) {
+                svc.importLocalAudioMaterials(uris, folderId) { importedCount ->
+                    if (importedCount > 0) {
+                        Toast.makeText(
+                            this,
+                            getString(R.string.folder_import_success, importedCount),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
+                }
+            }
+        }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, service: IBinder?) {
@@ -74,6 +94,13 @@ class MainActivity : ComponentActivity() {
                 createLocalizedContext(baseContext, playbackState.language)
             }
 
+            val soundPack = remember(boundService, playbackState.libraryRevision) {
+                boundService?.getSoundPack()
+            }
+            val allMaterials = remember(boundService, playbackState.libraryRevision) {
+                boundService?.getAllMaterialsPool().orEmpty()
+            }
+
             LaunchedEffect(playbackState.orientationMode) {
                 val targetOrientation = when (playbackState.orientationMode) {
                     StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -95,7 +122,8 @@ class MainActivity : ComponentActivity() {
                         serviceConnected = boundService != null,
                         state = playbackState,
                         sleepState = sleepState,
-                        soundPack = boundService?.getSoundPack(),
+                        soundPack = soundPack,
+                        allMaterialsPool = allMaterials,
                         onTogglePlay = { boundService?.togglePlayPause() },
                         onSelectPreset = { idx -> boundService?.selectPreset(idx) },
                         onMasterVolumeChange = { vol -> boundService?.setMasterVolume(vol) },
@@ -123,12 +151,35 @@ class MainActivity : ComponentActivity() {
                         onToggleOledBlack = { enabled -> boundService?.setOledPureBlack(enabled) },
                         onSelectLanguage = { lang -> boundService?.setAppLanguage(lang) },
                         onToggleFavorite = { id -> boundService?.toggleFavoriteSoundSet(id) },
+                        onBatchSetFavorites = { ids, fav -> boundService?.setFavoritesBatch(ids, fav) },
                         onSetStereoBalance = { locked, lDb, rDb ->
                             boundService?.setStereoBalance(locked, lDb, rDb)
                         },
                         onSetOrientationMode = { mode -> boundService?.setOrientationMode(mode) },
                         onPreviewClip = { clip -> boundService?.previewClip(clip) },
                         onStopPreview = { boundService?.stopPreview() },
+                        onCreateFolder = { name, cat, type ->
+                            boundService?.createSoundFolder(name, cat, type).orEmpty()
+                        },
+                        onRenameFolder = { id, name -> boundService?.renameSoundFolder(id, name) },
+                        onChangeFolderCategory = { id, cat -> boundService?.setSoundFolderCategory(id, cat) },
+                        onDeleteCustomFolder = { id -> boundService?.deleteCustomSoundFolder(id) },
+                        onRenameMaterial = { key, name -> boundService?.renameMaterial(key, name) },
+                        onLinkMaterialsToFolder = { folderId, keys ->
+                            boundService?.linkMaterialsToFolder(folderId, keys)
+                        },
+                        onUnlinkMaterialFromFolder = { folderId, key ->
+                            boundService?.unlinkMaterialFromFolder(folderId, key)
+                        },
+                        onRequestImportAudio = { targetFolderId ->
+                            pendingImportFolderId = targetFolderId
+                            pickAudioDocuments.launch(arrayOf("audio/*"))
+                        },
+                        onUpdateRandomizerConfig = { cfg -> boundService?.updateRandomizerConfig(cfg) },
+                        onRandomizeActiveSoundscape = { cfg -> boundService?.randomizeActiveSoundscape(cfg) },
+                        onRandomizePreset = { cfg, save ->
+                            boundService?.randomizePreset(cfg, save)
+                        },
                     )
                 }
             }

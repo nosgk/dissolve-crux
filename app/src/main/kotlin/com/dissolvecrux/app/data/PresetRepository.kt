@@ -57,12 +57,14 @@ data class UserPreferencesSnapshot(
     val leftTrimDb: Float = 0f,
     val rightTrimDb: Float = 0f,
     val orientationModeCode: String = StudioOrientationMode.AUTO.code,
+    val userLibrary: UserLibraryState = UserLibraryState(),
+    val randomizerConfig: RandomizerConfig = RandomizerConfig(),
 )
 
 @Serializable
 data class PresetExportEnvelope(
     val format: String = "dissolve-crux-preset",
-    val version: Int = 1,
+    val version: Int = 2,
     val name: String,
     val scene: MixerSceneState,
 )
@@ -150,6 +152,8 @@ class PresetRepository(private val context: Context) {
         val LEFT_TRIM_DB = floatPreferencesKey("left_trim_db")
         val RIGHT_TRIM_DB = floatPreferencesKey("right_trim_db")
         val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
+        val USER_LIBRARY_JSON = stringPreferencesKey("user_library_json")
+        val RANDOMIZER_CONFIG_JSON = stringPreferencesKey("randomizer_config_json")
     }
 
     val snapshotFlow: Flow<UserPreferencesSnapshot> = context.dissolveDataStore.data.map { prefs ->
@@ -168,6 +172,21 @@ class PresetRepository(private val context: Context) {
             }.getOrNull()
         }
 
+        val userLibrary = prefs[Keys.USER_LIBRARY_JSON]?.let { raw ->
+            runCatching {
+                PresetShareCodec.json.decodeFromString(UserLibraryState.serializer(), raw)
+            }.getOrDefault(UserLibraryState())
+        } ?: UserLibraryState()
+
+        val randomizerConfig = prefs[Keys.RANDOMIZER_CONFIG_JSON]?.let { raw ->
+            runCatching {
+                PresetShareCodec.json.decodeFromString(RandomizerConfig.serializer(), raw)
+            }.getOrDefault(RandomizerConfig())
+        } ?: RandomizerConfig()
+
+        val rawL = prefs[Keys.LEFT_TRIM_DB] ?: 0f
+        val rawR = prefs[Keys.RIGHT_TRIM_DB] ?: 0f
+
         UserPreferencesSnapshot(
             userPresets = userPresets,
             activePresetId = prefs[Keys.ACTIVE_PRESET_ID],
@@ -177,9 +196,11 @@ class PresetRepository(private val context: Context) {
             lastCustomSleepMinutes = prefs[Keys.CUSTOM_SLEEP_MIN] ?: 20,
             favoriteSoundSetIds = prefs[Keys.FAVORITE_SOUND_SETS] ?: emptySet(),
             stereoBalanceLocked = prefs[Keys.STEREO_BALANCE_LOCKED] ?: true,
-            leftTrimDb = (prefs[Keys.LEFT_TRIM_DB] ?: 0f).coerceIn(-24f, 6f),
-            rightTrimDb = (prefs[Keys.RIGHT_TRIM_DB] ?: 0f).coerceIn(-24f, 6f),
+            leftTrimDb = if (rawL.isFinite()) rawL else 0f,
+            rightTrimDb = if (rawR.isFinite()) rawR else 0f,
             orientationModeCode = prefs[Keys.ORIENTATION_MODE] ?: StudioOrientationMode.AUTO.code,
+            userLibrary = userLibrary,
+            randomizerConfig = randomizerConfig,
         )
     }
 
@@ -234,14 +255,28 @@ class PresetRepository(private val context: Context) {
     suspend fun setStereoBalance(locked: Boolean, leftDb: Float, rightDb: Float) {
         context.dissolveDataStore.edit { prefs ->
             prefs[Keys.STEREO_BALANCE_LOCKED] = locked
-            prefs[Keys.LEFT_TRIM_DB] = leftDb.coerceIn(-24f, 6f)
-            prefs[Keys.RIGHT_TRIM_DB] = rightDb.coerceIn(-24f, 6f)
+            prefs[Keys.LEFT_TRIM_DB] = if (leftDb.isFinite()) leftDb else 0f
+            prefs[Keys.RIGHT_TRIM_DB] = if (rightDb.isFinite()) rightDb else 0f
         }
     }
 
     suspend fun setOrientationMode(mode: StudioOrientationMode) {
         context.dissolveDataStore.edit { prefs ->
             prefs[Keys.ORIENTATION_MODE] = mode.code
+        }
+    }
+
+    suspend fun saveUserLibrary(library: UserLibraryState) {
+        val encoded = PresetShareCodec.json.encodeToString(UserLibraryState.serializer(), library)
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.USER_LIBRARY_JSON] = encoded
+        }
+    }
+
+    suspend fun saveRandomizerConfig(config: RandomizerConfig) {
+        val encoded = PresetShareCodec.json.encodeToString(RandomizerConfig.serializer(), config)
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.RANDOMIZER_CONFIG_JSON] = encoded
         }
     }
 }

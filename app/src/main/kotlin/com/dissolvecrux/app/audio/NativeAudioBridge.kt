@@ -51,6 +51,7 @@ object NativeAudioBridge {
         soundSetId: String,
         clipKeys: Array<String>,
         volume: Float,
+        pitch: Float,
         intervalMinSec: Float,
         intervalMaxSec: Float,
         pitchMin: Float,
@@ -68,6 +69,12 @@ object NativeAudioBridge {
         clipKeys: Array<String>,
         volume: Float,
         pitch: Float,
+        intervalMinSec: Float,
+        intervalMaxSec: Float,
+        pitchMin: Float,
+        pitchMax: Float,
+        panMin: Float,
+        panMax: Float,
         active: Boolean,
         effectiveMuted: Boolean,
     )
@@ -105,6 +112,17 @@ object NativeAudioBridge {
         active: Boolean,
     )
 
+    external fun nativeAddAsmrFilter(
+        soundscapeId: String,
+        filterId: String,
+        filterType: String,
+        p0: Float,
+        p1: Float,
+        p2: Float,
+        p3: Float,
+        active: Boolean,
+    )
+
     external fun nativeCommitSceneUpdate()
 
     external fun nativeUpdateSoundscapeMix(
@@ -116,6 +134,7 @@ object NativeAudioBridge {
     external fun nativeUpdateIntervalNode(
         nodeId: String,
         volume: Float,
+        pitch: Float,
         intervalMinSec: Float,
         intervalMaxSec: Float,
         pitchMin: Float,
@@ -132,6 +151,12 @@ object NativeAudioBridge {
         nodeId: String,
         volume: Float,
         pitch: Float,
+        intervalMinSec: Float,
+        intervalMaxSec: Float,
+        pitchMin: Float,
+        pitchMax: Float,
+        panMin: Float,
+        panMax: Float,
         active: Boolean,
         effectiveMuted: Boolean,
     )
@@ -161,6 +186,15 @@ object NativeAudioBridge {
         decayRate: Float,
         dryMix: Float,
         wetMix: Float,
+        active: Boolean,
+    )
+
+    external fun nativeUpdateAsmrFilter(
+        filterId: String,
+        p0: Float,
+        p1: Float,
+        p2: Float,
+        p3: Float,
         active: Boolean,
     )
 

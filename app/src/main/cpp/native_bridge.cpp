@@ -234,6 +234,7 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
         jstring jSoundSetId,
         jobjectArray jClipKeys,
         jfloat volume,
+        jfloat pitch,
         jfloat intervalMinSec,
         jfloat intervalMaxSec,
         jfloat pitchMin,
@@ -265,7 +266,7 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
     node->setParameters(
             volume, intervalMinSec, intervalMaxSec,
             pitchMin, pitchMax, panMin, panMax,
-            active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch);
 
     sc->intervalSources_.push_back(node);
     gStaged->intervalMap[nodeId] = node;
@@ -281,6 +282,12 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
         jobjectArray jClipKeys,
         jfloat volume,
         jfloat pitch,
+        jfloat intervalMinSec,
+        jfloat intervalMaxSec,
+        jfloat pitchMin,
+        jfloat pitchMax,
+        jfloat panMin,
+        jfloat panMax,
         jboolean active,
         jboolean effectiveMuted) {
     const std::string scId = jstringToStd(env, jSoundscapeId);
@@ -303,7 +310,10 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
     } else {
         node = std::make_shared<dissolve::dsp::LoopingSourceNode>(nodeId, setId, std::move(clips));
     }
-    node->setParameters(volume, pitch, active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+    node->setParameters(
+            volume, pitch, intervalMinSec, intervalMaxSec,
+            pitchMin, pitchMax, panMin, panMax,
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE);
 
     sc->loopingSources_.push_back(node);
     gStaged->loopingMap[nodeId] = node;
@@ -450,6 +460,46 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddReverbFilter(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddAsmrFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jstring jFilterType,
+        jfloat p0,
+        jfloat p1,
+        jfloat p2,
+        jfloat p3,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    const std::string filterType = jstringToStd(env, jFilterType);
+
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto sc = findStagedSoundscape(scId);
+    if (!sc) return;
+
+    std::shared_ptr<dissolve::dsp::AsmrDspFilter> dsp;
+    auto existing = gFilterNodes.find(filterId);
+    if (existing != gFilterNodes.end()) {
+        auto candidate = std::dynamic_pointer_cast<dissolve::dsp::AsmrDspFilter>(existing->second);
+        if (candidate && filterType == candidate->asmrType()) {
+            dsp = candidate;
+        }
+    }
+    if (!dsp) {
+        dsp = dissolve::dsp::createAsmrFilter(filterType, p0, p1, p2, p3);
+    }
+    if (!dsp) return;
+
+    dsp->setParams(p0, p1, p2, p3);
+    dsp->setActive(active == JNI_TRUE);
+
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, filterType, dsp});
+    gStaged->filterMap[filterId] = dsp;
+}
+
+JNIEXPORT void JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeCommitSceneUpdate(
         JNIEnv* /* env */,
         jobject /* thiz */) {
@@ -494,6 +544,7 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateIntervalNode(
         jobject /* thiz */,
         jstring jNodeId,
         jfloat volume,
+        jfloat pitch,
         jfloat intervalMinSec,
         jfloat intervalMaxSec,
         jfloat pitchMin,
@@ -509,7 +560,7 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateIntervalNode(
         it->second->setParameters(
                 volume, intervalMinSec, intervalMaxSec,
                 pitchMin, pitchMax, panMin, panMax,
-                active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+                active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch);
     }
 }
 
@@ -533,13 +584,22 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateLoopingNode(
         jstring jNodeId,
         jfloat volume,
         jfloat pitch,
+        jfloat intervalMinSec,
+        jfloat intervalMaxSec,
+        jfloat pitchMin,
+        jfloat pitchMax,
+        jfloat panMin,
+        jfloat panMax,
         jboolean active,
         jboolean effectiveMuted) {
     const std::string id = jstringToStd(env, jNodeId);
     std::lock_guard<std::mutex> lock(gControlMutex);
     auto it = gLoopingNodes.find(id);
     if (it != gLoopingNodes.end()) {
-        it->second->setParameters(volume, pitch, active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+        it->second->setParameters(
+                volume, pitch, intervalMinSec, intervalMaxSec,
+                pitchMin, pitchMax, panMin, panMax,
+                active == JNI_TRUE, effectiveMuted == JNI_TRUE);
     }
 }
 
@@ -618,6 +678,27 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateReverbFilter(
             if (std::abs(f->timeSec() - timeSec) > 1e-3f || std::abs(f->decayRate() - decayRate) > 1e-3f) {
                 ensureDriverLocked().scheduleReverbRebuild(id, timeSec, decayRate);
             }
+        }
+    }
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateAsmrFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jFilterId,
+        jfloat p0,
+        jfloat p1,
+        jfloat p2,
+        jfloat p3,
+        jboolean active) {
+    const std::string id = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto it = gFilterNodes.find(id);
+    if (it != gFilterNodes.end()) {
+        if (auto f = std::dynamic_pointer_cast<dissolve::dsp::AsmrDspFilter>(it->second)) {
+            f->setParams(p0, p1, p2, p3);
+            f->setActive(active == JNI_TRUE);
         }
     }
 }

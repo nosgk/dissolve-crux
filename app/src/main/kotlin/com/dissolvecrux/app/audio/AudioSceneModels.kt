@@ -46,12 +46,21 @@ data class SourceTrackState(
             ?.distinct()
             ?.toList()
             .orEmpty()
+        if (chosen.isNotEmpty()) return chosen
         return if (isInterval) {
-            chosen.ifEmpty { clips.map { it.key } }
+            clips.map { it.key }
         } else {
-            listOf(chosen.firstOrNull() ?: clips.first().key)
+            listOf(clips.first().key)
         }
     }
+}
+
+enum class FilterDimension {
+    SPATIAL_MOTION,
+    OCCLUSION_CAVITY,
+    MICRO_TEXTURE,
+    HYPNOTIC_RHYTHM,
+    CLASSIC_STUDIO,
 }
 
 @Serializable
@@ -59,6 +68,8 @@ sealed interface FilterNodeState {
     val id: String
     val name: String
     val active: Boolean
+
+    // --- Classic Studio Filters ---
 
     @Serializable
     @SerialName("LowpassFilter")
@@ -108,6 +119,320 @@ sealed interface FilterNodeState {
         val dryMix: Float = 1.0f,
         val wetMix: Float = 0.5f,
     ) : FilterNodeState
+
+    // --- Dimension I: Spatial & Motion Trajectories ---
+
+    @Serializable
+    @SerialName("BinauralOrbit")
+    data class BinauralOrbit(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Binaural Orbit",
+        override val active: Boolean = true,
+        val rateHz: Float = 0.12f,
+        val depth: Float = 0.85f,
+        val headShadow: Float = 0.75f,
+        val mix: Float = 1.0f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("ProximityPull")
+    data class ProximityPull(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Proximity Pull",
+        override val active: Boolean = true,
+        val distance: Float = 0.25f,
+        val warmth: Float = 0.65f,
+        val motionRateHz: Float = 0.08f,
+        val motionDepth: Float = 0.50f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("OrganicDrift")
+    data class OrganicDrift(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Organic Drift",
+        override val active: Boolean = true,
+        val driftSpeed: Float = 0.35f,
+        val spread: Float = 0.80f,
+        val cloudMix: Float = 0.35f,
+        val headShadow: Float = 0.60f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("DopplerSweep")
+    data class DopplerSweep(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Doppler Brush",
+        override val active: Boolean = true,
+        val sweepRateHz: Float = 0.25f,
+        val dopplerIntensity: Float = 0.55f,
+        val sweepWidth: Float = 0.85f,
+        val mix: Float = 0.85f,
+    ) : FilterNodeState
+
+    // --- Dimension II: Acoustic Occlusion & Physical Cavities ---
+
+    @Serializable
+    @SerialName("OcclusionFilter")
+    data class Occlusion(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Occlusion Filter",
+        override val active: Boolean = true,
+        val depth: Float = 0.55f,
+        val warmth: Float = 0.50f,
+        val pressureRumble: Float = 0.15f,
+        val mix: Float = 1.0f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("BoneConduction")
+    data class BoneConduction(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Bone Conduction",
+        override val active: Boolean = true,
+        val cavitySize: Float = 0.45f,
+        val bodyResonance: Float = 0.65f,
+        val damping: Float = 0.60f,
+        val mix: Float = 0.70f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("MicroSpaceReverb")
+    data class MicroSpaceReverb(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Micro-Space IR",
+        override val active: Boolean = true,
+        val spaceType: Int = 0, // 0=Bedroom, 1=Tent, 2=RainyCar, 3=SmallBath, 4=WoodCabin
+        val roomTightness: Float = 0.50f,
+        val damping: Float = 0.65f,
+        val wetMix: Float = 0.08f,
+    ) : FilterNodeState
+
+    // --- Dimension III: Micro-Texture & Tactile Sensation ---
+
+    @Serializable
+    @SerialName("ParallelIntimateComp")
+    data class ParallelIntimateComp(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Parallel Intimate Comp",
+        override val active: Boolean = true,
+        val lift: Float = 0.55f,
+        val detailMix: Float = 0.40f,
+        val softness: Float = 0.50f,
+        val noiseFloorGuard: Float = 0.60f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("SilkyDeEsser")
+    data class SilkyDeEsser(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Silky De-Esser",
+        override val active: Boolean = true,
+        val silkAmount: Float = 0.55f,
+        val sibilanceFreqHz: Float = 6200f,
+        val airTilt: Float = 0.15f,
+        val warmth: Float = 0.25f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("TactileSubBass")
+    data class TactileSubBass(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Tactile Sub-Bass",
+        override val active: Boolean = true,
+        val subDepth: Float = 0.45f,
+        val tubeWarmth: Float = 0.40f,
+        val subFreqHz: Float = 65f,
+        val mix: Float = 0.70f,
+    ) : FilterNodeState
+
+    // --- Dimension IV: Time, Layering & Hypnotic Rhythm ---
+
+    @Serializable
+    @SerialName("PingPongEcho")
+    data class PingPongEcho(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Ping-Pong Echo",
+        override val active: Boolean = true,
+        val delayMs: Float = 380f,
+        val feedback: Float = 0.34f,
+        val dampingHz: Float = 2400f,
+        val wetMix: Float = 0.32f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("GranularMelt")
+    data class GranularMelt(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Granular Melt",
+        override val active: Boolean = true,
+        val pitchRatio: Float = 0.78f,
+        val grainMs: Float = 120f,
+        val meltWash: Float = 0.45f,
+        val wetMix: Float = 0.55f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("BreathingModulator")
+    data class BreathingModulator(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Breathing Modulator",
+        override val active: Boolean = true,
+        val breathsPerMin: Float = 6.0f,
+        val inhaleRatio: Float = 0.40f,
+        val depth: Float = 0.55f,
+        val toneSweep: Float = 0.65f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("BinauralBeats")
+    data class BinauralBeats(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Binaural Beats",
+        override val active: Boolean = true,
+        val carrierHz: Float = 180f,
+        val beatHz: Float = 5.5f,
+        val level: Float = 0.06f,
+        val warmth: Float = 0.35f,
+    ) : FilterNodeState
+
+    @Serializable
+    @SerialName("Whisperizer")
+    data class Whisperizer(
+        override val id: String = UUID.randomUUID().toString(),
+        override val name: String = "Whisperizer",
+        override val active: Boolean = true,
+        val whisperMix: Float = 0.65f,
+        val breathColor: Float = 0.45f,
+        val articulation: Float = 0.60f,
+        val airBoost: Float = 0.40f,
+    ) : FilterNodeState
+
+    companion object {
+        val ALL_FILTER_TYPES: List<String> = listOf(
+            "BinauralOrbit",
+            "ProximityPull",
+            "OrganicDrift",
+            "DopplerSweep",
+            "OcclusionFilter",
+            "BoneConduction",
+            "MicroSpaceReverb",
+            "ParallelIntimateComp",
+            "SilkyDeEsser",
+            "TactileSubBass",
+            "PingPongEcho",
+            "GranularMelt",
+            "BreathingModulator",
+            "BinauralBeats",
+            "Whisperizer",
+            "ReverbFilter",
+            "LowpassFilter",
+            "HighpassFilter",
+            "StereoWidthFilter",
+            "DelayFilter",
+        )
+    }
+}
+
+fun FilterNodeState.canonicalType(): String = when (this) {
+    is FilterNodeState.Lowpass -> "LowpassFilter"
+    is FilterNodeState.Highpass -> "HighpassFilter"
+    is FilterNodeState.StereoWidth -> "StereoWidthFilter"
+    is FilterNodeState.Delay -> "DelayFilter"
+    is FilterNodeState.Reverb -> "ReverbFilter"
+    is FilterNodeState.BinauralOrbit -> "BinauralOrbit"
+    is FilterNodeState.ProximityPull -> "ProximityPull"
+    is FilterNodeState.OrganicDrift -> "OrganicDrift"
+    is FilterNodeState.DopplerSweep -> "DopplerSweep"
+    is FilterNodeState.Occlusion -> "OcclusionFilter"
+    is FilterNodeState.BoneConduction -> "BoneConduction"
+    is FilterNodeState.MicroSpaceReverb -> "MicroSpaceReverb"
+    is FilterNodeState.ParallelIntimateComp -> "ParallelIntimateComp"
+    is FilterNodeState.SilkyDeEsser -> "SilkyDeEsser"
+    is FilterNodeState.TactileSubBass -> "TactileSubBass"
+    is FilterNodeState.PingPongEcho -> "PingPongEcho"
+    is FilterNodeState.GranularMelt -> "GranularMelt"
+    is FilterNodeState.BreathingModulator -> "BreathingModulator"
+    is FilterNodeState.BinauralBeats -> "BinauralBeats"
+    is FilterNodeState.Whisperizer -> "Whisperizer"
+}
+
+fun FilterNodeState.dimension(): FilterDimension = when (this) {
+    is FilterNodeState.BinauralOrbit,
+    is FilterNodeState.ProximityPull,
+    is FilterNodeState.OrganicDrift,
+    is FilterNodeState.DopplerSweep,
+    -> FilterDimension.SPATIAL_MOTION
+
+    is FilterNodeState.Occlusion,
+    is FilterNodeState.BoneConduction,
+    is FilterNodeState.MicroSpaceReverb,
+    -> FilterDimension.OCCLUSION_CAVITY
+
+    is FilterNodeState.ParallelIntimateComp,
+    is FilterNodeState.SilkyDeEsser,
+    is FilterNodeState.TactileSubBass,
+    -> FilterDimension.MICRO_TEXTURE
+
+    is FilterNodeState.PingPongEcho,
+    is FilterNodeState.GranularMelt,
+    is FilterNodeState.BreathingModulator,
+    is FilterNodeState.BinauralBeats,
+    is FilterNodeState.Whisperizer,
+    -> FilterDimension.HYPNOTIC_RHYTHM
+
+    is FilterNodeState.Lowpass,
+    is FilterNodeState.Highpass,
+    is FilterNodeState.StereoWidth,
+    is FilterNodeState.Delay,
+    is FilterNodeState.Reverb,
+    -> FilterDimension.CLASSIC_STUDIO
+}
+
+fun FilterNodeState.withActive(nextActive: Boolean): FilterNodeState = when (this) {
+    is FilterNodeState.Lowpass -> copy(active = nextActive)
+    is FilterNodeState.Highpass -> copy(active = nextActive)
+    is FilterNodeState.StereoWidth -> copy(active = nextActive)
+    is FilterNodeState.Delay -> copy(active = nextActive)
+    is FilterNodeState.Reverb -> copy(active = nextActive)
+    is FilterNodeState.BinauralOrbit -> copy(active = nextActive)
+    is FilterNodeState.ProximityPull -> copy(active = nextActive)
+    is FilterNodeState.OrganicDrift -> copy(active = nextActive)
+    is FilterNodeState.DopplerSweep -> copy(active = nextActive)
+    is FilterNodeState.Occlusion -> copy(active = nextActive)
+    is FilterNodeState.BoneConduction -> copy(active = nextActive)
+    is FilterNodeState.MicroSpaceReverb -> copy(active = nextActive)
+    is FilterNodeState.ParallelIntimateComp -> copy(active = nextActive)
+    is FilterNodeState.SilkyDeEsser -> copy(active = nextActive)
+    is FilterNodeState.TactileSubBass -> copy(active = nextActive)
+    is FilterNodeState.PingPongEcho -> copy(active = nextActive)
+    is FilterNodeState.GranularMelt -> copy(active = nextActive)
+    is FilterNodeState.BreathingModulator -> copy(active = nextActive)
+    is FilterNodeState.BinauralBeats -> copy(active = nextActive)
+    is FilterNodeState.Whisperizer -> copy(active = nextActive)
+}
+
+fun FilterNodeState.resetToDefaults(): FilterNodeState = when (this) {
+    is FilterNodeState.Lowpass -> FilterNodeState.Lowpass(id = id, name = name, active = true)
+    is FilterNodeState.Highpass -> FilterNodeState.Highpass(id = id, name = name, active = true)
+    is FilterNodeState.StereoWidth -> FilterNodeState.StereoWidth(id = id, name = name, active = true)
+    is FilterNodeState.Delay -> FilterNodeState.Delay(id = id, name = name, active = true)
+    is FilterNodeState.Reverb -> FilterNodeState.Reverb(id = id, name = name, active = true)
+    is FilterNodeState.BinauralOrbit -> FilterNodeState.BinauralOrbit(id = id, name = name, active = true)
+    is FilterNodeState.ProximityPull -> FilterNodeState.ProximityPull(id = id, name = name, active = true)
+    is FilterNodeState.OrganicDrift -> FilterNodeState.OrganicDrift(id = id, name = name, active = true)
+    is FilterNodeState.DopplerSweep -> FilterNodeState.DopplerSweep(id = id, name = name, active = true)
+    is FilterNodeState.Occlusion -> FilterNodeState.Occlusion(id = id, name = name, active = true)
+    is FilterNodeState.BoneConduction -> FilterNodeState.BoneConduction(id = id, name = name, active = true)
+    is FilterNodeState.MicroSpaceReverb -> FilterNodeState.MicroSpaceReverb(id = id, name = name, active = true)
+    is FilterNodeState.ParallelIntimateComp -> FilterNodeState.ParallelIntimateComp(id = id, name = name, active = true)
+    is FilterNodeState.SilkyDeEsser -> FilterNodeState.SilkyDeEsser(id = id, name = name, active = true)
+    is FilterNodeState.TactileSubBass -> FilterNodeState.TactileSubBass(id = id, name = name, active = true)
+    is FilterNodeState.PingPongEcho -> FilterNodeState.PingPongEcho(id = id, name = name, active = true)
+    is FilterNodeState.GranularMelt -> FilterNodeState.GranularMelt(id = id, name = name, active = true)
+    is FilterNodeState.BreathingModulator -> FilterNodeState.BreathingModulator(id = id, name = name, active = true)
+    is FilterNodeState.BinauralBeats -> FilterNodeState.BinauralBeats(id = id, name = name, active = true)
+    is FilterNodeState.Whisperizer -> FilterNodeState.Whisperizer(id = id, name = name, active = true)
 }
 
 @Serializable
@@ -141,7 +466,6 @@ data class SoundscapeState(
             val match = filters.indexOfFirst { it.id == fid }
             if (match >= 0) return match
         }
-        // Prefer Reverb by default to match the 3D Spatial Reverb hero rack when available.
         val reverbIdx = filters.indexOfFirst { it is FilterNodeState.Reverb }
         return if (reverbIdx >= 0) reverbIdx else 0
     }
@@ -175,7 +499,7 @@ data class EffectiveMuteMap(
 )
 
 /**
- * Computes effective Mute & Solo states under either single-soundscape focus mode (Plan B default)
+ * Computes effective Mute & Solo states under either single-soundscape focus mode
  * or multi-layer parallel mixing mode.
  */
 object SceneMixCalculator {
@@ -241,6 +565,7 @@ object WebPermalinkCodec {
                         name = s.name,
                         isInterval = true,
                         volume = s.volume.coerceIn(0f, 1f),
+                        pitch = 1.0f,
                         intervalMinSec = (s.interval?.getOrNull(0) ?: 4f).coerceIn(0.25f, 300f),
                         intervalMaxSec = (s.interval?.getOrNull(1) ?: 6f).coerceIn(0.25f, 300f),
                         pitchMin = (pArr?.getOrNull(0)?.jsonPrimitive?.float ?: 0.9f).coerceIn(0.25f, 4f),
@@ -261,6 +586,12 @@ object WebPermalinkCodec {
                         isInterval = false,
                         volume = s.volume.coerceIn(0f, 1f),
                         pitch = pVal.coerceIn(0.25f, 4f),
+                        intervalMinSec = (s.interval?.getOrNull(0) ?: 6f).coerceIn(0.25f, 300f),
+                        intervalMaxSec = (s.interval?.getOrNull(1) ?: 12f).coerceIn(0.25f, 300f),
+                        pitchMin = 1.0f,
+                        pitchMax = 1.0f,
+                        panMin = (s.panning?.getOrNull(0) ?: 0f).coerceIn(-1f, 1f),
+                        panMax = (s.panning?.getOrNull(1) ?: 0f).coerceIn(-1f, 1f),
                     )
                 }
             }
@@ -335,12 +666,13 @@ object WebPermalinkCodec {
                             soundSet = SoundSetRefDto(src.soundSetId),
                             volume = src.volume,
                             pitch = JsonPrimitive(src.pitch),
+                            panning = listOf(src.panMin, src.panMax),
                             name = src.soundSetId,
                             type = "LoopingSource",
                         )
                     }
                 },
-                filters = sc.filters.map { f ->
+                filters = sc.filters.mapNotNull { f ->
                     when (f) {
                         is FilterNodeState.Lowpass -> PresetFilterDto(
                             name = "Lowpass Filter",
@@ -371,6 +703,7 @@ object WebPermalinkCodec {
                             dry = f.dryMix,
                             wet = f.wetMix,
                         )
+                        else -> null
                     }
                 },
             )

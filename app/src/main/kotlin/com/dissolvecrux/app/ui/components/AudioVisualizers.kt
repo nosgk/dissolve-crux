@@ -29,6 +29,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,7 @@ import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.audio.ParamMapping
 import com.dissolvecrux.app.ui.StudioTheme
+import com.dissolvecrux.app.ui.UnboundedDbEditDialog
 import com.dissolvecrux.app.ui.studioRackPanel
 import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
@@ -72,10 +77,12 @@ fun StereoLevelMeterCard(
     stereoLocked: Boolean,
     onToggleStereoLock: () -> Unit,
     onStepTrimDb: (Float) -> Unit,
+    onSetTrimDb: (Float) -> Unit,
     onResetTrimDb: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = StudioTheme.colors
+    var showDbDialog by remember { mutableStateOf(false) }
     val channelBadge = if (isLeftChannel) "L" else "R"
     val channelAccent = if (isLeftChannel) palette.cyanSpatial else palette.coralRight
     val headerTitle = if (isLeftChannel) tr(R.string.channel_left_header) else tr(R.string.channel_right_header)
@@ -279,7 +286,9 @@ fun StereoLevelMeterCard(
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
-                    .clickable(onClick = onResetTrimDb)
+                    .background(palette.surfaceCard)
+                    .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(8.dp))
+                    .clickable { showDbDialog = true }
                     .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
@@ -288,13 +297,13 @@ fun StereoLevelMeterCard(
                     text = ParamMapping.formatSignedDb(trimDb),
                     style = MaterialTheme.typography.labelMedium.tabularNums(),
                     fontWeight = FontWeight.SemiBold,
-                    color = if (abs(trimDb) > 0.05f) palette.goldBright else palette.textSecondary,
+                    color = if (abs(trimDb) > 0.05f) palette.goldBright else palette.textPrimary,
                 )
                 Icon(
                     imageVector = Icons.Rounded.Hearing,
-                    contentDescription = tr(R.string.channel_trim_reset),
+                    contentDescription = tr(R.string.edit_db_tap_hint),
                     tint = palette.goldPrimary.copy(alpha = 0.9f),
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                 )
             }
 
@@ -311,10 +320,22 @@ fun StereoLevelMeterCard(
             }
         }
     }
+
+    if (showDbDialog) {
+        UnboundedDbEditDialog(
+            channelLabel = headerTitle,
+            initialDb = trimDb,
+            onDismiss = { showDbDialog = false },
+            onConfirm = { nextDb ->
+                onSetTrimDb(nextDb)
+                showDbDialog = false
+            },
+        )
+    }
 }
 
 /**
- * Compact dual L/R live bar strip for Portrait Phone layout, expandable to show Pillow-Mode Trim controls.
+ * Compact dual L/R live bar strip for Portrait Phone layout, expandable to show unbounded Ear Trim controls.
  */
 @Composable
 fun CompactStereoMeterStrip(
@@ -327,6 +348,8 @@ fun CompactStereoMeterStrip(
     onToggleStereoLock: () -> Unit,
     onAdjustLeftDb: (Float) -> Unit,
     onAdjustRightDb: (Float) -> Unit,
+    onSetLeftDb: (Float) -> Unit,
+    onSetRightDb: (Float) -> Unit,
     onResetBothDb: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -398,7 +421,7 @@ fun CompactStereoMeterStrip(
                     )
                     Text(
                         text = if (abs(leftTrimDb) > 0.05f || abs(rightTrimDb) > 0.05f) {
-                            "${leftTrimDb.toInt()}/${rightTrimDb.toInt()}dB"
+                            "${ParamMapping.formatCompactDb(leftTrimDb)}/${ParamMapping.formatCompactDb(rightTrimDb)}dB"
                         } else {
                             "0dB"
                         },
@@ -423,6 +446,7 @@ fun CompactStereoMeterStrip(
                     stereoLocked = stereoLocked,
                     onToggleStereoLock = onToggleStereoLock,
                     onStepTrimDb = onAdjustLeftDb,
+                    onSetTrimDb = onSetLeftDb,
                     onResetTrimDb = onResetBothDb,
                     modifier = Modifier.weight(1f),
                 )
@@ -434,6 +458,7 @@ fun CompactStereoMeterStrip(
                     stereoLocked = stereoLocked,
                     onToggleStereoLock = onToggleStereoLock,
                     onStepTrimDb = onAdjustRightDb,
+                    onSetTrimDb = onSetRightDb,
                     onResetTrimDb = onResetBothDb,
                     modifier = Modifier.weight(1f),
                 )

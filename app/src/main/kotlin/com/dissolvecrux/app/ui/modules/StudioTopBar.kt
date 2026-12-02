@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
@@ -70,6 +71,7 @@ fun StudioTopBar(
     multiLayerEnabled: Boolean,
     onSelectTab: (StudioWorkspaceTab) -> Unit,
     onOpenQuickAdd: () -> Unit,
+    onOpenRandomizer: () -> Unit,
     onToggleMultiLayer: () -> Unit,
     onOpenDimMode: () -> Unit,
     onOpenTouchLock: () -> Unit,
@@ -140,6 +142,14 @@ fun StudioTopBar(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
+                IconButton(onClick = onOpenRandomizer, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.AutoAwesome,
+                        contentDescription = tr(R.string.randomizer_title),
+                        tint = palette.cyanSpatial,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
                 IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(40.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.AddCircleOutline,
@@ -215,7 +225,15 @@ fun StudioTopBar(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(42.dp)) {
+                    IconButton(onClick = onOpenRandomizer, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoAwesome,
+                            contentDescription = tr(R.string.randomizer_title),
+                            tint = palette.cyanSpatial,
+                            modifier = Modifier.size(20.dp),
+                        )
+                    }
+                    IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(40.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.AddCircleOutline,
                             contentDescription = tr(R.string.action_add_sound),

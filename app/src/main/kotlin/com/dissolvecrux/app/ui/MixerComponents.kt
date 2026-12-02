@@ -52,6 +52,7 @@ import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.ParamMapping
 import com.dissolvecrux.app.audio.SourceTrackState
+import com.dissolvecrux.app.audio.withActive
 import com.dissolvecrux.app.data.SoundSetDefinition
 import kotlin.math.roundToInt
 
@@ -335,6 +336,73 @@ private fun formatPlain(v: Float): String {
     return if (s.contains('.')) s.trimEnd('0').trimEnd('.') else s
 }
 
+/**
+ * Unbounded numeric input dialog for L/R output gain in dB — accepts any finite positive or negative number.
+ */
+@Composable
+fun UnboundedDbEditDialog(
+    channelLabel: String,
+    initialDb: Float,
+    onDismiss: () -> Unit,
+    onConfirm: (Float) -> Unit,
+) {
+    var text by remember(initialDb) { mutableStateOf(formatPlain(initialDb)) }
+    val parsed = text.trim().toFloatOrNull()?.takeIf { it.isFinite() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr(R.string.edit_db_unbounded_title, channelLabel)) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = tr(R.string.edit_db_unbounded_hint),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { raw ->
+                        text = raw.filter { it.isDigit() || it == '-' || it == '+' || it == '.' }
+                    },
+                    singleLine = true,
+                    suffix = { Text("dB") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(-36f, -12f, -6f, 0f, 6f, 12f, 24f).forEach { preset ->
+                        AssistChip(
+                            onClick = { text = formatPlain(preset) },
+                            label = { Text(ParamMapping.formatSignedDb(preset)) },
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (parsed != null) onConfirm(parsed) },
+                enabled = parsed != null,
+            ) {
+                Text(tr(R.string.action_confirm))
+            }
+        },
+        dismissButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(onClick = { onConfirm(0f) }) {
+                    Text(tr(R.string.channel_trim_reset))
+                }
+                TextButton(onClick = onDismiss) {
+                    Text(tr(R.string.action_cancel))
+                }
+            }
+        },
+    )
+}
+
 @Composable
 fun SourceTrackCard(
     track: SourceTrackState,
@@ -587,13 +655,7 @@ fun FilterNodeCard(
     onReset: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    val title = when (filter) {
-        is FilterNodeState.Lowpass -> tr(R.string.filter_lowpass_name)
-        is FilterNodeState.Highpass -> tr(R.string.filter_highpass_name)
-        is FilterNodeState.StereoWidth -> tr(R.string.filter_width_name)
-        is FilterNodeState.Delay -> tr(R.string.filter_delay_name)
-        is FilterNodeState.Reverb -> tr(R.string.filter_reverb_name)
-    }
+    val title = filterDisplayName(filter)
 
     Card(
         modifier = Modifier
@@ -622,14 +684,7 @@ fun FilterNodeCard(
                 Switch(
                     checked = filter.active,
                     onCheckedChange = { checked ->
-                        val updated = when (filter) {
-                            is FilterNodeState.Lowpass -> filter.copy(active = checked)
-                            is FilterNodeState.Highpass -> filter.copy(active = checked)
-                            is FilterNodeState.StereoWidth -> filter.copy(active = checked)
-                            is FilterNodeState.Delay -> filter.copy(active = checked)
-                            is FilterNodeState.Reverb -> filter.copy(active = checked)
-                        }
-                        onUpdate(updated)
+                        onUpdate(filter.withActive(checked))
                     },
                 )
             }
@@ -757,7 +812,57 @@ fun FilterNodeCard(
                         onValueChanged = { onUpdate(filter.copy(wetMix = it)) },
                     )
                 }
+
+                else -> Unit
             }
         }
     }
+}
+
+@Composable
+fun filterDisplayName(filter: FilterNodeState): String = when (filter) {
+    is FilterNodeState.Lowpass -> tr(R.string.filter_lowpass_name)
+    is FilterNodeState.Highpass -> tr(R.string.filter_highpass_name)
+    is FilterNodeState.StereoWidth -> tr(R.string.filter_width_name)
+    is FilterNodeState.Delay -> tr(R.string.filter_delay_name)
+    is FilterNodeState.Reverb -> tr(R.string.filter_reverb_name)
+    is FilterNodeState.BinauralOrbit -> tr(R.string.fx_binaural_orbit_name)
+    is FilterNodeState.ProximityPull -> tr(R.string.fx_proximity_pull_name)
+    is FilterNodeState.OrganicDrift -> tr(R.string.fx_organic_drift_name)
+    is FilterNodeState.DopplerSweep -> tr(R.string.fx_doppler_sweep_name)
+    is FilterNodeState.Occlusion -> tr(R.string.fx_occlusion_name)
+    is FilterNodeState.BoneConduction -> tr(R.string.fx_bone_conduction_name)
+    is FilterNodeState.MicroSpaceReverb -> tr(R.string.fx_micro_space_name)
+    is FilterNodeState.ParallelIntimateComp -> tr(R.string.fx_parallel_comp_name)
+    is FilterNodeState.SilkyDeEsser -> tr(R.string.fx_silky_deesser_name)
+    is FilterNodeState.TactileSubBass -> tr(R.string.fx_tactile_sub_name)
+    is FilterNodeState.PingPongEcho -> tr(R.string.fx_pingpong_echo_name)
+    is FilterNodeState.GranularMelt -> tr(R.string.fx_granular_melt_name)
+    is FilterNodeState.BreathingModulator -> tr(R.string.fx_breathing_mod_name)
+    is FilterNodeState.BinauralBeats -> tr(R.string.fx_binaural_beats_name)
+    is FilterNodeState.Whisperizer -> tr(R.string.fx_whisperizer_name)
+}
+
+@Composable
+fun filterShortSlotName(filter: FilterNodeState): String = when (filter) {
+    is FilterNodeState.Reverb -> tr(R.string.filter_slot_reverb)
+    is FilterNodeState.Lowpass -> tr(R.string.filter_slot_lowpass)
+    is FilterNodeState.Highpass -> tr(R.string.filter_slot_highpass)
+    is FilterNodeState.StereoWidth -> tr(R.string.filter_slot_width)
+    is FilterNodeState.Delay -> tr(R.string.filter_slot_delay)
+    is FilterNodeState.BinauralOrbit -> tr(R.string.fx_slot_binaural_orbit)
+    is FilterNodeState.ProximityPull -> tr(R.string.fx_slot_proximity_pull)
+    is FilterNodeState.OrganicDrift -> tr(R.string.fx_slot_organic_drift)
+    is FilterNodeState.DopplerSweep -> tr(R.string.fx_slot_doppler_sweep)
+    is FilterNodeState.Occlusion -> tr(R.string.fx_slot_occlusion)
+    is FilterNodeState.BoneConduction -> tr(R.string.fx_slot_bone_conduction)
+    is FilterNodeState.MicroSpaceReverb -> tr(R.string.fx_slot_micro_space)
+    is FilterNodeState.ParallelIntimateComp -> tr(R.string.fx_slot_parallel_comp)
+    is FilterNodeState.SilkyDeEsser -> tr(R.string.fx_slot_silky_deesser)
+    is FilterNodeState.TactileSubBass -> tr(R.string.fx_slot_tactile_sub)
+    is FilterNodeState.PingPongEcho -> tr(R.string.fx_slot_pingpong_echo)
+    is FilterNodeState.GranularMelt -> tr(R.string.fx_slot_granular_melt)
+    is FilterNodeState.BreathingModulator -> tr(R.string.fx_slot_breathing_mod)
+    is FilterNodeState.BinauralBeats -> tr(R.string.fx_slot_binaural_beats)
+    is FilterNodeState.Whisperizer -> tr(R.string.fx_slot_whisperizer)
 }

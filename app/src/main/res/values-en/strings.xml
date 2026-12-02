@@ -16,7 +16,7 @@
     <string name="action_next_preset">Next Preset</string>
     <string name="action_add_soundscape">Add Layer</string>
     <string name="action_add_sound">Add Sound</string>
-    <string name="action_add_filter">Add Filter</string>
+    <string name="action_add_filter">Add FX</string>
     <string name="action_presets">Presets</string>
     <string name="action_timer">Timer</string>
     <string name="action_lock">Lock</string>
@@ -33,17 +33,20 @@
     <string name="action_import">Import</string>
     <string name="action_move_up">Move Up</string>
     <string name="action_move_down">Move Down</string>
+    <string name="action_switch_playback_mode">Switch Interval / Loop Mode</string>
 
     <string name="master_volume_label">Master Volume · %1$d%%</string>
     <string name="soundscape_prefix">Layer %1$d</string>
     <string name="soundscape_volume_label">Layer Volume · %1$d%%</string>
     <string name="section_sources">Sound Tracks (%1$d)</string>
-    <string name="section_filters">DSP Filter Chain (%1$d)</string>
+    <string name="section_filters">DSP FX Chain (%1$d)</string>
     <string name="empty_sources_hint">No sounds in this layer yet. Tap "Add Sound" below.</string>
-    <string name="empty_filters_hint">No filters active (direct bypass). Chain Lowpass, Highpass, Width, Delay, or Reverb.</string>
+    <string name="empty_filters_hint">No FX active (direct bypass). Chain 15 ASMR acoustic processors and classic studio filters.</string>
 
-    <string name="badge_interval">Random · %1$d clips</string>
+    <string name="badge_interval">Random · %1$d materials</string>
     <string name="badge_loop">Seamless Loop</string>
+    <string name="mode_interval_short">Interval</string>
+    <string name="mode_loop_short">Loop</string>
     <string name="mute_short">Mute M</string>
     <string name="solo_short">Solo S</string>
 
@@ -76,11 +79,133 @@
     <string name="filter_highpass_name">Highpass Filter</string>
     <string name="filter_highpass_desc">Trims low-end rumble to spotlight crisp textures</string>
     <string name="filter_width_name">Stereo Width</string>
-    <string name="filter_width_desc">Blends smoothly between 0% centered mono and 100% stereo</string>
+    <string name="filter_width_desc" formatted="false">Blends smoothly between 0% centered mono and 100% stereo</string>
     <string name="filter_delay_name">Stereo Delay</string>
     <string name="filter_delay_desc">Independent L/R millisecond Haas offset for spatial depth</string>
     <string name="filter_reverb_name">Convolution Reverb</string>
     <string name="filter_reverb_desc">Partitioned impulse reverb with smooth dry/wet control</string>
+
+    <!-- 15 ASMR Acoustic DSP Effects -->
+    <string name="fx_dim_all">All (%1$d)</string>
+    <string name="fx_dim_spatial">Spatial (4)</string>
+    <string name="fx_dim_occlusion">Occlusion (3)</string>
+    <string name="fx_dim_texture">Texture (3)</string>
+    <string name="fx_dim_rhythm">Hypnotic (5)</string>
+    <string name="fx_dim_classic">Classic (5)</string>
+
+    <string name="fx_binaural_orbit_name">HRTF Head-Shadow Binaural Orbit</string>
+    <string name="fx_binaural_orbit_desc">Combines physical ITD, ILD, far-ear head-shadow lowpass, and rear warmth for realistic 360° head orbiting</string>
+    <string name="fx_slot_binaural_orbit">Orbit 3D</string>
+
+    <string name="fx_proximity_pull_name">Proximity &amp; Distance Pull</string>
+    <string name="fx_proximity_pull_desc">Links warm proximity bass boost when leaning close with air-absorption rolloff and micro room reflections when stepping back</string>
+    <string name="fx_slot_proximity_pull">Proximity</string>
+
+    <string name="fx_organic_drift_name">Organic Drift &amp; Particle Cloud</string>
+    <string name="fx_organic_drift_desc">Smooth stochastic Brown walk spatial motion plus a 3-particle cloud surrounding the head like fireflies</string>
+    <string name="fx_slot_organic_drift">Drift Cloud</string>
+
+    <string name="fx_doppler_sweep_name">Doppler Brush / Ear-Sweep</string>
+    <string name="fx_doppler_sweep_desc">Close-ear flyby with physical Doppler pitch glide and dynamic air-brush filtering</string>
+    <string name="fx_slot_doppler_sweep">Doppler</string>
+
+    <string name="fx_occlusion_name">Occlusion / Ear-Cup / Underwater</string>
+    <string name="fx_occlusion_desc">24dB/oct smooth lowpass sweep with warm 60Hz internal pressure rumble—from open air to blanket, ear-cupping, or underwater</string>
+    <string name="fx_slot_occlusion">Occlusion</string>
+    <string name="fx_occ_blanket">Blanket</string>
+    <string name="fx_occ_earcup">Ear-Cup</string>
+    <string name="fx_occ_underwater">Underwater</string>
+
+    <string name="fx_bone_conduction_name">Bone Conduction &amp; Ear-Canal</string>
+    <string name="fx_bone_conduction_desc">Ultra-short skull cavity waveguide resonance with 200Hz chest/skull body warmth</string>
+    <string name="fx_slot_bone_conduction">Bone Cond.</string>
+
+    <string name="fx_micro_space_name">Intimate Micro-Space Early Reflections</string>
+    <string name="fx_micro_space_desc">Restrained short early-reflection spaces (Bedroom, Tent, Rainy Car, Bath, Cabin) keeping triggers dry and intimate</string>
+    <string name="fx_slot_micro_space">Micro-Space</string>
+    <string name="fx_space_bedroom">Bedroom</string>
+    <string name="fx_space_tent">Tent</string>
+    <string name="fx_space_car">Rainy Car</string>
+    <string name="fx_space_bath">Small Bath</string>
+    <string name="fx_space_cabin">Wood Cabin</string>
+
+    <string name="fx_parallel_comp_name">Parallel Intimate Micro-Texture Comp</string>
+    <string name="fx_parallel_comp_desc">Keeps dry transients untouched while lifting subtle breath &amp; tactile detail via noise-guarded parallel compression</string>
+    <string name="fx_slot_parallel_comp">Micro-Comp</string>
+
+    <string name="fx_silky_deesser_name">Silky De-Esser &amp; Air Sculptor</string>
+    <string name="fx_silky_deesser_desc">Dynamically tames harsh 4.5–8.5kHz sibilance spikes while sculpting soft intimate air</string>
+    <string name="fx_slot_silky_deesser">Silk De-Ess</string>
+
+    <string name="fx_tactile_sub_name">Tactile Sub-Bass &amp; Warm Saturator</string>
+    <string name="fx_tactile_sub_desc">Envelope-tracked tactile sub-harmonic pulse with warm tube saturation and ear-pressure safety limiter</string>
+    <string name="fx_slot_tactile_sub">Tactile Sub</string>
+
+    <string name="fx_pingpong_echo_name">Ping-Pong Layered Whisper Echo</string>
+    <string name="fx_pingpong_echo_desc">0.3–0.5s tape-damped left/right alternating echoes creating a calming call-and-response rhythm</string>
+    <string name="fx_slot_pingpong_echo">Ping-Pong</string>
+
+    <string name="fx_granular_melt_name">Slowed Pitch-Drop &amp; Granular Melt</string>
+    <string name="fx_granular_melt_desc">4-head Hann-windowed granular pitch drop &amp; melt wash turning crisp textures into syrupy floating pads</string>
+    <string name="fx_slot_granular_melt">Melt Wash</string>
+
+    <string name="fx_breathing_mod_name">Breathing Envelope Modulator</string>
+    <string name="fx_breathing_mod_desc">Asymmetric 4s-inhale / 6s-exhale slow LFO subtly co-modulating brightness, stereo width, and tidal swell</string>
+    <string name="fx_slot_breathing_mod">Breathing</string>
+
+    <string name="fx_binaural_beats_name">Subtle Binaural Beats Layer</string>
+    <string name="fx_binaural_beats_desc">Warm 100–300Hz low-carrier stereo pure tones (Delta/Theta/Alpha) mixed delicately underneath</string>
+    <string name="fx_slot_binaural_beats">Binaural</string>
+
+    <string name="fx_whisperizer_name">Noise-Carrier Whisperizer</string>
+    <string name="fx_whisperizer_desc">12-band Bark vocoder transferring spectral envelopes onto stereo pink/white breath noise</string>
+    <string name="fx_slot_whisperizer">Whisperizer</string>
+
+    <!-- ASMR FX Knob Labels -->
+    <string name="fx_p_orbit_rate">Orbit Hz</string>
+    <string name="fx_p_depth">Depth</string>
+    <string name="fx_p_head_shadow">Shadow</string>
+    <string name="fx_p_mix">Mix</string>
+    <string name="fx_p_distance">Distance</string>
+    <string name="fx_p_warmth">Warmth</string>
+    <string name="fx_p_motion_rate">Motion Hz</string>
+    <string name="fx_p_motion_depth">Pull Depth</string>
+    <string name="fx_p_drift_speed">Drift Spd</string>
+    <string name="fx_p_spread">Spread</string>
+    <string name="fx_p_cloud">Particles</string>
+    <string name="fx_p_sweep_rate">Sweep Hz</string>
+    <string name="fx_p_doppler">Doppler</string>
+    <string name="fx_p_occlusion_depth">Occlusion</string>
+    <string name="fx_p_pressure">Pressure</string>
+    <string name="fx_p_cavity_size">Cavity</string>
+    <string name="fx_p_resonance">Body Res</string>
+    <string name="fx_p_damping">Damping</string>
+    <string name="fx_p_tightness">Tightness</string>
+    <string name="fx_p_texture_lift">Lift</string>
+    <string name="fx_p_parallel_mix">Parallel</string>
+    <string name="fx_p_softness">Softness</string>
+    <string name="fx_p_floor_guard">Floor Grd</string>
+    <string name="fx_p_silk">Silk</string>
+    <string name="fx_p_sib_freq">Sib Freq</string>
+    <string name="fx_p_air">Air</string>
+    <string name="fx_p_sub_depth">Sub Depth</string>
+    <string name="fx_p_tube_warmth">Tube Warm</string>
+    <string name="fx_p_sub_freq">Sub Freq</string>
+    <string name="fx_p_echo_time">Echo ms</string>
+    <string name="fx_p_feedback">Feedback</string>
+    <string name="fx_p_tape_tone">Tape Tone</string>
+    <string name="fx_p_slow_pitch">Slow Pitch</string>
+    <string name="fx_p_grain_ms">Grain ms</string>
+    <string name="fx_p_melt_wash">Melt Wash</string>
+    <string name="fx_p_breath_bpm">Breath/m</string>
+    <string name="fx_p_inhale_ratio">Inhale %</string>
+    <string name="fx_p_tone_sweep">Tone Tide</string>
+    <string name="fx_p_carrier_hz">Carrier</string>
+    <string name="fx_p_beat_hz">Beat Hz</string>
+    <string name="fx_p_bed_level">Bed Level</string>
+    <string name="fx_p_whisper_mix">Whisper</string>
+    <string name="fx_p_breath_color">Color</string>
+    <string name="fx_p_articulation">Artic.</string>
 
     <string name="sleep_timer_title">Sleep Timer</string>
     <string name="sleep_timer_desc">Smoothly fades out over the final 30 seconds and releases background playback.</string>
@@ -104,15 +229,15 @@
     <string name="presets_import_failed">Invalid JSON or web hash format</string>
     <string name="copied_to_clipboard">Copied to clipboard</string>
 
-    <string name="settings_title">Settings &amp; SoundPack</string>
+    <string name="settings_title">Settings &amp; Sound Library</string>
     <string name="settings_oled_black">OLED Pure Black Mode</string>
     <string name="settings_oled_black_desc">Uses #000000 background to minimize night-time glow</string>
     <string name="settings_language">Language</string>
     <string name="lang_system">System Default</string>
     <string name="lang_zh">简体中文</string>
     <string name="lang_en">English</string>
-    <string name="settings_soundpack_title">Active SoundPack (Decoupled)</string>
-    <string name="settings_soundpack_info">%1$s · v%2$s\n%3$d categories / %4$d Ogg clips (%5$s)</string>
+    <string name="settings_soundpack_title">Sound Folders &amp; Materials Library</string>
+    <string name="settings_soundpack_info">%1$s · v%2$s\n%3$d folders / %4$d audio materials (%5$s)</string>
     <string name="settings_engine_stats">Engine: %1$s · %2$d Hz · Voices %3$d · XRuns %4$d</string>
 
     <string name="touch_lock_active_title">Controls Locked</string>
@@ -121,33 +246,69 @@
 
     <string name="edit_value_title">Precision Edit · %1$s</string>
     <string name="edit_value_range">Valid range: %1$s ~ %2$s</string>
+    <string name="edit_db_unbounded_title">Custom Output Gain · %1$s</string>
+    <string name="edit_db_unbounded_hint">Enter any dB value (positive boost or negative attenuation, decimals allowed; soft limiter active at output)</string>
+    <string name="edit_db_tap_hint">Tap dB value to customize gain</string>
     <string name="deleted_item_msg">Removed %1$s</string>
     <string name="service_connecting">Initializing offline Oboe audio engine…</string>
     <string name="service_decoding_progress">Decoding offline audio (%1$d / %2$d)…</string>
 
-    <string name="variants_title">Variants &amp; Audition · %1$s</string>
-    <string name="variants_button">Variants (%1$d/%2$d)</string>
-    <string name="variants_loop_current">Loop clip: %1$s</string>
-    <string name="variants_search_hint">Search clip name or microphone tag…</string>
+    <!-- Materials & Folders Terminology -->
+    <string name="variants_title">Materials &amp; Audition · %1$s</string>
+    <string name="variants_button">Materials (%1$d/%2$d)</string>
+    <string name="variants_loop_current">Active material: %1$s</string>
+    <string name="variants_search_hint">Search material name or mic tag…</string>
     <string name="variants_group_all">All Tags</string>
     <string name="variants_select_all">Select Shown</string>
     <string name="variants_keep_one">Keep 1st Only</string>
-    <string name="variants_selected_summary_interval">%1$d / %2$d variants active in pool (min 1)</string>
-    <string name="variants_selected_summary_loop">1 seamless loop active (%1$d available)</string>
+    <string name="variants_selected_summary_interval">Active materials %1$d / %2$d (min 1)</string>
+    <string name="variants_selected_summary_loop">Active materials %1$d / %2$d</string>
     <string name="variants_audition_play">Audition</string>
     <string name="variants_audition_stop">Stop</string>
-    <string name="variants_empty_match">No matching variants found.</string>
-    <string name="sounds_search_hint">Search sounds (Burps, Stomach, Gulps, Squish…)</string>
+    <string name="variants_empty_match">No matching materials or folders found.</string>
+
+    <string name="pad_active_materials">Active %1$d/%2$d</string>
+    <string name="materials_title">Materials &amp; Audition · %1$s</string>
+    <string name="materials_button">Active %1$d/%2$d</string>
+    <string name="materials_search_hint">Search material title, source, or tag…</string>
+    <string name="materials_group_all">All Tags</string>
+    <string name="materials_select_all">Select Shown</string>
+    <string name="materials_keep_one">Keep 1st Only</string>
+    <string name="materials_selected_summary">Active materials %1$d / %2$d (toggle pool, rename, or link/unlink)</string>
+    <string name="materials_audition_play">Audition</string>
+    <string name="materials_audition_stop">Stop</string>
+    <string name="materials_empty_match">No matching materials or folders found.</string>
+    <string name="material_rename_action">Rename Material</string>
+    <string name="material_tag_local">Local Import</string>
+
+    <string name="folder_create_title">New Sound Folder</string>
+    <string name="folder_create_short">New Folder</string>
+    <string name="folder_name_hint">Folder name (unlimited custom folders)</string>
+    <string name="folder_default_mode_label">Default playback mode (switchable anytime)</string>
+    <string name="folder_choose_category">Acoustic Category</string>
+    <string name="folder_rename_action">Rename Folder</string>
+    <string name="folder_contents_summary">%1$d linked materials · Category: %2$s</string>
+    <string name="folder_materials_count">%1$d mat.</string>
+    <string name="folder_manage_materials">Materials (%1$d)</string>
+    <string name="folder_link_materials">Link Materials</string>
+    <string name="folder_link_dialog_title">Link Materials to "%1$s"</string>
+    <string name="folder_link_selected_hint">%1$d material(s) selected (zero-copy link)</string>
+    <string name="folder_link_confirm">Link (%1$d)</string>
+    <string name="folder_unlink_material">Unlink from Folder</string>
+    <string name="folder_import_audio">Import Audio</string>
+    <string name="folder_import_success">Imported %1$d local audio material(s)</string>
+
+    <string name="sounds_search_hint">Search folders or materials (Breath, Stomach, Swallow, Liquid…)</string>
     <string name="sounds_filter_all">All (%1$d)</string>
-    <string name="sounds_filter_dissolve">Dissolve Orig</string>
-    <string name="sounds_filter_vsp2020">VSP 2020</string>
-    <string name="sounds_filter_vsp2024">VSP 2024–26</string>
+    <string name="sounds_filter_dissolve">Original</string>
+    <string name="sounds_filter_vsp2020">2020 Pack</string>
+    <string name="sounds_filter_vsp2024">2024–26 Pack</string>
     <string name="sounds_filter_interval">Interval</string>
     <string name="sounds_filter_looping">Looping</string>
-    <string name="sounds_meta_interval">Random · %1$d clips · %2$s</string>
-    <string name="sounds_meta_loop">Loop · %1$d clips · %2$s</string>
+    <string name="sounds_meta_interval">Interval · %1$d materials · %2$s</string>
+    <string name="sounds_meta_loop">Loop · %1$d materials · %2$s</string>
 
-    <!-- Studio Console v2 Strings -->
+    <!-- Studio Console Strings -->
     <string name="studio_brand_title">Dissolve ASMR 3D</string>
     <string name="studio_engine_pill_online">Engine Live (%1$d voices)</string>
     <string name="studio_engine_pill_online_compact">%1$d Voices</string>
@@ -170,9 +331,9 @@
     <string name="channel_trim_reset">Reset 0 dB</string>
     <string name="stereo_meters_compact">L/R Live Output Meter · %1$s</string>
 
-    <string name="spatial_rack_header">3D Spatial Reverb &amp; FX Rack</string>
-    <string name="spatial_rack_empty">Direct bypass (no FX in layer) · Add Spatial Reverb or Filter</string>
-    <string name="spatial_quick_add_reverb">Mount 3D Spatial Reverb</string>
+    <string name="spatial_rack_header">3D Spatial Reverb &amp; ASMR FX Rack</string>
+    <string name="spatial_rack_empty">Direct bypass (no FX in layer) · Add 15 ASMR acoustic processors or classic filters</string>
+    <string name="spatial_quick_add_reverb">Mount 3D Reverb</string>
     <string name="knob_reverb_time">Room Size</string>
     <string name="knob_reverb_time_sub">(Reverb Time)</string>
     <string name="knob_reverb_decay">Decay</string>
@@ -196,35 +357,81 @@
     <string name="filter_slot_delay">Delay</string>
 
     <string name="source_editor_header">Selected Source Editor</string>
-    <string name="source_editor_empty">Select a waveform pad below or tap "+ Add Sound" to mount a track</string>
+    <string name="source_editor_empty">Select a sound pad below or tap "+ Add Sound" to mount a track</string>
     <string name="source_fader_volume">Track Gain</string>
     <string name="source_fader_layer">Layer Bus</string>
     <string name="knob_interval_title">Interval</string>
-    <string name="knob_interval_sub">Random</string>
+    <string name="knob_interval_sub">(Trigger)</string>
+    <string name="knob_interval_drift_sub">(Loop Drift)</string>
     <string name="knob_pitch_min_title">Pitch Min</string>
     <string name="knob_pitch_max_title">Pitch Max</string>
-    <string name="knob_pitch_loop_title">Loop Speed / Pitch</string>
+    <string name="knob_pitch_loop_title">Speed / Pitch</string>
     <string name="binaural_pan_header">Pan Range</string>
     <string name="binaural_pan_center_label">3D Binaural Arc</string>
     <string name="binaural_pan_center_sub">(Stereo Span)</string>
     <string name="binaural_loop_fixed">Native Stereo Loop</string>
     <string name="btn_solo_bilingual">Solo\nTrack</string>
     <string name="btn_mute_bilingual">Mute\nTrack</string>
-    <string name="btn_audition_clip">Audition One-Shot</string>
+    <string name="btn_audition_clip">Audition Material</string>
     <string name="preset_meta_summary">%1$s · %2$d layers · %3$d tracks</string>
 
+    <!-- Improved Acoustic Categories -->
     <string name="matrix_source_origin">Layer ▸</string>
     <string name="cat_active_tracks">Mounted (%1$d)</string>
     <string name="cat_all_sets">All (%1$d)</string>
-    <string name="cat_core_sets">Original (%1$d)</string>
+    <string name="cat_body_rhythm">Body Rhythm (%1$d)</string>
     <string name="cat_stomach_sets">Stomach (%1$d)</string>
-    <string name="cat_liquid_sets">Liquid (%1$d)</string>
-    <string name="cat_squish_sets">Squish (%1$d)</string>
-    <string name="cat_burp_sets">Burps (%1$d)</string>
-    <string name="cat_loop_sets">Loops (%1$d)</string>
+    <string name="cat_throat_swallow">Swallows (%1$d)</string>
+    <string name="cat_water_liquid">Liquid (%1$d)</string>
+    <string name="cat_squish_sets">Viscous (%1$d)</string>
+    <string name="cat_burp_sets">Release (%1$d)</string>
+    <string name="cat_custom_folders">Custom (%1$d)</string>
     <string name="cat_favorites">★ Starred (%1$d)</string>
-    <string name="favorite_toggle_desc">Star or unstar sound set</string>
+    <string name="favorite_toggle_desc">Star or unstar sound folder</string>
     <string name="pad_mount_to_layer">Mount to Layer</string>
+
+    <!-- Long-press Batch Operations -->
+    <string name="batch_selected_count">%1$d Selected</string>
+    <string name="batch_select_all">Select All</string>
+    <string name="batch_deselect_all">Clear</string>
+    <string name="batch_enable">Enable</string>
+    <string name="batch_pause">Pause</string>
+    <string name="batch_favorite">Star</string>
+    <string name="batch_unfavorite">Unstar</string>
+    <string name="batch_remove">Remove</string>
+    <string name="batch_mount">Mount All</string>
+    <string name="batch_exit">Exit Batch Mode</string>
+
+    <!-- Customizable Randomizer -->
+    <string name="randomizer_title">Customizable Soundscape &amp; Preset Randomizer</string>
+    <string name="randomizer_open_short">Randomize</string>
+    <string name="randomizer_archetypes_label">Quick Style Seed Templates</string>
+    <string name="randomizer_style_sleep">Sleep Cocoon</string>
+    <string name="randomizer_style_intimate">Intimate 3D</string>
+    <string name="randomizer_style_liquid">Deep Liquid</string>
+    <string name="randomizer_style_dreamy">Dreamy Melt</string>
+    <string name="randomizer_section_sources">1. Soundscape &amp; Folder Pool</string>
+    <string name="randomizer_keep_existing">Keep current sources (randomize params &amp; FX only)</string>
+    <string name="randomizer_source_count">Sources per Layer</string>
+    <string name="randomizer_layer_count">Layers per Preset</string>
+    <string name="randomizer_favorites_only">Pick from Starred Folders Only</string>
+    <string name="randomizer_playback_mode">Randomize Interval / Loop Mode</string>
+    <string name="randomizer_allowed_categories">Allowed Sound Categories</string>
+    <string name="randomizer_material_subset">Randomize Active Material Subset per Source</string>
+    <string name="randomizer_material_ratio">Active Material Ratio Range</string>
+    <string name="randomizer_section_fine_controls">2. Source Fine-Control Ranges</string>
+    <string name="randomizer_pitch_bounds">Pitch Min / Max Bounds</string>
+    <string name="randomizer_section_fx">3. DSP FX Chain Pool &amp; Ranges</string>
+    <string name="randomizer_enable_fx">Randomize DSP FX Chain</string>
+    <string name="randomizer_fx_count">FX Count Range</string>
+    <string name="randomizer_fx_intensity">FX Wetness / Depth Range</string>
+    <string name="randomizer_fx_cutoff">Filter Cutoff Range</string>
+    <string name="randomizer_fx_reverb_time">Reverb Time Range</string>
+    <string name="randomizer_fx_pool">Allowed FX Pool (%1$d selected)</string>
+    <string name="randomizer_btn_soundscape">Randomize Layer</string>
+    <string name="randomizer_btn_save_preset">Randomize &amp; Save Preset</string>
+    <string name="randomizer_applied_soundscape">Randomized soundscape with custom bounds</string>
+    <string name="randomizer_saved_preset">Saved randomized preset: %1$s</string>
 
     <string name="dock_master_volume">Master</string>
     <string name="dock_sleep_off">Sleep Timer (Off)</string>
@@ -239,6 +446,6 @@
     <string name="orient_auto">Adaptive Auto</string>
     <string name="orient_landscape">Panoramic Landscape</string>
     <string name="orient_portrait">Portrait Deck</string>
-    <string name="settings_pillow_balance_title">Pillow-Mode Ear Balance Trim</string>
-    <string name="settings_pillow_balance_desc">Unlink stereo channels to attenuate your pillow-side ear independently</string>
+    <string name="settings_pillow_balance_title">Unbounded L/R Output Gain Trim</string>
+    <string name="settings_pillow_balance_desc">Tap any dB readout to enter custom gain or attenuation freely without limits</string>
 </resources>

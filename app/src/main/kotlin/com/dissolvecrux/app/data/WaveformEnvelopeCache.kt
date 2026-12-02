@@ -58,7 +58,7 @@ object WaveformEnvelopeCache {
                         abs(it.durationSec - 3.0)
                     } ?: set.clips.first()
                     runCatching {
-                        val pcm = OggAssetDecoder.decodeAsset(context, representative.assetPath)
+                        val pcm = OggAssetDecoder.decodeClip(context, representative)
                         recordFromPcm(set.id, pcm.samples, pcm.channels)
                     }
                 }

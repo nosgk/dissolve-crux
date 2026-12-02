@@ -180,8 +180,14 @@ public:
     }
 
     void setChannelTrim(float leftGain, float rightGain) {
-        leftTrimTarget_.store(std::clamp(leftGain, 0.0f, 2.0f), std::memory_order_relaxed);
-        rightTrimTarget_.store(std::clamp(rightGain, 0.0f, 2.0f), std::memory_order_relaxed);
+        const float safeL = (std::isfinite(leftGain) && leftGain >= 0.0f)
+                ? std::min(leftGain, 1.0e6f)
+                : 1.0f;
+        const float safeR = (std::isfinite(rightGain) && rightGain >= 0.0f)
+                ? std::min(rightGain, 1.0e6f)
+                : 1.0f;
+        leftTrimTarget_.store(safeL, std::memory_order_relaxed);
+        rightTrimTarget_.store(safeR, std::memory_order_relaxed);
     }
 
     void setSleepTimerGain(float gain) {

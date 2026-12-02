@@ -25,7 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Coordinates lazy parallel Ogg->PCM asset decoding, clip preview audition,
+ * Coordinates lazy parallel Ogg/local-audio->PCM decoding, clip preview audition,
  * cache pruning, and lock-free synchronization with Oboe.
  */
 class AudioEngineController(
@@ -51,10 +51,6 @@ class AudioEngineController(
         return track.resolveActiveClipKeys(set).all { loadedClipKeys.contains(it) }
     }
 
-    /**
-     * Returns priority (first [priorityPerTrack] clips per active track) and deferred remaining
-     * active clip keys for progressive streaming without blocking playback startup.
-     */
     fun planSceneClipLoads(
         scene: MixerSceneState,
         pack: SoundPack,
@@ -95,10 +91,12 @@ class AudioEngineController(
         reportProgress: Boolean = true,
     ) = withContext(Dispatchers.IO) {
         if (clipKeys.isEmpty()) return@withContext
-        val clipByKey = pack.soundSets
-            .asSequence()
-            .flatMap { set -> set.clips.asSequence().map { clip -> clip.key to (set.id to clip) } }
-            .toMap()
+        val clipByKey = LinkedHashMap<String, Pair<String, AudioClipSpec>>()
+        for (set in pack.soundSets) {
+            for (clip in set.clips) {
+                clipByKey.putIfAbsent(clip.key, set.id to clip)
+            }
+        }
 
         val targetSet = clipKeys.toHashSet()
         decodeMutex.withLock {
@@ -124,19 +122,23 @@ class AudioEngineController(
                             coroutineContext.ensureActive()
                             semaphore.withPermit {
                                 coroutineContext.ensureActive()
-                                val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
-                                WaveformEnvelopeCache.recordFromPcm(
-                                    soundSetId = setId,
-                                    samples = decoded.samples,
-                                    channels = decoded.channels,
-                                )
-                                NativeAudioBridge.nativeRegisterClip(
-                                    key = clip.key,
-                                    samples = decoded.samples,
-                                    sampleRateHz = decoded.sampleRateHz,
-                                    channels = decoded.channels,
-                                )
-                                loadedClipKeys.add(clip.key)
+                                runCatching {
+                                    val decoded = OggAssetDecoder.decodeClip(context, clip)
+                                    WaveformEnvelopeCache.recordFromPcm(
+                                        soundSetId = setId,
+                                        samples = decoded.samples,
+                                        channels = decoded.channels,
+                                    )
+                                    NativeAudioBridge.nativeRegisterClip(
+                                        key = clip.key,
+                                        samples = decoded.samples,
+                                        sampleRateHz = decoded.sampleRateHz,
+                                        channels = decoded.channels,
+                                    )
+                                    loadedClipKeys.add(clip.key)
+                                }.onFailure { err ->
+                                    Log.w("DissolveAudio", "Failed decoding clip ${clip.key}: ${err.message}")
+                                }
                                 if (reportProgress) {
                                     _preloadProgress.value = doneCount.incrementAndGet() to total
                                 }
@@ -150,7 +152,7 @@ class AudioEngineController(
                 }
                 Log.i(
                     "DissolveAudio",
-                    "Decoded $total Ogg clip(s) in ${SystemClock.elapsedRealtime() - startedMs} ms",
+                    "Decoded $total audio material(s) in ${SystemClock.elapsedRealtime() - startedMs} ms",
                 )
             }
         }
@@ -171,7 +173,8 @@ class AudioEngineController(
         if (!loadedClipKeys.contains(clip.key)) {
             decodeMutex.withLock {
                 if (!loadedClipKeys.contains(clip.key)) {
-                    val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
+                    val decoded = runCatching { OggAssetDecoder.decodeClip(context, clip) }.getOrNull()
+                        ?: return@withLock
                     NativeAudioBridge.nativeRegisterClip(
                         key = clip.key,
                         samples = decoded.samples,
@@ -189,9 +192,6 @@ class AudioEngineController(
         NativeAudioBridge.nativeStopPreview()
     }
 
-    /**
-     * Keeps active scene clips and trims surplus inactive decoded clips when memory cache grows large.
-     */
     fun pruneUnusedClips(scene: MixerSceneState, pack: SoundPack, maxCachedClips: Int = 160) {
         val snapshotSize = synchronized(loadedClipKeys) { loadedClipKeys.size }
         if (snapshotSize <= maxCachedClips) return
@@ -215,10 +215,6 @@ class AudioEngineController(
         NativeAudioBridge.nativeRetainClips(retained)
     }
 
-    /**
-     * Commits full scene topology to C++ engine while preserving active node phase/delay state.
-     * Preloads priority clips when requested; deferred clips may be loaded progressively afterward.
-     */
     suspend fun syncScene(
         scene: MixerSceneState,
         pack: SoundPack,
@@ -255,6 +251,7 @@ class AudioEngineController(
                         soundSetId = src.soundSetId,
                         clipKeys = keys,
                         volume = src.volume,
+                        pitch = src.pitch,
                         intervalMinSec = src.intervalMinSec,
                         intervalMaxSec = src.intervalMaxSec,
                         pitchMin = src.pitchMin,
@@ -272,50 +269,19 @@ class AudioEngineController(
                         clipKeys = keys,
                         volume = src.volume,
                         pitch = src.pitch,
+                        intervalMinSec = src.intervalMinSec,
+                        intervalMaxSec = src.intervalMaxSec,
+                        pitchMin = src.pitchMin,
+                        pitchMax = src.pitchMax,
+                        panMin = src.panMin,
+                        panMax = src.panMax,
                         active = src.active,
                         effectiveMuted = effMuted,
                     )
                 }
             }
             for (f in sc.filters) {
-                when (f) {
-                    is FilterNodeState.Lowpass -> NativeAudioBridge.nativeAddBiquadFilter(
-                        soundscapeId = sc.id,
-                        filterId = f.id,
-                        isHighpass = false,
-                        cutoffHz = f.cutoffHz,
-                        active = f.active,
-                    )
-                    is FilterNodeState.Highpass -> NativeAudioBridge.nativeAddBiquadFilter(
-                        soundscapeId = sc.id,
-                        filterId = f.id,
-                        isHighpass = true,
-                        cutoffHz = f.cutoffHz,
-                        active = f.active,
-                    )
-                    is FilterNodeState.StereoWidth -> NativeAudioBridge.nativeAddStereoWidthFilter(
-                        soundscapeId = sc.id,
-                        filterId = f.id,
-                        width = f.width,
-                        active = f.active,
-                    )
-                    is FilterNodeState.Delay -> NativeAudioBridge.nativeAddDelayFilter(
-                        soundscapeId = sc.id,
-                        filterId = f.id,
-                        leftDelayMs = f.leftDelayMs,
-                        rightDelayMs = f.rightDelayMs,
-                        active = f.active,
-                    )
-                    is FilterNodeState.Reverb -> NativeAudioBridge.nativeAddReverbFilter(
-                        soundscapeId = sc.id,
-                        filterId = f.id,
-                        timeSec = f.timeSec,
-                        decayRate = f.decayRate,
-                        dryMix = f.dryMix,
-                        wetMix = f.wetMix,
-                        active = f.active,
-                    )
-                }
+                addNativeFilter(sc.id, f)
             }
         }
         NativeAudioBridge.nativeSetMasterVolume(scene.masterVolume)
@@ -337,6 +303,7 @@ class AudioEngineController(
                     NativeAudioBridge.nativeUpdateIntervalNode(
                         nodeId = src.id,
                         volume = src.volume,
+                        pitch = src.pitch,
                         intervalMinSec = src.intervalMinSec,
                         intervalMaxSec = src.intervalMaxSec,
                         pitchMin = src.pitchMin,
@@ -351,22 +318,142 @@ class AudioEngineController(
                         nodeId = src.id,
                         volume = src.volume,
                         pitch = src.pitch,
+                        intervalMinSec = src.intervalMinSec,
+                        intervalMaxSec = src.intervalMaxSec,
+                        pitchMin = src.pitchMin,
+                        pitchMax = src.pitchMax,
+                        panMin = src.panMin,
+                        panMax = src.panMax,
                         active = src.active,
                         effectiveMuted = effMuted,
                     )
                 }
             }
             for (f in sc.filters) {
-                when (f) {
-                    is FilterNodeState.Lowpass -> NativeAudioBridge.nativeUpdateBiquadFilter(f.id, f.cutoffHz, f.active)
-                    is FilterNodeState.Highpass -> NativeAudioBridge.nativeUpdateBiquadFilter(f.id, f.cutoffHz, f.active)
-                    is FilterNodeState.StereoWidth -> NativeAudioBridge.nativeUpdateStereoWidthFilter(f.id, f.width, f.active)
-                    is FilterNodeState.Delay -> NativeAudioBridge.nativeUpdateDelayFilter(f.id, f.leftDelayMs, f.rightDelayMs, f.active)
-                    is FilterNodeState.Reverb -> NativeAudioBridge.nativeUpdateReverbFilter(
-                        f.id, f.timeSec, f.decayRate, f.dryMix, f.wetMix, f.active
-                    )
-                }
+                updateNativeFilter(f)
             }
+        }
+    }
+
+    private fun addNativeFilter(soundscapeId: String, f: FilterNodeState) {
+        when (f) {
+            is FilterNodeState.Lowpass -> NativeAudioBridge.nativeAddBiquadFilter(
+                soundscapeId, f.id, false, f.cutoffHz, f.active,
+            )
+            is FilterNodeState.Highpass -> NativeAudioBridge.nativeAddBiquadFilter(
+                soundscapeId, f.id, true, f.cutoffHz, f.active,
+            )
+            is FilterNodeState.StereoWidth -> NativeAudioBridge.nativeAddStereoWidthFilter(
+                soundscapeId, f.id, f.width, f.active,
+            )
+            is FilterNodeState.Delay -> NativeAudioBridge.nativeAddDelayFilter(
+                soundscapeId, f.id, f.leftDelayMs, f.rightDelayMs, f.active,
+            )
+            is FilterNodeState.Reverb -> NativeAudioBridge.nativeAddReverbFilter(
+                soundscapeId, f.id, f.timeSec, f.decayRate, f.dryMix, f.wetMix, f.active,
+            )
+            is FilterNodeState.BinauralOrbit -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "BinauralOrbit", f.rateHz, f.depth, f.headShadow, f.mix, f.active,
+            )
+            is FilterNodeState.ProximityPull -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "ProximityPull", f.distance, f.warmth, f.motionRateHz, f.motionDepth, f.active,
+            )
+            is FilterNodeState.OrganicDrift -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "OrganicDrift", f.driftSpeed, f.spread, f.cloudMix, f.headShadow, f.active,
+            )
+            is FilterNodeState.DopplerSweep -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "DopplerSweep", f.sweepRateHz, f.dopplerIntensity, f.sweepWidth, f.mix, f.active,
+            )
+            is FilterNodeState.Occlusion -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "OcclusionFilter", f.depth, f.warmth, f.pressureRumble, f.mix, f.active,
+            )
+            is FilterNodeState.BoneConduction -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "BoneConduction", f.cavitySize, f.bodyResonance, f.damping, f.mix, f.active,
+            )
+            is FilterNodeState.MicroSpaceReverb -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "MicroSpaceReverb", f.spaceType.toFloat(), f.roomTightness, f.damping, f.wetMix, f.active,
+            )
+            is FilterNodeState.ParallelIntimateComp -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "ParallelIntimateComp", f.lift, f.detailMix, f.softness, f.noiseFloorGuard, f.active,
+            )
+            is FilterNodeState.SilkyDeEsser -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "SilkyDeEsser", f.silkAmount, f.sibilanceFreqHz, f.airTilt, f.warmth, f.active,
+            )
+            is FilterNodeState.TactileSubBass -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "TactileSubBass", f.subDepth, f.tubeWarmth, f.subFreqHz, f.mix, f.active,
+            )
+            is FilterNodeState.PingPongEcho -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "PingPongEcho", f.delayMs, f.feedback, f.dampingHz, f.wetMix, f.active,
+            )
+            is FilterNodeState.GranularMelt -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "GranularMelt", f.pitchRatio, f.grainMs, f.meltWash, f.wetMix, f.active,
+            )
+            is FilterNodeState.BreathingModulator -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "BreathingModulator", f.breathsPerMin, f.inhaleRatio, f.depth, f.toneSweep, f.active,
+            )
+            is FilterNodeState.BinauralBeats -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "BinauralBeats", f.carrierHz, f.beatHz, f.level, f.warmth, f.active,
+            )
+            is FilterNodeState.Whisperizer -> NativeAudioBridge.nativeAddAsmrFilter(
+                soundscapeId, f.id, "Whisperizer", f.whisperMix, f.breathColor, f.articulation, f.airBoost, f.active,
+            )
+        }
+    }
+
+    private fun updateNativeFilter(f: FilterNodeState) {
+        when (f) {
+            is FilterNodeState.Lowpass -> NativeAudioBridge.nativeUpdateBiquadFilter(f.id, f.cutoffHz, f.active)
+            is FilterNodeState.Highpass -> NativeAudioBridge.nativeUpdateBiquadFilter(f.id, f.cutoffHz, f.active)
+            is FilterNodeState.StereoWidth -> NativeAudioBridge.nativeUpdateStereoWidthFilter(f.id, f.width, f.active)
+            is FilterNodeState.Delay -> NativeAudioBridge.nativeUpdateDelayFilter(f.id, f.leftDelayMs, f.rightDelayMs, f.active)
+            is FilterNodeState.Reverb -> NativeAudioBridge.nativeUpdateReverbFilter(
+                f.id, f.timeSec, f.decayRate, f.dryMix, f.wetMix, f.active,
+            )
+            is FilterNodeState.BinauralOrbit -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.rateHz, f.depth, f.headShadow, f.mix, f.active,
+            )
+            is FilterNodeState.ProximityPull -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.distance, f.warmth, f.motionRateHz, f.motionDepth, f.active,
+            )
+            is FilterNodeState.OrganicDrift -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.driftSpeed, f.spread, f.cloudMix, f.headShadow, f.active,
+            )
+            is FilterNodeState.DopplerSweep -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.sweepRateHz, f.dopplerIntensity, f.sweepWidth, f.mix, f.active,
+            )
+            is FilterNodeState.Occlusion -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.depth, f.warmth, f.pressureRumble, f.mix, f.active,
+            )
+            is FilterNodeState.BoneConduction -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.cavitySize, f.bodyResonance, f.damping, f.mix, f.active,
+            )
+            is FilterNodeState.MicroSpaceReverb -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.spaceType.toFloat(), f.roomTightness, f.damping, f.wetMix, f.active,
+            )
+            is FilterNodeState.ParallelIntimateComp -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.lift, f.detailMix, f.softness, f.noiseFloorGuard, f.active,
+            )
+            is FilterNodeState.SilkyDeEsser -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.silkAmount, f.sibilanceFreqHz, f.airTilt, f.warmth, f.active,
+            )
+            is FilterNodeState.TactileSubBass -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.subDepth, f.tubeWarmth, f.subFreqHz, f.mix, f.active,
+            )
+            is FilterNodeState.PingPongEcho -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.delayMs, f.feedback, f.dampingHz, f.wetMix, f.active,
+            )
+            is FilterNodeState.GranularMelt -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.pitchRatio, f.grainMs, f.meltWash, f.wetMix, f.active,
+            )
+            is FilterNodeState.BreathingModulator -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.breathsPerMin, f.inhaleRatio, f.depth, f.toneSweep, f.active,
+            )
+            is FilterNodeState.BinauralBeats -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.carrierHz, f.beatHz, f.level, f.warmth, f.active,
+            )
+            is FilterNodeState.Whisperizer -> NativeAudioBridge.nativeUpdateAsmrFilter(
+                f.id, f.whisperMix, f.breathColor, f.articulation, f.airBoost, f.active,
+            )
         }
     }
 

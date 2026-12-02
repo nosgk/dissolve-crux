@@ -33,6 +33,7 @@
     <string name="action_import">导入</string>
     <string name="action_move_up">上移</string>
     <string name="action_move_down">下移</string>
+    <string name="action_switch_playback_mode">切换随机触发 / 连续循环模式</string>
 
     <string name="master_volume_label">主音量 · %1$d%%</string>
     <string name="soundscape_prefix">声景 %1$d</string>
@@ -40,10 +41,12 @@
     <string name="section_sources">音源轨道 (%1$d)</string>
     <string name="section_filters">效果器链路 (%1$d)</string>
     <string name="empty_sources_hint">当前声景层暂无音源，点击下方“添加音源”开始组合。</string>
-    <string name="empty_filters_hint">当前无效果器（直通输出）。可串联低通、高通、声场宽度、延迟或混响。</string>
+    <string name="empty_filters_hint">当前无效果器（直通输出）。可串联空间轨迹、声学遮蔽、微观质感与催眠律动效果器。</string>
 
-    <string name="badge_interval">随机 · %1$d 变体</string>
+    <string name="badge_interval">随机 · %1$d 素材</string>
     <string name="badge_loop">连续循环</string>
+    <string name="mode_interval_short">随机触发</string>
+    <string name="mode_loop_short">连续循环</string>
     <string name="mute_short">静音 M</string>
     <string name="solo_short">独奏 S</string>
 
@@ -76,11 +79,133 @@
     <string name="filter_highpass_name">高通滤波（去低频嗡声）</string>
     <string name="filter_highpass_desc">过滤低频浑浊共鸣，突出清脆水声与细节</string>
     <string name="filter_width_name">立体声宽度</string>
-    <string name="filter_width_desc">在 0% 单声道居中与 100% 全立体声场间平滑缩放</string>
+    <string name="filter_width_desc" formatted="false">在 0% 单声道居中与 100% 全立体声场间平滑缩放</string>
     <string name="filter_delay_name">双耳延迟（空间错位）</string>
     <string name="filter_delay_desc">独立控制左右耳毫秒级延时，产生微距空间包裹感</string>
     <string name="filter_reverb_name">空间混响</string>
     <string name="filter_reverb_desc">基于卷积脉冲响应营造柔顺腔体或空灵空间感</string>
+
+    <!-- 15 ASMR Acoustic DSP Effects -->
+    <string name="fx_dim_all">全部 (%1$d)</string>
+    <string name="fx_dim_spatial">空间轨迹 (4)</string>
+    <string name="fx_dim_occlusion">遮蔽腔体 (3)</string>
+    <string name="fx_dim_texture">微观质感 (3)</string>
+    <string name="fx_dim_rhythm">催眠律动 (5)</string>
+    <string name="fx_dim_classic">经典滤波 (5)</string>
+
+    <string name="fx_binaural_orbit_name">真实双耳绕头公转 (HRTF / Head-Shadow)</string>
+    <string name="fx_binaural_orbit_desc">联动双耳时间差 ITD、音量差 ILD 与远耳头影低通滤波，模拟贴耳绕过脑后的 3D 环绕</string>
+    <string name="fx_slot_binaural_orbit">双耳绕头</string>
+
+    <string name="fx_proximity_pull_name">俯身贴耳 · 远近呼吸推拉</string>
+    <string name="fx_proximity_pull_desc">拉近触发温暖近讲效应与极干空气感，推远叠加空气高频吸收与微弱早期反射</string>
+    <string name="fx_slot_proximity_pull">贴耳推拉</string>
+
+    <string name="fx_organic_drift_name">随机游走 · 粒子包围感</string>
+    <string name="fx_organic_drift_desc">用平滑布朗随机游走取代机械正弦拉扯，搭配多方位声像微粒子云营造萤火虫般包围感</string>
+    <string name="fx_slot_organic_drift">随机粒子</string>
+
+    <string name="fx_doppler_sweep_name">多普勒擦耳掠过</string>
+    <string name="fx_doppler_sweep_desc">在声像快速掠过耳畔瞬间联动物理多普勒音高滑落与空气扫频，强化羽毛/刷子擦耳风压感</string>
+    <string name="fx_slot_doppler_sweep">多普勒掠耳</string>
+
+    <string name="fx_occlusion_name">蒙耳 / 潜入水下 / 被窝隔音滤波</string>
+    <string name="fx_occlusion_desc">24dB/oct 陡峭平滑低通叠加 60Hz 温厚水压闷响，从敞开空气一路过渡到捂耳与深水包裹</string>
+    <string name="fx_slot_occlusion">蒙耳水下</string>
+    <string name="fx_occ_blanket">被窝</string>
+    <string name="fx_occ_earcup">捂耳</string>
+    <string name="fx_occ_underwater">深水</string>
+
+    <string name="fx_bone_conduction_name">颅内骨传导 · 封闭腔体共鸣</string>
+    <string name="fx_bone_conduction_desc">极短颅骨/耳道波导谐振叠加 200Hz 贴身厚实度，模拟掏耳或贴胸心跳的内在震动</string>
+    <string name="fx_slot_bone_conduction">骨传导腔体</string>
+
+    <string name="fx_micro_space_name">微空间环境卷积（早期反射）</string>
+    <string name="fx_micro_space_desc">极短极克制的微空间早期反射（卧室/帐篷/雨夜车厢/小浴室/木屋），保留贴耳触发干度</string>
+    <string name="fx_slot_micro_space">微空间反射</string>
+    <string name="fx_space_bedroom">深夜卧室</string>
+    <string name="fx_space_tent">帐篷内</string>
+    <string name="fx_space_car">雨夜车厢</string>
+    <string name="fx_space_bath">小浴室</string>
+    <string name="fx_space_cabin">木屋壁炉</string>
+
+    <string name="fx_parallel_comp_name">微观纹理放大 · 平行呼吸压缩</string>
+    <string name="fx_parallel_comp_desc">完整保留主干脆嫩瞬态，并联压缩托举微弱水渍、皮肤摩擦与呼吸气音，带底噪防抽吸保护</string>
+    <string name="fx_slot_parallel_comp">微观纹理</string>
+
+    <string name="fx_silky_deesser_name">丝滑齿音柔化 + 空气感雕琢</string>
+    <string name="fx_silky_deesser_desc">动态按压 4.5–8.5kHz 刺耳齿音与摩擦毛刺，同时克制雕琢 11.5kHz 私密气音空气感</string>
+    <string name="fx_slot_silky_deesser">丝滑柔焦</string>
+
+    <string name="fx_tactile_sub_name">温热低频触觉 · 胸腔震动器</string>
+    <string name="fx_tactile_sub_desc">包络跟随亚低频谐波生成与轻度电子管偶次饱和，带耳压安全限幅，让声音有体温与震感</string>
+    <string name="fx_slot_tactile_sub">温热低震</string>
+
+    <string name="fx_pingpong_echo_name">左右交替叠层耳语回声</string>
+    <string name="fx_pingpong_echo_desc">0.3–0.5s 磁带高频衰减交替回声，创造可预测的问答式安抚节律（对易分心听众极友好）</string>
+    <string name="fx_slot_pingpong_echo">交替叠层</string>
+
+    <string name="fx_granular_melt_name">粘稠慢放 + 粒子融化洗音</string>
+    <string name="fx_granular_melt_desc">四通道汉宁窗实时粒子慢放降调与融化洗音，将水流/摩擦声化作缓慢流动的梦境糖浆氛围</string>
+    <string name="fx_slot_granular_melt">粘稠融化</string>
+
+    <string name="fx_breathing_mod_name">呼吸节律联动调制器</string>
+    <string name="fx_breathing_mod_desc">非对称 4 秒吸气/6 秒呼气深呼吸潮汐 LFO，潜意识同步调制声场明暗、宽度与轻柔起伏</string>
+    <string name="fx_slot_breathing_mod">呼吸潮汐</string>
+
+    <string name="fx_binaural_beats_name">柔和双耳节拍底床</string>
+    <string name="fx_binaural_beats_desc">100–300Hz 温润低载波左右耳差频纯音（Delta/Theta/Alpha 放松波段），极轻背景不喧宾夺主</string>
+    <string name="fx_slot_binaural_beats">双耳节拍</string>
+
+    <string name="fx_whisperizer_name">声码器耳语化 (Whisperizer)</string>
+    <string name="fx_whisperizer_desc">12 频段巴克声码器将音频包络映射至立体声粉红/白噪声呼吸载波，赋予神秘气息耳语感</string>
+    <string name="fx_slot_whisperizer">声码耳语</string>
+
+    <!-- ASMR FX Knob Labels -->
+    <string name="fx_p_orbit_rate">公转频率</string>
+    <string name="fx_p_depth">深度</string>
+    <string name="fx_p_head_shadow">头影遮蔽</string>
+    <string name="fx_p_mix">混合比</string>
+    <string name="fx_p_distance">远近距离</string>
+    <string name="fx_p_warmth">温热感</string>
+    <string name="fx_p_motion_rate">推拉节律</string>
+    <string name="fx_p_motion_depth">推拉幅度</string>
+    <string name="fx_p_drift_speed">游走速度</string>
+    <string name="fx_p_spread">空间展开</string>
+    <string name="fx_p_cloud">粒子云</string>
+    <string name="fx_p_sweep_rate">掠耳频率</string>
+    <string name="fx_p_doppler">多普勒度</string>
+    <string name="fx_p_occlusion_depth">遮蔽深度</string>
+    <string name="fx_p_pressure">水压底鸣</string>
+    <string name="fx_p_cavity_size">腔体尺寸</string>
+    <string name="fx_p_resonance">颅内共鸣</string>
+    <string name="fx_p_damping">高频阻尼</string>
+    <string name="fx_p_tightness">空间紧凑</string>
+    <string name="fx_p_texture_lift">细节托举</string>
+    <string name="fx_p_parallel_mix">平行比例</string>
+    <string name="fx_p_softness">柔和膝点</string>
+    <string name="fx_p_floor_guard">底噪保护</string>
+    <string name="fx_p_silk">柔焦压制</string>
+    <string name="fx_p_sib_freq">毛刺频段</string>
+    <string name="fx_p_air">空气感</string>
+    <string name="fx_p_sub_depth">亚低震感</string>
+    <string name="fx_p_tube_warmth">胆机暖度</string>
+    <string name="fx_p_sub_freq">震动中心</string>
+    <string name="fx_p_echo_time">交替延时</string>
+    <string name="fx_p_feedback">叠层反馈</string>
+    <string name="fx_p_tape_tone">磁带暗度</string>
+    <string name="fx_p_slow_pitch">慢放音调</string>
+    <string name="fx_p_grain_ms">颗粒窗长</string>
+    <string name="fx_p_melt_wash">融化洗音</string>
+    <string name="fx_p_breath_bpm">呼吸频率</string>
+    <string name="fx_p_inhale_ratio">吸气占比</string>
+    <string name="fx_p_tone_sweep">明暗潮汐</string>
+    <string name="fx_p_carrier_hz">载波频率</string>
+    <string name="fx_p_beat_hz">节拍差频</string>
+    <string name="fx_p_bed_level">底床音量</string>
+    <string name="fx_p_whisper_mix">耳语比例</string>
+    <string name="fx_p_breath_color">气音色温</string>
+    <string name="fx_p_articulation">清晰咬字</string>
 
     <string name="sleep_timer_title">睡眠定时渐弱</string>
     <string name="sleep_timer_desc">倒计时结束前最后 30 秒平滑淡出至静音，并自动停止后台音频引擎。</string>
@@ -111,8 +236,8 @@
     <string name="lang_system">跟随系统</string>
     <string name="lang_zh">简体中文</string>
     <string name="lang_en">English</string>
-    <string name="settings_soundpack_title">音源包状态（解耦可扩展）</string>
-    <string name="settings_soundpack_info">%1$s · v%2$s\n共 %3$d 类声源 / %4$d 个 Ogg 资产（%5$s）</string>
+    <string name="settings_soundpack_title">音源文件夹与素材库状态</string>
+    <string name="settings_soundpack_info">%1$s · v%2$s\n共 %3$d 个音源文件夹 / %4$d 个音频素材（%5$s）</string>
     <string name="settings_engine_stats">音频内核：%1$s · %2$d Hz · 活跃复音 %3$d · XRuns %4$d</string>
 
     <string name="touch_lock_active_title">防误触已锁定</string>
@@ -121,33 +246,69 @@
 
     <string name="edit_value_title">精确输入 · %1$s</string>
     <string name="edit_value_range">允许范围：%1$s ~ %2$s</string>
+    <string name="edit_db_unbounded_title">自定义输出增益 · %1$s</string>
+    <string name="edit_db_unbounded_hint">无上限/无下限自由填写 dB 数值（正数增益，负数衰减，支持小数；输出端内置防削波柔限幅）</string>
+    <string name="edit_db_tap_hint">点击数字自定义增益 dB</string>
     <string name="deleted_item_msg">已移除 %1$s</string>
     <string name="service_connecting">正在初始化离线 Oboe 音频引擎…</string>
     <string name="service_decoding_progress">正在解码离线音频 (%1$d / %2$d)…</string>
 
-    <string name="variants_title">变体选择与试听 · %1$s</string>
-    <string name="variants_button">选择变体 (%1$d/%2$d)</string>
-    <string name="variants_loop_current">循环变体：%1$s</string>
-    <string name="variants_search_hint">搜索变体文件名或麦克风标签…</string>
+    <!-- Materials & Folders Terminology (变体 -> 素材, 音源 = 文件夹) -->
+    <string name="variants_title">素材管理与试听 · %1$s</string>
+    <string name="variants_button">素材 (%1$d/%2$d)</string>
+    <string name="variants_loop_current">当前素材：%1$s</string>
+    <string name="variants_search_hint">搜索素材名或麦克风标签…</string>
     <string name="variants_group_all">全部标签</string>
     <string name="variants_select_all">全选当前</string>
     <string name="variants_keep_one">仅留首条</string>
-    <string name="variants_selected_summary_interval">已启用 %1$d / %2$d 个随机触发变体（至少保留 1 个）</string>
-    <string name="variants_selected_summary_loop">当前单选 1 个无缝循环变体（共 %1$d 个可选）</string>
+    <string name="variants_selected_summary_interval">已启用素材 %1$d / %2$d（至少保留 1 个）</string>
+    <string name="variants_selected_summary_loop">已启用素材 %1$d / %2$d</string>
     <string name="variants_audition_play">试听</string>
     <string name="variants_audition_stop">停止试听</string>
-    <string name="variants_empty_match">没有匹配的变体，请调整筛选条件。</string>
-    <string name="sounds_search_hint">搜索音源（如：打嗝、腹鸣、吞咽、Squish…）</string>
+    <string name="variants_empty_match">没有匹配的素材或音源文件夹，请调整筛选条件。</string>
+
+    <string name="pad_active_materials">已启用素材 %1$d/%2$d</string>
+    <string name="materials_title">素材管理与试听 · %1$s</string>
+    <string name="materials_button">已启用素材 %1$d/%2$d</string>
+    <string name="materials_search_hint">搜索素材名称、来源或标签…</string>
+    <string name="materials_group_all">全部标签</string>
+    <string name="materials_select_all">全选当前</string>
+    <string name="materials_keep_one">仅留首条</string>
+    <string name="materials_selected_summary">已启用素材 %1$d / %2$d（勾选控制本轨道播放池，支持重命名与增删链接）</string>
+    <string name="materials_audition_play">试听</string>
+    <string name="materials_audition_stop">停止试听</string>
+    <string name="materials_empty_match">暂无匹配素材或文件夹，请调整筛选或点击上方添加。</string>
+    <string name="material_rename_action">重命名素材</string>
+    <string name="material_tag_local">本地导入</string>
+
+    <string name="folder_create_title">新建音源文件夹</string>
+    <string name="folder_create_short">新建文件夹</string>
+    <string name="folder_name_hint">输入音源文件夹名称（无限新建）</string>
+    <string name="folder_default_mode_label">默认播放模式（挂载后可随时切换）</string>
+    <string name="folder_choose_category">所属声学分类</string>
+    <string name="folder_rename_action">重命名音源文件夹</string>
+    <string name="folder_contents_summary">包含 %1$d 个链接素材 · 分类：%2$s</string>
+    <string name="folder_materials_count">%1$d 素材</string>
+    <string name="folder_manage_materials">素材 (%1$d)</string>
+    <string name="folder_link_materials">链接已有素材</string>
+    <string name="folder_link_dialog_title">链接素材到「%1$s」</string>
+    <string name="folder_link_selected_hint">已勾选 %1$d 个素材（链接不重复占用存储空间）</string>
+    <string name="folder_link_confirm">链接 (%1$d)</string>
+    <string name="folder_unlink_material">从文件夹移除链接</string>
+    <string name="folder_import_audio">导入本地素材</string>
+    <string name="folder_import_success">已导入 %1$d 个本地音频素材</string>
+
+    <string name="sounds_search_hint">搜索音源文件夹或素材（心跳、呼吸、腹鸣、吞咽、水声…）</string>
     <string name="sounds_filter_all">全部 (%1$d)</string>
-    <string name="sounds_filter_dissolve">Dissolve 原版</string>
-    <string name="sounds_filter_vsp2020">2020 VSP</string>
-    <string name="sounds_filter_vsp2024">2024–26 &amp; VRC</string>
+    <string name="sounds_filter_dissolve">经典原版</string>
+    <string name="sounds_filter_vsp2020">2020 精选</string>
+    <string name="sounds_filter_vsp2024">2024–26 收录</string>
     <string name="sounds_filter_interval">随机触发</string>
     <string name="sounds_filter_looping">连续循环</string>
-    <string name="sounds_meta_interval">随机 %1$d 变体 · %2$s</string>
-    <string name="sounds_meta_loop">循环 %1$d 变体 · %2$s</string>
+    <string name="sounds_meta_interval">随机触发 · %1$d 个素材 · %2$s</string>
+    <string name="sounds_meta_loop">连续循环 · %1$d 个素材 · %2$s</string>
 
-    <!-- Studio Console v2 Strings -->
+    <!-- Studio Console Strings -->
     <string name="studio_brand_title">溶响 ASMR 3D</string>
     <string name="studio_engine_pill_online">引擎在线 (%1$d 复音)</string>
     <string name="studio_engine_pill_online_compact">%1$d 复音</string>
@@ -165,14 +326,14 @@
     <string name="channel_right_header">右声道 / R 输出</string>
     <string name="stereo_lock_on">双声道锁定</string>
     <string name="stereo_lock_off">双耳独立</string>
-    <string name="channel_trim_dec">左/右衰减 1dB</string>
-    <string name="channel_trim_inc">左/右增益 1dB</string>
+    <string name="channel_trim_dec">输出衰减 1dB</string>
+    <string name="channel_trim_inc">输出增益 1dB</string>
     <string name="channel_trim_reset">归零 0dB</string>
     <string name="stereo_meters_compact">L/R 实时声压监测 · %1$s</string>
 
-    <string name="spatial_rack_header">3D 空间混响与滤波机架 (Spatial DSP)</string>
-    <string name="spatial_rack_empty">当前声景层直通无效果器 · 点击添加空间混响或滤波</string>
-    <string name="spatial_quick_add_reverb">一键挂载 3D 空间混响</string>
+    <string name="spatial_rack_header">3D 空间混响与 ASMR 效果器机架</string>
+    <string name="spatial_rack_empty">当前声景层直通无效果器 · 可挂载 15 款专业 ASMR 效果器与空间混响</string>
+    <string name="spatial_quick_add_reverb">一键挂载空间混响</string>
     <string name="knob_reverb_time">混响大小</string>
     <string name="knob_reverb_time_sub">(Room Size)</string>
     <string name="knob_reverb_decay">衰减</string>
@@ -196,35 +357,81 @@
     <string name="filter_slot_delay">双耳延迟</string>
 
     <string name="source_editor_header">音源细控区 (Selected Source Editor)</string>
-    <string name="source_editor_empty">请从下方波形矩阵点选一条音轨，或点击「+ 添加音源」挂载新轨道</string>
+    <string name="source_editor_empty">请从下方音源矩阵点选一条音轨，或点击「+ 添加音源」挂载新轨道</string>
     <string name="source_fader_volume">音轨增益</string>
     <string name="source_fader_layer">声景总线</string>
     <string name="knob_interval_title">触发间隔</string>
-    <string name="knob_interval_sub">(Interval)</string>
+    <string name="knob_interval_sub">(随机触发)</string>
+    <string name="knob_interval_drift_sub">(循环游走)</string>
     <string name="knob_pitch_min_title">音调下限</string>
     <string name="knob_pitch_max_title">音调上限</string>
-    <string name="knob_pitch_loop_title">循环变速 / 音调</string>
+    <string name="knob_pitch_loop_title">循环变速/音调</string>
     <string name="binaural_pan_header">左右声像 (Pan Range)</string>
     <string name="binaural_pan_center_label">3D 声场范围</string>
     <string name="binaural_pan_center_sub">(Binaural Arc)</string>
     <string name="binaural_loop_fixed">立体声原位循环</string>
     <string name="btn_solo_bilingual">独奏\nSolo</string>
     <string name="btn_mute_bilingual">静音\nMute</string>
-    <string name="btn_audition_clip">单次试听样本</string>
+    <string name="btn_audition_clip">单次试听素材</string>
     <string name="preset_meta_summary">%1$s · %2$d 声景层 · %3$d 音轨</string>
 
+    <!-- Improved Acoustic Categories -->
     <string name="matrix_source_origin">声景层 ▸</string>
     <string name="cat_active_tracks">当前挂载 (%1$d)</string>
     <string name="cat_all_sets">全部音源 (%1$d)</string>
-    <string name="cat_core_sets">经典原版 (%1$d)</string>
-    <string name="cat_stomach_sets">咕噜腹鸣 (%1$d)</string>
-    <string name="cat_liquid_sets">吞咽水声 (%1$d)</string>
+    <string name="cat_body_rhythm">心跳呼吸 (%1$d)</string>
+    <string name="cat_stomach_sets">腹鸣肠涌 (%1$d)</string>
+    <string name="cat_throat_swallow">喉间吞咽 (%1$d)</string>
+    <string name="cat_water_liquid">液态水声 (%1$d)</string>
     <string name="cat_squish_sets">湿滑揉压 (%1$d)</string>
     <string name="cat_burp_sets">饱嗝排气 (%1$d)</string>
-    <string name="cat_loop_sets">呼吸底噪 (%1$d)</string>
+    <string name="cat_custom_folders">自定义 (%1$d)</string>
     <string name="cat_favorites">★ 我的收藏 (%1$d)</string>
-    <string name="favorite_toggle_desc">收藏或取消收藏该音源</string>
+    <string name="favorite_toggle_desc">收藏或取消收藏该音源文件夹</string>
     <string name="pad_mount_to_layer">挂载到当前声景</string>
+
+    <!-- Long-press Batch Operations -->
+    <string name="batch_selected_count">已选 %1$d 项</string>
+    <string name="batch_select_all">全选</string>
+    <string name="batch_deselect_all">取消全选</string>
+    <string name="batch_enable">开启</string>
+    <string name="batch_pause">暂停</string>
+    <string name="batch_favorite">收藏</string>
+    <string name="batch_unfavorite">取消收藏</string>
+    <string name="batch_remove">移除</string>
+    <string name="batch_mount">批量挂载</string>
+    <string name="batch_exit">退出批量选择</string>
+
+    <!-- Customizable Randomizer -->
+    <string name="randomizer_title">随机生成声景与预设（客制化）</string>
+    <string name="randomizer_open_short">随机生成</string>
+    <string name="randomizer_archetypes_label">一键风格范围模板</string>
+    <string name="randomizer_style_sleep">深夜被窝助眠</string>
+    <string name="randomizer_style_intimate">近耳 3D 环绕</string>
+    <string name="randomizer_style_liquid">深腔液态沉浸</string>
+    <string name="randomizer_style_dreamy">梦境粘稠慢融</string>
+    <string name="randomizer_section_sources">一、声景与音源抽取范围</string>
+    <string name="randomizer_keep_existing">保留当前音源（仅随机细控与效果器）</string>
+    <string name="randomizer_source_count">每层音源数量</string>
+    <string name="randomizer_layer_count">预设声景层数</string>
+    <string name="randomizer_favorites_only">仅从已收藏音源中抽取</string>
+    <string name="randomizer_playback_mode">随机混合「触发 / 循环」模式</string>
+    <string name="randomizer_allowed_categories">参与随机的音源分类</string>
+    <string name="randomizer_material_subset">随机勾选每个音源的启用素材子集</string>
+    <string name="randomizer_material_ratio">素材启用比例范围</string>
+    <string name="randomizer_section_fine_controls">二、音源细控随机项与范围</string>
+    <string name="randomizer_pitch_bounds">音调上下限范围</string>
+    <string name="randomizer_section_fx">三、效果器链随机项与范围</string>
+    <string name="randomizer_enable_fx">随机生成效果器链</string>
+    <string name="randomizer_fx_count">效果器数量范围</string>
+    <string name="randomizer_fx_intensity">效果器强度 / 湿声比范围</string>
+    <string name="randomizer_fx_cutoff">滤波器截止频率范围</string>
+    <string name="randomizer_fx_reverb_time">混响时长范围</string>
+    <string name="randomizer_fx_pool">允许抽取的效果器池（已选 %1$d 款）</string>
+    <string name="randomizer_btn_soundscape">随机生成声景</string>
+    <string name="randomizer_btn_save_preset">随机生成并存预设</string>
+    <string name="randomizer_applied_soundscape">已按客制化范围随机生成声景</string>
+    <string name="randomizer_saved_preset">已随机生成并保存预设：%1$s</string>
 
     <string name="dock_master_volume">主音量</string>
     <string name="dock_sleep_off">睡眠定时 (未开启)</string>
@@ -239,6 +446,6 @@
     <string name="orient_auto">自动响应横竖屏</string>
     <string name="orient_landscape">强制横屏全景台</string>
     <string name="orient_portrait">强制竖屏单手台</string>
-    <string name="settings_pillow_balance_title">侧睡双耳独立微调 (Pillow Trim)</string>
-    <string name="settings_pillow_balance_desc">解锁双声道后可单独衰减贴枕侧耳朵音量，不影响预设导出参数</string>
+    <string name="settings_pillow_balance_title">左右声道输出增益自定义 (L/R Gain)</string>
+    <string name="settings_pillow_balance_desc">点击任意 dB 数值可无限制自由填写增益或衰减，不影响预设导出参数</string>
 </resources>

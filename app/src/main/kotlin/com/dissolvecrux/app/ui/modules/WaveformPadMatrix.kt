@@ -1,8 +1,11 @@
 package com.dissolvecrux.app.ui.modules
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,28 +20,41 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.FilterList
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
-import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -65,8 +81,10 @@ import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
 
 /**
- * Row 3 Waveform Pad Matrix ("波形来源" + Category Filter Bar + Multi-Column Glowing Pad Grid).
- * Supports both managing mounted tracks in the active soundscape and quick-mounting from acoustic categories.
+ * Row 3 Waveform Pad Matrix ("混响空间音源块矩阵"):
+ * - Displays "已启用素材 xx/xx" on every mounted source pad
+ * - Human-friendly acoustic folder category filter bar
+ * - Long-press multi-select batch operations (Enable / Pause / Remove / Favorite / Batch Mount)
  */
 @Composable
 fun WaveformPadMatrix(
@@ -83,7 +101,11 @@ fun WaveformPadMatrix(
     onOpenLayerDrawer: () -> Unit,
     onSelectTrack: (String) -> Unit,
     onToggleTrackActive: (SourceTrackState) -> Unit,
-    onOpenTrackVariants: (SourceTrackState) -> Unit,
+    onOpenTrackMaterials: (SourceTrackState) -> Unit,
+    onBatchSetTracksActive: (Set<String>, Boolean) -> Unit,
+    onBatchRemoveTracks: (Set<String>) -> Unit,
+    onBatchSetFavorites: (Set<String>, Boolean) -> Unit,
+    onBatchMountSoundSets: (List<SoundSetDefinition>) -> Unit,
     onMountSoundSet: (SoundSetDefinition) -> Unit,
     onPreviewClip: (AudioClipSpec) -> Unit,
     onToggleFavorite: (String) -> Unit,
@@ -93,6 +115,20 @@ fun WaveformPadMatrix(
     val context = LocalAppContext.current
     val isZh = context.isChineseLocale()
     val palette = StudioTheme.colors
+    val haptics = LocalHapticFeedback.current
+
+    var batchTrackIds by remember(soundscape.id, selectedCategory) { mutableStateOf<Set<String>>(emptySet()) }
+    var batchFolderIds by remember(selectedCategory) { mutableStateOf<Set<String>>(emptySet()) }
+    val inTrackBatchMode = selectedCategory == StudioSoundCategory.ACTIVE_SCENE && batchTrackIds.isNotEmpty()
+    val inFolderBatchMode = selectedCategory != StudioSoundCategory.ACTIVE_SCENE && batchFolderIds.isNotEmpty()
+
+    // Prune stale selected track IDs if tracks are removed
+    LaunchedEffect(soundscape.sources) {
+        if (batchTrackIds.isNotEmpty()) {
+            val valid = soundscape.sources.map { it.id }.toSet()
+            batchTrackIds = batchTrackIds.intersect(valid)
+        }
+    }
 
     val selectedTrackId = soundscape.resolvedSelectedSource()?.id
     val layerDisplayName = displaySoundscapeTitle(
@@ -111,7 +147,6 @@ fun WaveformPadMatrix(
         }
     }
 
-    // Lazily warm up real Ogg waveform silhouettes for currently visible tracks/library sets
     val visibleSetIds = remember(soundscape.sources, filteredLibrarySets) {
         if (selectedCategory == StudioSoundCategory.ACTIVE_SCENE) {
             soundscape.sources.mapNotNull { soundSetById[it.soundSetId] }.distinctBy { it.id }
@@ -132,13 +167,186 @@ fun WaveformPadMatrix(
             .padding(horizontal = 10.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        // Batch Operations Bar (appears when user long-presses any source pad)
+        if (inTrackBatchMode) {
+            val selectedTracks = soundscape.sources.filter { it.id in batchTrackIds }
+            val selectedSetIds = selectedTracks.map { it.soundSetId }.toSet()
+            val allFav = selectedSetIds.isNotEmpty() && selectedSetIds.all { it in favoriteSoundSetIds }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.goldContainer.copy(alpha = 0.85f))
+                    .border(1.dp, palette.goldPrimary, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = tr(R.string.batch_selected_count, batchTrackIds.size),
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = palette.goldBright,
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BatchActionPill(
+                        icon = Icons.Rounded.DoneAll,
+                        label = tr(
+                            if (batchTrackIds.size == soundscape.sources.size) R.string.batch_deselect_all else R.string.batch_select_all,
+                        ),
+                        tint = palette.goldBright,
+                        onClick = {
+                            batchTrackIds = if (batchTrackIds.size == soundscape.sources.size) {
+                                emptySet()
+                            } else {
+                                soundscape.sources.map { it.id }.toSet()
+                            }
+                        },
+                    )
+                    BatchActionPill(
+                        icon = Icons.Rounded.PlayArrow,
+                        label = tr(R.string.batch_enable),
+                        tint = palette.cyanSpatial,
+                        onClick = {
+                            onBatchSetTracksActive(batchTrackIds, true)
+                            batchTrackIds = emptySet()
+                        },
+                    )
+                    BatchActionPill(
+                        icon = Icons.Rounded.Pause,
+                        label = tr(R.string.batch_pause),
+                        tint = palette.goldPrimary,
+                        onClick = {
+                            onBatchSetTracksActive(batchTrackIds, false)
+                            batchTrackIds = emptySet()
+                        },
+                    )
+                    BatchActionPill(
+                        icon = if (allFav) Icons.Rounded.StarOutline else Icons.Rounded.Star,
+                        label = tr(if (allFav) R.string.batch_unfavorite else R.string.batch_favorite),
+                        tint = palette.goldBright,
+                        onClick = {
+                            onBatchSetFavorites(selectedSetIds, !allFav)
+                            batchTrackIds = emptySet()
+                        },
+                    )
+                    BatchActionPill(
+                        icon = Icons.Rounded.DeleteOutline,
+                        label = tr(R.string.batch_remove),
+                        tint = palette.coralRight,
+                        onClick = {
+                            onBatchRemoveTracks(batchTrackIds)
+                            batchTrackIds = emptySet()
+                        },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.surfaceCard)
+                        .clickable { batchTrackIds = emptySet() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = tr(R.string.batch_exit),
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        } else if (inFolderBatchMode) {
+            val allFav = batchFolderIds.all { it in favoriteSoundSetIds }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(palette.goldContainer.copy(alpha = 0.85f))
+                    .border(1.dp, palette.goldPrimary, RoundedCornerShape(9.dp))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = tr(R.string.batch_selected_count, batchFolderIds.size),
+                    style = MaterialTheme.typography.labelMedium.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = palette.goldBright,
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    BatchActionPill(
+                        icon = Icons.Rounded.DoneAll,
+                        label = tr(
+                            if (batchFolderIds.size == filteredLibrarySets.size) R.string.batch_deselect_all else R.string.batch_select_all,
+                        ),
+                        tint = palette.goldBright,
+                        onClick = {
+                            batchFolderIds = if (batchFolderIds.size == filteredLibrarySets.size) {
+                                emptySet()
+                            } else {
+                                filteredLibrarySets.map { it.id }.toSet()
+                            }
+                        },
+                    )
+                    BatchActionPill(
+                        icon = Icons.Rounded.Add,
+                        label = tr(R.string.batch_mount),
+                        tint = palette.cyanSpatial,
+                        onClick = {
+                            val sets = filteredLibrarySets.filter { it.id in batchFolderIds }
+                            onBatchMountSoundSets(sets)
+                            batchFolderIds = emptySet()
+                        },
+                    )
+                    BatchActionPill(
+                        icon = if (allFav) Icons.Rounded.StarOutline else Icons.Rounded.Star,
+                        label = tr(if (allFav) R.string.batch_unfavorite else R.string.batch_favorite),
+                        tint = palette.goldBright,
+                        onClick = {
+                            onBatchSetFavorites(batchFolderIds, !allFav)
+                            batchFolderIds = emptySet()
+                        },
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .size(28.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.surfaceCard)
+                        .clickable { batchFolderIds = emptySet() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = tr(R.string.batch_exit),
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+        }
+
         // Category & Layer Filter Strip
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            // Leftmost Layer Selector Pill ("声景层 ▸")
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))
@@ -166,32 +374,35 @@ fun WaveformPadMatrix(
                 )
             }
 
-            // Scrollable Acoustic Category Pills
             val categoryPills = listOf(
                 StudioSoundCategory.ACTIVE_SCENE to tr(R.string.cat_active_tracks, soundscape.sources.size),
-                StudioSoundCategory.CORE_ORIGINAL to tr(
-                    R.string.cat_core_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.CORE_ORIGINAL, favoriteSoundSetIds),
+                StudioSoundCategory.BODY_RHYTHM to tr(
+                    R.string.cat_body_rhythm,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.BODY_RHYTHM, favoriteSoundSetIds),
                 ),
                 StudioSoundCategory.STOMACH_GURGLE to tr(
                     R.string.cat_stomach_sets,
                     SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.STOMACH_GURGLE, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.LIQUID_SWALLOW to tr(
-                    R.string.cat_liquid_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.LIQUID_SWALLOW, favoriteSoundSetIds),
+                StudioSoundCategory.THROAT_SWALLOW to tr(
+                    R.string.cat_throat_swallow,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.THROAT_SWALLOW, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.SQUISH_FLESH to tr(
+                StudioSoundCategory.WATER_LIQUID to tr(
+                    R.string.cat_water_liquid,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.WATER_LIQUID, favoriteSoundSetIds),
+                ),
+                StudioSoundCategory.SQUISH_TEXTURE to tr(
                     R.string.cat_squish_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.SQUISH_FLESH, favoriteSoundSetIds),
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.SQUISH_TEXTURE, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.BURP_RELEASE to tr(
+                StudioSoundCategory.GAS_RELEASE to tr(
                     R.string.cat_burp_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.BURP_RELEASE, favoriteSoundSetIds),
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.GAS_RELEASE, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.PULSE_LOOP to tr(
-                    R.string.cat_loop_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.PULSE_LOOP, favoriteSoundSetIds),
+                StudioSoundCategory.CUSTOM_FOLDERS to tr(
+                    R.string.cat_custom_folders,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.CUSTOM_FOLDERS, favoriteSoundSetIds),
                 ),
                 StudioSoundCategory.FAVORITES to tr(R.string.cat_favorites, favoriteSoundSetIds.size),
             )
@@ -227,7 +438,6 @@ fun WaveformPadMatrix(
                 }
             }
 
-            // Right Filter / Full Library Button
             Box(
                 modifier = Modifier
                     .size(32.dp)
@@ -250,7 +460,6 @@ fun WaveformPadMatrix(
         val safeCols = columns.coerceIn(2, 4)
         if (selectedCategory == StudioSoundCategory.ACTIVE_SCENE) {
             val mounted = soundscape.sources
-            // Build rows including a trailing "+ Add Sound" pad
             val totalCells = mounted.size + 1
             val rowCount = (totalCells + safeCols - 1) / safeCols
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -267,15 +476,34 @@ fun WaveformPadMatrix(
                                     key(track.id) {
                                         val setDef = soundSetById[track.soundSetId]
                                         val effMuted = effectiveMutes.sourceMuted[track.id] == true
+                                        val isBatchChecked = track.id in batchTrackIds
+                                        val isStarred = track.soundSetId in favoriteSoundSetIds
                                         MountedSourcePadCard(
                                             track = track,
                                             soundSet = setDef,
                                             selected = track.id == selectedTrackId,
                                             effectivelyMuted = effMuted,
+                                            isFavorite = isStarred,
+                                            inBatchMode = inTrackBatchMode,
+                                            batchChecked = isBatchChecked,
                                             envelopeRevision = envelopeRevision,
-                                            onSelect = { onSelectTrack(track.id) },
+                                            onSelect = {
+                                                if (inTrackBatchMode) {
+                                                    batchTrackIds = if (isBatchChecked) {
+                                                        batchTrackIds - track.id
+                                                    } else {
+                                                        batchTrackIds + track.id
+                                                    }
+                                                } else {
+                                                    onSelectTrack(track.id)
+                                                }
+                                            },
+                                            onLongPress = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                batchTrackIds = batchTrackIds + track.id
+                                            },
                                             onToggleActive = { onToggleTrackActive(track) },
-                                            onOpenVariants = { onOpenTrackVariants(track) },
+                                            onOpenMaterials = { onOpenTrackMaterials(track) },
                                             modifier = Modifier.weight(1f),
                                         )
                                     }
@@ -303,7 +531,7 @@ fun WaveformPadMatrix(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = tr(R.string.variants_empty_match),
+                        text = tr(R.string.materials_empty_match),
                         style = MaterialTheme.typography.bodySmall,
                         color = palette.textSecondary,
                     )
@@ -318,15 +546,30 @@ fun WaveformPadMatrix(
                         ) {
                             rowSets.forEach { setDef ->
                                 key(setDef.id) {
+                                    val isChecked = setDef.id in batchFolderIds
                                     LibraryQuickMountPadCard(
                                         soundSet = setDef,
                                         isFavorite = setDef.id in favoriteSoundSetIds,
                                         mountedCount = soundscape.sources.count { it.soundSetId == setDef.id },
+                                        inBatchMode = inFolderBatchMode,
+                                        batchChecked = isChecked,
                                         envelopeRevision = envelopeRevision,
-                                        onMount = { onMountSoundSet(setDef) },
-                                        onAudition = {
-                                            setDef.clips.firstOrNull()?.let(onPreviewClip)
+                                        onMount = {
+                                            if (inFolderBatchMode) {
+                                                batchFolderIds = if (isChecked) {
+                                                    batchFolderIds - setDef.id
+                                                } else {
+                                                    batchFolderIds + setDef.id
+                                                }
+                                            } else {
+                                                onMountSoundSet(setDef)
+                                            }
                                         },
+                                        onLongPress = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            batchFolderIds = batchFolderIds + setDef.id
+                                        },
+                                        onAudition = { setDef.clips.firstOrNull()?.let(onPreviewClip) },
                                         onToggleFavorite = { onToggleFavorite(setDef.id) },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -346,34 +589,80 @@ fun WaveformPadMatrix(
 }
 
 @Composable
+private fun BatchActionPill(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    val palette = StudioTheme.colors
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(palette.surfaceCard)
+            .border(0.75.dp, tint.copy(alpha = 0.55f), RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(13.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = palette.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
 private fun MountedSourcePadCard(
     track: SourceTrackState,
     soundSet: SoundSetDefinition?,
     selected: Boolean,
     effectivelyMuted: Boolean,
+    isFavorite: Boolean,
+    inBatchMode: Boolean,
+    batchChecked: Boolean,
     envelopeRevision: Int,
     onSelect: () -> Unit,
+    onLongPress: () -> Unit,
     onToggleActive: () -> Unit,
-    onOpenVariants: () -> Unit,
+    onOpenMaterials: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isZh = LocalAppContext.current.isChineseLocale()
     val palette = StudioTheme.colors
     val audible = track.active && !effectivelyMuted
-    val badgeTag = SoundCategoryCatalog.cornerBadgeTag(soundSet, isIntervalFallback = track.isInterval)
+    val badgeTag = if (track.isInterval) "RND" else "LOOP"
     val title = SoundCategoryCatalog.compactDisplayName(soundSet, track.name, isZh)
     val envelopeBars = remember(track.soundSetId, track.isInterval, envelopeRevision) {
         WaveformEnvelopeCache.getEnvelope(track.soundSetId, isLooping = !track.isInterval)
     }
+    val totalClips = soundSet?.clips?.size ?: 0
+    val activeCount = remember(track.selectedClipKeys, track.isInterval, soundSet) {
+        track.resolveActiveClipKeys(soundSet).size.coerceAtMost(totalClips)
+    }
 
     Box(
         modifier = modifier
-            .heightIn(min = 78.dp)
-            .studioPadSurface(selected = selected, audible = audible, cornerRadius = 10.dp)
-            .clickable(onClick = onSelect)
-            .alpha(if (audible || selected) 1f else 0.62f),
+            .heightIn(min = 90.dp)
+            .studioPadSurface(selected = selected || batchChecked, audible = audible, cornerRadius = 10.dp)
+            .then(
+                if (batchChecked) Modifier.border(1.5.dp, palette.cyanSpatial, RoundedCornerShape(10.dp))
+                else Modifier,
+            )
+            .combinedClickable(
+                onClick = onSelect,
+                onLongClick = onLongPress,
+            )
+            .alpha(if (audible || selected || batchChecked) 1f else 0.64f),
     ) {
-        // Corner ribbon badge (RND / LOOP / VSP)
+        // Top-Start Corner Ribbon (RND / LOOP)
         Box(
             modifier = Modifier
                 .align(Alignment.TopStart)
@@ -390,14 +679,47 @@ private fun MountedSourcePadCard(
             )
         }
 
+        // Top-End Batch Checkbox or Active Materials Pill ("已启用素材 xx/xx")
+        if (inBatchMode) {
+            Icon(
+                imageVector = if (batchChecked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (batchChecked) palette.cyanSpatial else palette.textMuted,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 6.dp)
+                    .size(16.dp),
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 3.dp, end = 5.dp)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(palette.bgCanvas.copy(alpha = 0.85f))
+                    .border(0.75.dp, palette.goldPrimary.copy(alpha = 0.45f), RoundedCornerShape(5.dp))
+                    .clickable(onClick = onOpenMaterials)
+                    .padding(horizontal = 5.dp, vertical = 1.dp),
+            ) {
+                Text(
+                    text = tr(R.string.pad_active_materials, activeCount, totalClips),
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.goldBright,
+                    maxLines = 1,
+                )
+            }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 7.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 21.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            // Left Pulse Emblem + Quick Active/Variant Mini Buttons
+            // Left Pulse Emblem + Quick Active / Materials Mini Buttons
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -410,7 +732,7 @@ private fun MountedSourcePadCard(
                         audible -> palette.textSecondary
                         else -> palette.textMuted
                     },
-                    modifier = Modifier.size(22.dp),
+                    modifier = Modifier.size(20.dp),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Box(
@@ -433,20 +755,20 @@ private fun MountedSourcePadCard(
                             .size(24.dp)
                             .clip(RoundedCornerShape(5.dp))
                             .background(palette.bgCanvas)
-                            .clickable(onClick = onOpenVariants),
+                            .clickable(onClick = onOpenMaterials),
                         contentAlignment = Alignment.Center,
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Visibility,
-                            contentDescription = tr(R.string.variants_title, title),
-                            tint = palette.goldPrimary.copy(alpha = 0.85f),
+                            imageVector = Icons.Rounded.FolderOpen,
+                            contentDescription = tr(R.string.materials_title, title),
+                            tint = palette.goldPrimary.copy(alpha = 0.88f),
                             modifier = Modifier.size(13.dp),
                         )
                     }
                 }
             }
 
-            // Right Title + Status LED + Waveform Silhouette
+            // Right Title + Star + Status LED + Waveform Silhouette
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -465,8 +787,17 @@ private fun MountedSourcePadCard(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    Spacer(Modifier.width(4.dp))
-                    // Status LED indicator (Cyan = audible, Gold = solo, Coral = muted, Gray = off)
+                    if (isFavorite) {
+                        Icon(
+                            imageVector = Icons.Rounded.Star,
+                            contentDescription = null,
+                            tint = palette.goldBright,
+                            modifier = Modifier
+                                .padding(horizontal = 2.dp)
+                                .size(11.dp),
+                        )
+                    }
+                    Spacer(Modifier.width(2.dp))
                     Box(
                         modifier = Modifier
                             .size(6.dp)
@@ -495,13 +826,17 @@ private fun MountedSourcePadCard(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LibraryQuickMountPadCard(
     soundSet: SoundSetDefinition,
     isFavorite: Boolean,
     mountedCount: Int,
+    inBatchMode: Boolean,
+    batchChecked: Boolean,
     envelopeRevision: Int,
     onMount: () -> Unit,
+    onLongPress: () -> Unit,
     onAudition: () -> Unit,
     onToggleFavorite: () -> Unit,
     modifier: Modifier = Modifier,
@@ -516,9 +851,16 @@ private fun LibraryQuickMountPadCard(
 
     Box(
         modifier = modifier
-            .heightIn(min = 78.dp)
-            .studioPadSurface(selected = mountedCount > 0, audible = true, cornerRadius = 10.dp)
-            .clickable(onClick = onMount),
+            .heightIn(min = 84.dp)
+            .studioPadSurface(selected = mountedCount > 0 || batchChecked, audible = true, cornerRadius = 10.dp)
+            .then(
+                if (batchChecked) Modifier.border(1.5.dp, palette.cyanSpatial, RoundedCornerShape(10.dp))
+                else Modifier,
+            )
+            .combinedClickable(
+                onClick = onMount,
+                onLongClick = onLongPress,
+            ),
     ) {
         Box(
             modifier = Modifier
@@ -536,10 +878,32 @@ private fun LibraryQuickMountPadCard(
             )
         }
 
+        if (inBatchMode) {
+            Icon(
+                imageVector = if (batchChecked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                contentDescription = null,
+                tint = if (batchChecked) palette.cyanSpatial else palette.textMuted,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 6.dp)
+                    .size(16.dp),
+            )
+        } else {
+            Text(
+                text = tr(R.string.folder_materials_count, soundSet.clips.size),
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                fontSize = 8.5.sp,
+                color = palette.textSecondary,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 4.dp, end = 6.dp),
+            )
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 8.dp, end = 8.dp, top = 16.dp, bottom = 7.dp),
+                .padding(start = 8.dp, end = 8.dp, top = 19.dp, bottom = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -573,7 +937,7 @@ private fun LibraryQuickMountPadCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PlayArrow,
-                            contentDescription = tr(R.string.variants_audition_play),
+                            contentDescription = tr(R.string.materials_audition_play),
                             tint = palette.cyanSpatial,
                             modifier = Modifier.size(14.dp),
                         )
@@ -630,7 +994,7 @@ private fun AddSourcePadTile(
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
-            .heightIn(min = 78.dp)
+            .heightIn(min = 90.dp)
             .clip(shape)
             .background(palette.surfaceRack)
             .border(1.dp, palette.borderHairline, shape)

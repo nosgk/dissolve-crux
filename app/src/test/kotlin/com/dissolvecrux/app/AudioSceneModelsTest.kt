@@ -6,10 +6,18 @@ import com.dissolvecrux.app.audio.SceneMixCalculator
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.audio.WebPermalinkCodec
+import com.dissolvecrux.app.data.PresetShareCodec
+import com.dissolvecrux.app.data.RandomizerConfig
 import com.dissolvecrux.app.data.SoundCategoryCatalog
+import com.dissolvecrux.app.data.SoundLibraryMerger
 import com.dissolvecrux.app.data.SoundPackCodec
+import com.dissolvecrux.app.data.SoundSourceType
+import com.dissolvecrux.app.data.SoundscapeRandomizer
 import com.dissolvecrux.app.data.StudioSoundCategory
+import com.dissolvecrux.app.data.UserLibraryState
+import com.dissolvecrux.app.data.UserSoundFolder
 import com.dissolvecrux.app.data.WaveformEnvelopeCache
+import kotlin.random.Random
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -128,8 +136,9 @@ class AudioSceneModelsTest {
         assertEquals(listOf(loopSet.clips.first().key), defaultLoop.resolveActiveClipKeys(loopSet))
 
         val pickedKey = loopSet.clips[4].key
-        val customLoop = defaultLoop.copy(selectedClipKeys = listOf(pickedKey, loopSet.clips[5].key))
-        assertEquals(listOf(pickedKey), customLoop.resolveActiveClipKeys(loopSet))
+        val pickedKey2 = loopSet.clips[5].key
+        val customLoop = defaultLoop.copy(selectedClipKeys = listOf(pickedKey, pickedKey2))
+        assertEquals(listOf(pickedKey, pickedKey2), customLoop.resolveActiveClipKeys(loopSet))
 
         val intervalSet = pack.soundSets.first { it.id == "VSP_Burps_X2_ISO" }
         val defaultInterval = SourceTrackState(
@@ -179,14 +188,127 @@ class AudioSceneModelsTest {
         val pack = loadPack()
         val favs = setOf("Gurgles", "Heartbeat")
         assertEquals(pack.soundSets.size, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.ALL, favs))
-        assertEquals(11, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.CORE_ORIGINAL, favs))
+        assertEquals(5, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.BODY_RHYTHM, favs))
+        assertEquals(10, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.STOMACH_GURGLE, favs))
+        assertEquals(4, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.THROAT_SWALLOW, favs))
+        assertEquals(5, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.WATER_LIQUID, favs))
+        assertEquals(6, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.SQUISH_TEXTURE, favs))
+        assertEquals(5, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.GAS_RELEASE, favs))
         assertEquals(2, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.FAVORITES, favs))
-        assertTrue(SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.STOMACH_GURGLE, favs) >= 8)
-        assertTrue(SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.PULSE_LOOP, favs) >= 6)
 
         val pcm = ShortArray(4800) { i -> ((i % 100) * 250).toShort() }
         val bars = WaveformEnvelopeCache.computeNormalizedBars(pcm, channels = 2, barCount = 48)
         assertEquals(48, bars.size)
         assertTrue(bars.all { it in 0.05f..1.0f })
+    }
+
+    @Test
+    fun userLibraryMerger_handlesCustomFoldersRenamesAndLinkedMaterials() {
+        val pack = loadPack()
+        val sampleKey1 = pack.soundSets.first { it.id == "Heartbeat" }.clips.first().key
+        val sampleKey2 = pack.soundSets.first { it.id == "Gurgles" }.clips[2].key
+
+        val overlay = UserLibraryState(
+            customFolders = listOf(
+                UserSoundFolder(
+                    id = "custom_rain_night",
+                    name = "雨夜贴耳精选",
+                    categoryId = StudioSoundCategory.CUSTOM_FOLDERS.name,
+                    sourceType = SoundSourceType.INTERVAL,
+                    linkedClipKeys = listOf(sampleKey1, sampleKey2),
+                ),
+            ),
+            folderNameOverrides = mapOf("Heartbeat" to "温柔心跳文件夹"),
+            materialNameOverrides = mapOf(sampleKey1 to "慢拍心跳素材"),
+        )
+
+        val merged = SoundLibraryMerger.merge(pack, overlay)
+        assertEquals(pack.soundSets.size + 1, merged.soundSets.size)
+
+        val customFolder = merged.soundSets.first { it.id == "custom_rain_night" }
+        assertTrue(customFolder.isUserCreated)
+        assertEquals("雨夜贴耳精选", customFolder.nameZh)
+        assertEquals(2, customFolder.clips.size)
+        assertEquals("慢拍心跳素材", customFolder.clips[0].displayTitle(true))
+
+        val renamedBuiltIn = merged.soundSets.first { it.id == "Heartbeat" }
+        assertEquals("温柔心跳文件夹", renamedBuiltIn.nameZh)
+        assertEquals("慢拍心跳素材", renamedBuiltIn.clips.first().displayTitle(true))
+    }
+
+    @Test
+    fun soundscapeRandomizer_respectsCustomRangesAndGeneratesAllAsmrFx() {
+        val pack = loadPack()
+        val cfg = RandomizerConfig(
+            layerCountMin = 2,
+            layerCountMax = 2,
+            sourceCountMin = 3,
+            sourceCountMax = 4,
+            randomizeVolume = true,
+            volumeMin = 0.40f,
+            volumeMax = 0.70f,
+            randomizeInterval = true,
+            intervalMinSec = 3.0f,
+            intervalMaxSec = 9.0f,
+            randomizePitchRange = true,
+            pitchRangeMin = 0.80f,
+            pitchRangeMax = 1.20f,
+            randomizeLoopSpeed = true,
+            loopSpeedMin = 0.75f,
+            loopSpeedMax = 1.05f,
+            randomizePanRange = true,
+            panMin = -0.60f,
+            panMax = 0.60f,
+            randomizeFilters = true,
+            filterCountMin = 3,
+            filterCountMax = 3,
+            allowedFilterTypes = setOf("BinauralOrbit", "OcclusionFilter", "BreathingModulator", "PingPongEcho"),
+        )
+        val scene = SoundscapeRandomizer.randomizePreset(
+            pack = pack,
+            favorites = emptySet(),
+            config = cfg,
+            isChinese = true,
+            rng = Random(2026),
+        )
+        assertEquals(2, scene.soundscapes.size)
+        assertTrue(scene.multiLayerMixEnabled)
+        for (sc in scene.soundscapes) {
+            assertTrue(sc.sources.size in 3..4)
+            assertEquals(3, sc.filters.size)
+            for (src in sc.sources) {
+                assertTrue(src.volume in 0.39f..0.71f)
+                assertTrue(src.intervalMinSec in 2.99f..9.01f && src.intervalMaxSec in src.intervalMinSec..9.01f)
+                assertTrue(src.pitchMin in 0.79f..1.21f && src.pitchMax in src.pitchMin..1.21f)
+                assertTrue(src.pitch in 0.74f..1.06f)
+                assertTrue(src.panMin in -0.61f..0.61f && src.panMax in src.panMin..0.61f)
+            }
+        }
+
+        // Lossless JSON export/import round-trip with all 15 new ASMR filters
+        val allAsmrFilters = listOf(
+            FilterNodeState.BinauralOrbit(),
+            FilterNodeState.ProximityPull(),
+            FilterNodeState.OrganicDrift(),
+            FilterNodeState.DopplerSweep(),
+            FilterNodeState.Occlusion(),
+            FilterNodeState.BoneConduction(),
+            FilterNodeState.MicroSpaceReverb(spaceType = 2),
+            FilterNodeState.ParallelIntimateComp(),
+            FilterNodeState.SilkyDeEsser(),
+            FilterNodeState.TactileSubBass(),
+            FilterNodeState.PingPongEcho(),
+            FilterNodeState.GranularMelt(),
+            FilterNodeState.BreathingModulator(),
+            FilterNodeState.BinauralBeats(),
+            FilterNodeState.Whisperizer(),
+        )
+        val fullScene = MixerSceneState(
+            soundscapes = listOf(SoundscapeState(id = "all_fx", name = "ASMR All FX", filters = allAsmrFilters)),
+            selectedSoundscapeId = "all_fx",
+        )
+        val exportedJson = PresetShareCodec.exportJson("ASMR Full", fullScene)
+        val imported = PresetShareCodec.importPreset(exportedJson, pack, "Fallback")
+        assertEquals(15, imported.scene.soundscapes.first().filters.size)
     }
 }

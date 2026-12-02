@@ -6,7 +6,9 @@ import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
+import com.dissolvecrux.app.data.AudioClipSpec
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.roundToInt
@@ -17,12 +19,28 @@ data class DecodedPcm(
     val channels: Int,
 )
 
+data class ProbedAudioInfo(
+    val sampleRateHz: Int,
+    val channels: Int,
+    val durationSec: Double,
+    val sizeBytes: Long,
+)
+
 /**
- * Hardware/OS-accelerated Vorbis/Ogg decoder backed by Android MediaExtractor + MediaCodec.
- * Reads uncompressed APK assets directly via AssetFileDescriptor without temporary disk writes.
+ * Hardware/OS-accelerated audio decoder backed by Android MediaExtractor + MediaCodec.
+ * Reads bundled APK assets directly via AssetFileDescriptor as well as user-imported local files.
  */
 object OggAssetDecoder {
     private const val DECODE_WAIT_US = 2_000L
+
+    fun decodeClip(context: Context, clip: AudioClipSpec): DecodedPcm {
+        val local = clip.localFilePath
+        return if (!local.isNullOrBlank()) {
+            decodeFile(local)
+        } else {
+            decodeAsset(context, clip.assetPath)
+        }
+    }
 
     fun decodeAsset(context: Context, assetPath: String): DecodedPcm {
         val extractor = MediaExtractor()
@@ -32,12 +50,53 @@ object OggAssetDecoder {
         }
     }
 
+    fun decodeFile(filePath: String): DecodedPcm {
+        val extractor = MediaExtractor()
+        extractor.setDataSource(filePath)
+        return decodeFromExtractor(extractor, filePath)
+    }
+
     fun decodeUri(context: Context, uri: Uri): DecodedPcm {
         val extractor = MediaExtractor()
         return context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
             extractor.setDataSource(pfd.fileDescriptor)
             decodeFromExtractor(extractor, uri.toString())
         } ?: error("Cannot open audio URI: $uri")
+    }
+
+    fun probeAudioFile(file: File): ProbedAudioInfo {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val trackIdx = (0 until extractor.trackCount).firstOrNull { idx ->
+                val mime = extractor.getTrackFormat(idx).getString(MediaFormat.KEY_MIME) ?: ""
+                mime.startsWith("audio/")
+            } ?: error("No audio track found in ${file.name}")
+            val fmt = extractor.getTrackFormat(trackIdx)
+            val sr = if (fmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                fmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            } else {
+                44100
+            }
+            val ch = if (fmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                fmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 2)
+            } else {
+                2
+            }
+            val durUs = if (fmt.containsKey(MediaFormat.KEY_DURATION)) {
+                fmt.getLong(MediaFormat.KEY_DURATION)
+            } else {
+                0L
+            }
+            return ProbedAudioInfo(
+                sampleRateHz = sr,
+                channels = ch,
+                durationSec = (durUs / 1_000_000.0).coerceAtLeast(0.1),
+                sizeBytes = file.length(),
+            )
+        } finally {
+            runCatching { extractor.release() }
+        }
     }
 
     private fun decodeFromExtractor(extractor: MediaExtractor, label: String): DecodedPcm {

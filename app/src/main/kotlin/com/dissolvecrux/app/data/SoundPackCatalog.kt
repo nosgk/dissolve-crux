@@ -7,8 +7,8 @@ import kotlinx.serialization.json.Json
 import java.io.InputStream
 
 /**
- * Decoupled sound pack domain model supporting both bundled APK assets
- * and future user-imported local sound packs.
+ * Decoupled sound pack domain model supporting bundled APK assets,
+ * user-renamed/reorganized folders, and user-imported local audio materials.
  */
 @Serializable
 data class SoundPack(
@@ -48,6 +48,9 @@ data class SoundSetDefaults(
     val panMax: Float? = null,
 )
 
+/**
+ * An individual audio material ("素材") — either bundled in APK assets or imported from device storage.
+ */
 @Serializable
 data class AudioClipSpec(
     val key: String,
@@ -59,6 +62,8 @@ data class AudioClipSpec(
     val titleEn: String = "",
     val titleZh: String = "",
     val groupTag: String = "",
+    val localFilePath: String? = null,
+    val isUserImported: Boolean = false,
 ) {
     fun displayTitle(isChinese: Boolean): String {
         val candidate = if (isChinese) titleZh else titleEn
@@ -66,6 +71,9 @@ data class AudioClipSpec(
     }
 }
 
+/**
+ * A sound source folder ("音源文件夹") containing linked audio materials ("素材").
+ */
 @Serializable
 data class SoundSetDefinition(
     val id: String,
@@ -74,6 +82,8 @@ data class SoundSetDefinition(
     val sourceType: SoundSourceType,
     val defaults: SoundSetDefaults,
     val clips: List<AudioClipSpec>,
+    val isUserCreated: Boolean = false,
+    val customCategoryId: String? = null,
 ) {
     val totalDurationSec: Double
         get() = clips.sumOf { it.durationSec }

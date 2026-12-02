@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AsmrFilters.h"
 #include "Filters.h"
 #include "Panner.h"
 #include "PcmClip.h"
@@ -70,8 +71,10 @@ public:
             float panMin,
             float panMax,
             bool active,
-            bool effectiveMuted) {
+            bool effectiveMuted,
+            float pitchMultiplier = 1.0f) {
         pendingVolume_.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
+        pendingPitchMult_.store(std::clamp(pitchMultiplier, 0.25f, 4.0f), std::memory_order_relaxed);
         const float minInt = std::clamp(std::min(intervalMinSec, intervalMaxSec), 0.1f, 600.0f);
         const float maxInt = std::clamp(std::max(intervalMinSec, intervalMaxSec), 0.1f, 600.0f);
         pendingIntervalMinSec_.store(minInt, std::memory_order_relaxed);
@@ -240,6 +243,7 @@ private:
     float preparedSampleRate_ = 0.0f;
 
     std::atomic<float> pendingVolume_{1.0f};
+    std::atomic<float> pendingPitchMult_{1.0f};
     std::atomic<float> pendingIntervalMinSec_{4.0f};
     std::atomic<float> pendingIntervalMaxSec_{6.0f};
     std::atomic<float> pendingPitchMin_{0.9f};
@@ -252,6 +256,7 @@ private:
     std::atomic<bool> nudgeSoon_{false};
 
     float volume_ = 1.0f;
+    float pitchMult_ = 1.0f;
     float intervalMinSec_ = 4.0f;
     float intervalMaxSec_ = 6.0f;
     float pitchMin_ = 0.9f;
@@ -277,6 +282,7 @@ private:
 
     void applyPendingParams(bool isInitialReset) {
         const float targetVol = pendingVolume_.load(std::memory_order_acquire);
+        const float targetPitchMult = pendingPitchMult_.load(std::memory_order_relaxed);
         const float rawIntA = pendingIntervalMinSec_.load(std::memory_order_relaxed);
         const float rawIntB = pendingIntervalMaxSec_.load(std::memory_order_relaxed);
         const float rawPitchA = pendingPitchMin_.load(std::memory_order_relaxed);
@@ -288,6 +294,7 @@ private:
         paramsDirty_.store(false, std::memory_order_relaxed);
 
         volume_ = targetVol;
+        pitchMult_ = std::clamp(targetPitchMult, 0.25f, 4.0f);
         intervalMinSec_ = std::min(rawIntA, rawIntB);
         intervalMaxSec_ = std::max(rawIntA, rawIntB);
         pitchMin_ = std::min(rawPitchA, rawPitchB);
@@ -357,10 +364,11 @@ private:
         std::uniform_real_distribution<float> panDist(panMin_, panMax_);
 
         const auto& clip = clips_[clipDist(rng_)];
-        const float rate = pitchDist(rng_);
+        const float sampledPitch = pitchDist(rng_);
+        const float rate = std::clamp(sampledPitch * pitchMult_, 0.25f, 4.0f);
         const float pan = panDist(rng_);
 
-        lastSampledPitch_ = rate;
+        lastSampledPitch_ = sampledPitch;
         lastSampledPan_ = pan;
 
         Voice& v = voices_[slot];
@@ -376,7 +384,9 @@ private:
 };
 
 /**
- * Seamless looping background sound source using native Ogg loop boundaries.
+ * Seamless looping background sound source using native Ogg loop boundaries,
+ * now unified with full spatial pan range, organic pitch bounds, and multi-material
+ * crossfade interval scheduling.
  */
 class LoopingSourceNode {
 public:
@@ -387,11 +397,11 @@ public:
             uint64_t rngSeed = 0)
             : id_(std::move(nodeId)),
               soundSetId_(std::move(soundSetId)),
-              clips_(std::move(clips)) {
+              clips_(std::move(clips)),
+              rng_(rngSeed == 0 ? std::random_device{}() : rngSeed) {
         if (!clips_.empty()) {
-            std::mt19937_64 rng(rngSeed == 0 ? std::random_device{}() : rngSeed);
             std::uniform_int_distribution<size_t> dist(0, clips_.size() - 1);
-            activeClip_ = clips_[dist(rng)];
+            activeClip_ = clips_[dist(rng_)];
         }
     }
 
@@ -406,11 +416,37 @@ public:
         prepared_ = true;
         preparedSampleRate_ = sampleRate;
         applyPendingParams(!wasPrepared);
+        if (!driftTimerInit_) {
+            driftRemainingFrames_ = nextDriftFrames();
+            driftTimerInit_ = true;
+        }
     }
 
     void setParameters(float volume, float pitch, bool active, bool effectiveMuted) {
+        setParameters(volume, pitch, 4.0f, 6.0f, 1.0f, 1.0f, 0.0f, 0.0f, active, effectiveMuted);
+    }
+
+    void setParameters(
+            float volume,
+            float pitch,
+            float intervalMinSec,
+            float intervalMaxSec,
+            float pitchMin,
+            float pitchMax,
+            float panMin,
+            float panMax,
+            bool active,
+            bool effectiveMuted) {
         pendingVolume_.store(std::clamp(volume, 0.0f, 1.0f), std::memory_order_relaxed);
         pendingPitch_.store(std::clamp(pitch, 0.25f, 4.0f), std::memory_order_relaxed);
+        const float minInt = std::clamp(std::min(intervalMinSec, intervalMaxSec), 0.25f, 600.0f);
+        const float maxInt = std::clamp(std::max(intervalMinSec, intervalMaxSec), 0.25f, 600.0f);
+        pendingIntervalMinSec_.store(minInt, std::memory_order_relaxed);
+        pendingIntervalMaxSec_.store(maxInt, std::memory_order_relaxed);
+        pendingPitchMin_.store(std::clamp(std::min(pitchMin, pitchMax), 0.25f, 4.0f), std::memory_order_relaxed);
+        pendingPitchMax_.store(std::clamp(std::max(pitchMin, pitchMax), 0.25f, 4.0f), std::memory_order_relaxed);
+        pendingPanMin_.store(std::clamp(std::min(panMin, panMax), -1.0f, 1.0f), std::memory_order_relaxed);
+        pendingPanMax_.store(std::clamp(std::max(panMin, panMax), -1.0f, 1.0f), std::memory_order_relaxed);
         pendingActive_.store(active, std::memory_order_relaxed);
         pendingEffectiveMuted_.store(effectiveMuted, std::memory_order_relaxed);
         paramsDirty_.store(true, std::memory_order_release);
@@ -425,10 +461,12 @@ public:
     }
 
     /**
-     * Replaces selected looping variant clip(s). Must be called under AudioMixerEngine::sceneMutex_.
+     * Replaces selected looping material clip(s). Must be called under AudioMixerEngine::sceneMutex_.
      */
     void setClips(std::vector<std::shared_ptr<const PcmClip>> clips) {
         clips_ = std::move(clips);
+        fadeOutClip_.reset();
+        fadeOutFramesLeft_ = 0;
         if (clips_.empty()) {
             activeClip_.reset();
             readPos_ = 0.0;
@@ -463,18 +501,58 @@ public:
             return;
         }
 
+        // Advance organic drift / material crossfade timer
+        if (active_ && !effectiveMuted_) {
+            driftRemainingFrames_ -= numFrames;
+            if (driftRemainingFrames_ <= 0) {
+                sampleNextDriftState();
+                driftRemainingFrames_ = nextDriftFrames();
+            }
+        }
+
         const double rateRatio =
                 static_cast<double>(activeClip_->sampleRateHz) / static_cast<double>(sampleRate_);
         const double totalFrames = static_cast<double>(activeClip_->frameCount);
+        const int srcChannels = activeClip_->channels;
 
         for (int i = 0; i < numFrames; ++i) {
             const float gain = volumeSmoother_.next() * activeRamp_.next() * muteRamp_.next();
-            const float rate = pitchSmoother_.next();
+            const float rate = std::clamp(pitchSmoother_.next(), 0.25f, 4.0f);
+            const float pan = panSmoother_.next();
 
             float l = 0.0f, r = 0.0f;
             activeClip_->sampleCubicHermite(readPos_, true, l, r);
-            outL[i] += l * gain;
-            outR[i] += r * gain;
+
+            if (fadeOutClip_ && fadeOutFramesLeft_ > 0 && fadeOutTotalFrames_ > 0) {
+                const float fadeOutWeight =
+                        static_cast<float>(fadeOutFramesLeft_) / static_cast<float>(fadeOutTotalFrames_);
+                const float fadeInWeight = 1.0f - fadeOutWeight;
+                float oldL = 0.0f, oldR = 0.0f;
+                fadeOutClip_->sampleCubicHermite(fadeOutReadPos_, true, oldL, oldR);
+                l = l * fadeInWeight + oldL * fadeOutWeight;
+                r = r * fadeInWeight + oldR * fadeOutWeight;
+
+                const double oldRatio =
+                        static_cast<double>(fadeOutClip_->sampleRateHz) / static_cast<double>(sampleRate_);
+                fadeOutReadPos_ += static_cast<double>(rate) * oldRatio;
+                const double oldTotal = static_cast<double>(fadeOutClip_->frameCount);
+                if (fadeOutReadPos_ >= oldTotal) {
+                    fadeOutReadPos_ = std::fmod(fadeOutReadPos_, oldTotal);
+                }
+                if (--fadeOutFramesLeft_ <= 0) {
+                    fadeOutClip_.reset();
+                }
+            }
+
+            if (std::abs(pan) > 1e-4f) {
+                float panL = 0.0f, panR = 0.0f;
+                applyStereoPan(l, r, srcChannels, pan, panL, panR);
+                outL[i] += panL * gain;
+                outR[i] += panR * gain;
+            } else {
+                outL[i] += l * gain;
+                outR[i] += r * gain;
+            }
 
             readPos_ += static_cast<double>(rate) * rateRatio;
             if (readPos_ >= totalFrames) {
@@ -486,6 +564,7 @@ public:
     const std::string& id() const { return id_; }
     const std::string& soundSetId() const { return soundSetId_; }
     double readPos() const { return readPos_; }
+    float currentPan() const { return panSmoother_.current(); }
 
     bool isAudible() const {
         return activeClip_ != nullptr && activeClip_->frameCount > 0 &&
@@ -498,6 +577,8 @@ private:
     std::string soundSetId_;
     std::vector<std::shared_ptr<const PcmClip>> clips_;
     std::shared_ptr<const PcmClip> activeClip_;
+    std::shared_ptr<const PcmClip> fadeOutClip_;
+    std::mt19937_64 rng_;
 
     float sampleRate_ = 48000.0f;
     bool prepared_ = false;
@@ -505,46 +586,127 @@ private:
 
     std::atomic<float> pendingVolume_{1.0f};
     std::atomic<float> pendingPitch_{1.0f};
+    std::atomic<float> pendingIntervalMinSec_{4.0f};
+    std::atomic<float> pendingIntervalMaxSec_{6.0f};
+    std::atomic<float> pendingPitchMin_{1.0f};
+    std::atomic<float> pendingPitchMax_{1.0f};
+    std::atomic<float> pendingPanMin_{0.0f};
+    std::atomic<float> pendingPanMax_{0.0f};
     std::atomic<bool> pendingActive_{true};
     std::atomic<bool> pendingEffectiveMuted_{false};
     std::atomic<bool> paramsDirty_{false};
-    std::atomic<bool> nudgeSoon_{false};
 
     float volume_ = 1.0f;
     float pitch_ = 1.0f;
+    float intervalMinSec_ = 4.0f;
+    float intervalMaxSec_ = 6.0f;
+    float pitchMin_ = 1.0f;
+    float pitchMax_ = 1.0f;
+    float panMin_ = 0.0f;
+    float panMax_ = 0.0f;
+    float sampledPitchFactor_ = 1.0f;
+    float sampledPan_ = 0.0f;
     bool active_ = true;
     bool effectiveMuted_ = false;
+    bool driftTimerInit_ = false;
+    int64_t driftRemainingFrames_ = 0;
+
     double readPos_ = 0.0;
+    double fadeOutReadPos_ = 0.0;
+    int fadeOutFramesLeft_ = 0;
+    int fadeOutTotalFrames_ = 0;
 
     ExpSmoother volumeSmoother_;
     ExpSmoother pitchSmoother_;
+    ExpSmoother panSmoother_;
     LinearRamp activeRamp_;
     LinearRamp muteRamp_;
+
+    int64_t nextDriftFrames() {
+        std::uniform_real_distribution<float> dist(intervalMinSec_, intervalMaxSec_);
+        const float sec = dist(rng_);
+        return std::max<int64_t>(256, static_cast<int64_t>(std::llround(
+                static_cast<double>(sec) * sampleRate_)));
+    }
+
+    void sampleNextDriftState() {
+        if (pitchMax_ > pitchMin_ + 1e-4f) {
+            std::uniform_real_distribution<float> pDist(pitchMin_, pitchMax_);
+            sampledPitchFactor_ = pDist(rng_);
+        } else {
+            sampledPitchFactor_ = pitchMin_;
+        }
+        pitchSmoother_.setTarget(std::clamp(pitch_ * sampledPitchFactor_, 0.25f, 4.0f));
+
+        if (panMax_ > panMin_ + 1e-4f) {
+            std::uniform_real_distribution<float> panDist(panMin_, panMax_);
+            sampledPan_ = panDist(rng_);
+        } else {
+            sampledPan_ = panMin_;
+        }
+        panSmoother_.setTarget(sampledPan_);
+
+        // Crossfade seamlessly to another enabled material when multiple clips are linked
+        if (clips_.size() > 1 && activeClip_) {
+            std::uniform_int_distribution<size_t> cDist(0, clips_.size() - 1);
+            const auto& nextClip = clips_[cDist(rng_)];
+            if (nextClip && nextClip.get() != activeClip_.get() && nextClip->frameCount > 0) {
+                fadeOutClip_ = activeClip_;
+                fadeOutReadPos_ = readPos_;
+                fadeOutTotalFrames_ = std::max(64, static_cast<int>(0.25f * sampleRate_));
+                fadeOutFramesLeft_ = fadeOutTotalFrames_;
+                activeClip_ = nextClip;
+                readPos_ = 0.0;
+            }
+        }
+    }
 
     void applyPendingParams(bool isInitialReset) {
         const float targetVol = pendingVolume_.load(std::memory_order_acquire);
         const float targetPitch = pendingPitch_.load(std::memory_order_relaxed);
+        const float rawIntA = pendingIntervalMinSec_.load(std::memory_order_relaxed);
+        const float rawIntB = pendingIntervalMaxSec_.load(std::memory_order_relaxed);
+        const float rawPitchA = pendingPitchMin_.load(std::memory_order_relaxed);
+        const float rawPitchB = pendingPitchMax_.load(std::memory_order_relaxed);
+        const float rawPanA = pendingPanMin_.load(std::memory_order_relaxed);
+        const float rawPanB = pendingPanMax_.load(std::memory_order_relaxed);
         const bool desiredActive = pendingActive_.load(std::memory_order_relaxed);
         const bool desiredMuted = pendingEffectiveMuted_.load(std::memory_order_relaxed);
         paramsDirty_.store(false, std::memory_order_relaxed);
 
         volume_ = targetVol;
         pitch_ = targetPitch;
+        intervalMinSec_ = std::min(rawIntA, rawIntB);
+        intervalMaxSec_ = std::max(rawIntA, rawIntB);
+        pitchMin_ = std::min(rawPitchA, rawPitchB);
+        pitchMax_ = std::max(rawPitchA, rawPitchB);
+        panMin_ = std::min(rawPanA, rawPanB);
+        panMax_ = std::max(rawPanA, rawPanB);
+
+        sampledPitchFactor_ = std::clamp(sampledPitchFactor_, pitchMin_, pitchMax_);
+        sampledPan_ = std::clamp(sampledPan_, panMin_, panMax_);
+        const float effectivePitch = std::clamp(pitch_ * sampledPitchFactor_, 0.25f, 4.0f);
+
         volumeSmoother_.configure(0.05f, sampleRate_);
-        pitchSmoother_.configure(0.05f, sampleRate_);
+        pitchSmoother_.configure(0.18f, sampleRate_);
+        panSmoother_.configure(0.35f, sampleRate_);
 
         if (isInitialReset) {
             active_ = desiredActive;
             effectiveMuted_ = desiredMuted;
+            sampledPitchFactor_ = 0.5f * (pitchMin_ + pitchMax_);
+            sampledPan_ = 0.5f * (panMin_ + panMax_);
             volumeSmoother_.reset(volume_);
-            pitchSmoother_.reset(pitch_);
+            pitchSmoother_.reset(std::clamp(pitch_ * sampledPitchFactor_, 0.25f, 4.0f));
+            panSmoother_.reset(sampledPan_);
             activeRamp_.reset(active_ ? 1.0f : 0.0f);
             muteRamp_.reset(effectiveMuted_ ? 0.0f : 1.0f);
             return;
         }
 
         volumeSmoother_.setTarget(volume_);
-        pitchSmoother_.setTarget(pitch_);
+        pitchSmoother_.setTarget(effectivePitch);
+        panSmoother_.setTarget(sampledPan_);
         if (desiredActive != active_) {
             active_ = desiredActive;
             activeRamp_.rampTo(active_ ? 1.0f : 0.0f, 0.5f, sampleRate_);

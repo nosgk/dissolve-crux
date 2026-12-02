@@ -78,6 +78,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.FilterDimension
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
@@ -85,9 +86,11 @@ import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.PresetShareCodec
+import com.dissolvecrux.app.data.SoundCategoryCatalog
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
+import com.dissolvecrux.app.data.StudioSoundCategory
 import com.dissolvecrux.app.service.PlaybackServiceState
 import com.dissolvecrux.app.service.SavedPreset
 import com.dissolvecrux.app.service.SleepTimerState
@@ -95,46 +98,30 @@ import kotlinx.coroutines.delay
 import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
-private enum class SoundCatalogFilter {
-    ALL,
-    DISSOLVE,
-    VSP_2020,
-    VSP_2024,
-    INTERVAL,
-    LOOPING,
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddSoundBottomSheet(
     soundPack: SoundPack,
     onSelectSoundSet: (SoundSetDefinition) -> Unit,
+    onCreateNewFolder: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val isZh = LocalAppContext.current.isChineseLocale()
     var query by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(SoundCatalogFilter.ALL) }
+    var selectedCategory by remember { mutableStateOf(StudioSoundCategory.ALL) }
 
-    val filteredSets = remember(soundPack, query, selectedFilter) {
+    val filteredSets = remember(soundPack, query, selectedCategory, isZh) {
         val needle = query.trim().lowercase(Locale.US)
         soundPack.soundSets.filter { set ->
-            val matchesFilter = when (selectedFilter) {
-                SoundCatalogFilter.ALL -> true
-                SoundCatalogFilter.DISSOLVE -> !set.id.startsWith("VSP_")
-                SoundCatalogFilter.VSP_2020 ->
-                    set.id.startsWith("VSP_") &&
-                        (set.nameEn.startsWith("2020") || set.clips.any { it.assetPath.contains("2020") } || set.id == "VSP_Slurps")
-                SoundCatalogFilter.VSP_2024 ->
-                    set.id.startsWith("VSP_") &&
-                        !(set.nameEn.startsWith("2020") || set.clips.any { it.assetPath.contains("2020") } || set.id == "VSP_Slurps")
-                SoundCatalogFilter.INTERVAL -> set.sourceType == SoundSourceType.INTERVAL
-                SoundCatalogFilter.LOOPING -> set.sourceType == SoundSourceType.LOOPING
-            }
-            if (!matchesFilter) return@filter false
+            if (!SoundCategoryCatalog.matchesCategory(set, selectedCategory, emptySet())) return@filter false
             if (needle.isEmpty()) return@filter true
             set.id.lowercase(Locale.US).contains(needle) ||
                 set.nameZh.lowercase(Locale.US).contains(needle) ||
-                set.nameEn.lowercase(Locale.US).contains(needle)
+                set.nameEn.lowercase(Locale.US).contains(needle) ||
+                set.clips.any {
+                    it.displayTitle(isZh).lowercase(Locale.US).contains(needle) ||
+                        it.titleEn.lowercase(Locale.US).contains(needle)
+                }
         }
     }
 
@@ -151,11 +138,24 @@ fun AddSoundBottomSheet(
                 .padding(horizontal = 16.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = tr(R.string.action_add_sound),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = tr(R.string.action_add_sound),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (onCreateNewFolder != null) {
+                    TextButton(onClick = onCreateNewFolder) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(R.string.folder_create_short))
+                    }
+                }
+            }
 
             OutlinedTextField(
                 value = query,
@@ -174,21 +174,24 @@ fun AddSoundBottomSheet(
             )
 
             val filterChips = listOf(
-                SoundCatalogFilter.ALL to tr(R.string.sounds_filter_all, soundPack.soundSets.size),
-                SoundCatalogFilter.DISSOLVE to tr(R.string.sounds_filter_dissolve),
-                SoundCatalogFilter.VSP_2020 to tr(R.string.sounds_filter_vsp2020),
-                SoundCatalogFilter.VSP_2024 to tr(R.string.sounds_filter_vsp2024),
-                SoundCatalogFilter.INTERVAL to tr(R.string.sounds_filter_interval),
-                SoundCatalogFilter.LOOPING to tr(R.string.sounds_filter_looping),
+                StudioSoundCategory.ALL,
+                StudioSoundCategory.BODY_RHYTHM,
+                StudioSoundCategory.STOMACH_GURGLE,
+                StudioSoundCategory.THROAT_SWALLOW,
+                StudioSoundCategory.WATER_LIQUID,
+                StudioSoundCategory.SQUISH_TEXTURE,
+                StudioSoundCategory.GAS_RELEASE,
+                StudioSoundCategory.CUSTOM_FOLDERS,
             )
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                items(filterChips) { (filterType, label) ->
+                items(filterChips) { cat ->
+                    val cnt = SoundCategoryCatalog.countInCategory(soundPack, cat, emptySet())
                     FilterChip(
-                        selected = selectedFilter == filterType,
-                        onClick = { selectedFilter = filterType },
-                        label = { Text(label) },
+                        selected = selectedCategory == cat,
+                        onClick = { selectedCategory = cat },
+                        label = { Text("${SoundCategoryCatalog.categoryShortLabel(cat, isZh)} ($cnt)") },
                     )
                 }
             }
@@ -201,7 +204,7 @@ fun AddSoundBottomSheet(
                 if (filteredSets.isEmpty()) {
                     item {
                         Text(
-                            text = tr(R.string.variants_empty_match),
+                            text = tr(R.string.materials_empty_match),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(vertical = 24.dp),
@@ -216,7 +219,7 @@ fun AddSoundBottomSheet(
                             tr(R.string.sounds_meta_loop, set.clips.size, durLabel)
                         }
                         ListItem(
-                            headlineContent = { Text(set.displayTitle(isZh)) },
+                            headlineContent = { Text(SoundCategoryCatalog.compactDisplayName(set, set.id, isZh)) },
                             supportingContent = { Text(meta) },
                             trailingContent = {
                                 Icon(Icons.Rounded.Add, contentDescription = null)
@@ -475,34 +478,134 @@ fun VariantSelectorBottomSheet(
     }
 }
 
+private data class FilterCatalogEntry(
+    val dimension: FilterDimension,
+    val title: String,
+    val desc: String,
+    val factory: () -> FilterNodeState,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddFilterBottomSheet(
     onSelectFilter: (FilterNodeState) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var selectedDim by remember { mutableStateOf<FilterDimension?>(null) }
+
     val options = listOf(
-        Triple(
-            tr(R.string.filter_lowpass_name),
-            tr(R.string.filter_lowpass_desc),
-        ) { FilterNodeState.Lowpass() },
-        Triple(
-            tr(R.string.filter_highpass_name),
-            tr(R.string.filter_highpass_desc),
-        ) { FilterNodeState.Highpass() },
-        Triple(
-            tr(R.string.filter_width_name),
-            tr(R.string.filter_width_desc),
-        ) { FilterNodeState.StereoWidth() },
-        Triple(
-            tr(R.string.filter_delay_name),
-            tr(R.string.filter_delay_desc),
-        ) { FilterNodeState.Delay() },
-        Triple(
+        // Dimension I: Spatial & Motion Trajectories
+        FilterCatalogEntry(
+            FilterDimension.SPATIAL_MOTION,
+            tr(R.string.fx_binaural_orbit_name),
+            tr(R.string.fx_binaural_orbit_desc),
+        ) { FilterNodeState.BinauralOrbit() },
+        FilterCatalogEntry(
+            FilterDimension.SPATIAL_MOTION,
+            tr(R.string.fx_proximity_pull_name),
+            tr(R.string.fx_proximity_pull_desc),
+        ) { FilterNodeState.ProximityPull() },
+        FilterCatalogEntry(
+            FilterDimension.SPATIAL_MOTION,
+            tr(R.string.fx_organic_drift_name),
+            tr(R.string.fx_organic_drift_desc),
+        ) { FilterNodeState.OrganicDrift() },
+        FilterCatalogEntry(
+            FilterDimension.SPATIAL_MOTION,
+            tr(R.string.fx_doppler_sweep_name),
+            tr(R.string.fx_doppler_sweep_desc),
+        ) { FilterNodeState.DopplerSweep() },
+
+        // Dimension II: Acoustic Occlusion & Physical Cavities
+        FilterCatalogEntry(
+            FilterDimension.OCCLUSION_CAVITY,
+            tr(R.string.fx_occlusion_name),
+            tr(R.string.fx_occlusion_desc),
+        ) { FilterNodeState.Occlusion() },
+        FilterCatalogEntry(
+            FilterDimension.OCCLUSION_CAVITY,
+            tr(R.string.fx_bone_conduction_name),
+            tr(R.string.fx_bone_conduction_desc),
+        ) { FilterNodeState.BoneConduction() },
+        FilterCatalogEntry(
+            FilterDimension.OCCLUSION_CAVITY,
+            tr(R.string.fx_micro_space_name),
+            tr(R.string.fx_micro_space_desc),
+        ) { FilterNodeState.MicroSpaceReverb() },
+
+        // Dimension III: Micro-Texture & Tactile Sensation
+        FilterCatalogEntry(
+            FilterDimension.MICRO_TEXTURE,
+            tr(R.string.fx_parallel_comp_name),
+            tr(R.string.fx_parallel_comp_desc),
+        ) { FilterNodeState.ParallelIntimateComp() },
+        FilterCatalogEntry(
+            FilterDimension.MICRO_TEXTURE,
+            tr(R.string.fx_silky_deesser_name),
+            tr(R.string.fx_silky_deesser_desc),
+        ) { FilterNodeState.SilkyDeEsser() },
+        FilterCatalogEntry(
+            FilterDimension.MICRO_TEXTURE,
+            tr(R.string.fx_tactile_sub_name),
+            tr(R.string.fx_tactile_sub_desc),
+        ) { FilterNodeState.TactileSubBass() },
+
+        // Dimension IV: Time, Layering & Hypnotic Rhythm
+        FilterCatalogEntry(
+            FilterDimension.HYPNOTIC_RHYTHM,
+            tr(R.string.fx_pingpong_echo_name),
+            tr(R.string.fx_pingpong_echo_desc),
+        ) { FilterNodeState.PingPongEcho() },
+        FilterCatalogEntry(
+            FilterDimension.HYPNOTIC_RHYTHM,
+            tr(R.string.fx_granular_melt_name),
+            tr(R.string.fx_granular_melt_desc),
+        ) { FilterNodeState.GranularMelt() },
+        FilterCatalogEntry(
+            FilterDimension.HYPNOTIC_RHYTHM,
+            tr(R.string.fx_breathing_mod_name),
+            tr(R.string.fx_breathing_mod_desc),
+        ) { FilterNodeState.BreathingModulator() },
+        FilterCatalogEntry(
+            FilterDimension.HYPNOTIC_RHYTHM,
+            tr(R.string.fx_binaural_beats_name),
+            tr(R.string.fx_binaural_beats_desc),
+        ) { FilterNodeState.BinauralBeats() },
+        FilterCatalogEntry(
+            FilterDimension.HYPNOTIC_RHYTHM,
+            tr(R.string.fx_whisperizer_name),
+            tr(R.string.fx_whisperizer_desc),
+        ) { FilterNodeState.Whisperizer() },
+
+        // Classic Studio Filters
+        FilterCatalogEntry(
+            FilterDimension.CLASSIC_STUDIO,
             tr(R.string.filter_reverb_name),
             tr(R.string.filter_reverb_desc),
         ) { FilterNodeState.Reverb() },
+        FilterCatalogEntry(
+            FilterDimension.CLASSIC_STUDIO,
+            tr(R.string.filter_lowpass_name),
+            tr(R.string.filter_lowpass_desc),
+        ) { FilterNodeState.Lowpass() },
+        FilterCatalogEntry(
+            FilterDimension.CLASSIC_STUDIO,
+            tr(R.string.filter_highpass_name),
+            tr(R.string.filter_highpass_desc),
+        ) { FilterNodeState.Highpass() },
+        FilterCatalogEntry(
+            FilterDimension.CLASSIC_STUDIO,
+            tr(R.string.filter_width_name),
+            tr(R.string.filter_width_desc),
+        ) { FilterNodeState.StereoWidth() },
+        FilterCatalogEntry(
+            FilterDimension.CLASSIC_STUDIO,
+            tr(R.string.filter_delay_name),
+            tr(R.string.filter_delay_desc),
+        ) { FilterNodeState.Delay() },
     )
+
+    val visibleOptions = if (selectedDim == null) options else options.filter { it.dimension == selectedDim }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -513,27 +616,57 @@ fun AddFilterBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Text(
                 text = tr(R.string.action_add_filter),
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
             )
-            options.forEach { (title, desc, factory) ->
-                ListItem(
-                    headlineContent = { Text(title) },
-                    supportingContent = { Text(desc) },
-                    trailingContent = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onSelectFilter(factory()) },
-                )
+
+            val dimChips = listOf(
+                null to tr(R.string.fx_dim_all, options.size),
+                FilterDimension.SPATIAL_MOTION to tr(R.string.fx_dim_spatial),
+                FilterDimension.OCCLUSION_CAVITY to tr(R.string.fx_dim_occlusion),
+                FilterDimension.MICRO_TEXTURE to tr(R.string.fx_dim_texture),
+                FilterDimension.HYPNOTIC_RHYTHM to tr(R.string.fx_dim_rhythm),
+                FilterDimension.CLASSIC_STUDIO to tr(R.string.fx_dim_classic),
+            )
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(dimChips) { (dim, label) ->
+                    FilterChip(
+                        selected = selectedDim == dim,
+                        onClick = { selectedDim = dim },
+                        label = { Text(label) },
+                    )
+                }
             }
-            Spacer(modifier = Modifier.height(24.dp))
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 220.dp, max = 440.dp),
+            ) {
+                items(visibleOptions, key = { it.title }) { entry ->
+                    ListItem(
+                        headlineContent = {
+                            Text(
+                                text = entry.title,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                        },
+                        supportingContent = { Text(entry.desc) },
+                        trailingContent = { Icon(Icons.Rounded.Add, contentDescription = null) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onSelectFilter(entry.factory()) },
+                    )
+                    HorizontalDivider()
+                }
+            }
+            Spacer(modifier = Modifier.height(12.dp))
         }
     }
 }

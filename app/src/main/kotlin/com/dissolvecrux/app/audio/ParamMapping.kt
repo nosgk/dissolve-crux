@@ -7,7 +7,7 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 
 /**
- * Parameter mapping and formatting utilities matching Dissolve's Web UI controls.
+ * Parameter mapping and formatting utilities for the studio mixer and ASMR DSP rack.
  */
 object ParamMapping {
     private val LN2 = ln(2.0)
@@ -35,6 +35,11 @@ object ParamMapping {
 
     fun formatPercent(value: Float): String = "${(value * 100f).roundToInt()}%"
 
+    fun formatSignedPercent(value: Float): String {
+        val pct = (value * 100f).roundToInt()
+        return if (pct > 0) "+$pct%" else "$pct%"
+    }
+
     fun formatPitchPercent(rate: Float): String = "${(rate * 100f).roundToInt()}%"
 
     fun formatIntervalSeconds(sec: Float): String {
@@ -58,6 +63,12 @@ object ParamMapping {
         val nf = NumberFormat.getIntegerInstance(Locale.US)
         return "${nf.format(hz.roundToInt())}Hz"
     }
+
+    fun formatHzDecimal(hz: Float): String =
+        String.format(Locale.US, "%.2fHz", hz).replace(".00Hz", "Hz")
+
+    fun formatBpm(bpm: Float): String =
+        String.format(Locale.US, "%.1f/m", bpm)
 
     fun formatReverbSeconds(sec: Float): String {
         val nf = NumberFormat.getNumberInstance(Locale.US).apply {
@@ -83,23 +94,41 @@ object ParamMapping {
         return "${nf.format(ms.toDouble())}ms"
     }
 
+    /**
+     * Unbounded dB-to-linear gain conversion supporting arbitrarily deep attenuation
+     * or high positive gain boosts entered by the user.
+     */
     fun dbToLinearGain(db: Float): Float {
-        if (db <= -36f) return 0f
-        return 10.0.pow(db.toDouble() / 20.0).toFloat().coerceIn(0f, 2f)
+        if (!db.isFinite()) return 1f
+        if (db <= -120f) return 0f
+        val safeDb = db.coerceAtMost(120f)
+        return 10.0.pow(safeDb.toDouble() / 20.0).toFloat().coerceIn(0f, 1e6f)
     }
 
-    fun linearGainToDb(gain: Float, floorDb: Float = -36f): Float {
-        if (gain <= 1e-4f) return floorDb
-        return (20.0 * kotlin.math.log10(gain.toDouble())).toFloat().coerceIn(floorDb, 6f)
+    fun linearGainToDb(gain: Float, floorDb: Float = -120f): Float {
+        if (!gain.isFinite() || gain <= 1e-6f) return floorDb
+        return (20.0 * kotlin.math.log10(gain.toDouble())).toFloat().coerceIn(floorDb, 120f)
     }
 
     fun formatSignedDb(db: Float): String {
-        if (db <= -35.5f) return "-∞ dB"
+        if (!db.isFinite()) return "0 dB"
+        if (db <= -119.5f) return "-∞ dB"
         val rounded = (db * 10f).roundToInt() / 10f
         return when {
             rounded > 0.04f -> String.format(Locale.US, "+%.1f dB", rounded).replace(".0 ", " ")
             rounded < -0.04f -> String.format(Locale.US, "%.1f dB", rounded).replace(".0 ", " ")
             else -> "0 dB"
+        }
+    }
+
+    fun formatCompactDb(db: Float): String {
+        if (!db.isFinite()) return "0"
+        if (db <= -119.5f) return "-∞"
+        val rounded = (db * 10f).roundToInt() / 10f
+        return when {
+            rounded > 0.04f -> String.format(Locale.US, "+%.1f", rounded).removeSuffix(".0")
+            rounded < -0.04f -> String.format(Locale.US, "%.1f", rounded).removeSuffix(".0")
+            else -> "0"
         }
     }
 

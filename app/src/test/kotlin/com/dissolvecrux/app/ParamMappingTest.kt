@@ -50,12 +50,16 @@ class ParamMappingTest {
     fun decibelAndSemitoneConversions_areAccurate() {
         assertEquals(1.0f, ParamMapping.dbToLinearGain(0f), 1e-5f)
         assertEquals(0.501187f, ParamMapping.dbToLinearGain(-6f), 1e-3f)
-        assertEquals(0.0f, ParamMapping.dbToLinearGain(-36f), 1e-6f)
+        assertEquals(10.0f, ParamMapping.dbToLinearGain(20f), 1e-3f)
+        assertEquals(0.001f, ParamMapping.dbToLinearGain(-60f), 1e-5f)
+        assertEquals(0.0f, ParamMapping.dbToLinearGain(-120f), 1e-6f)
         assertEquals(0.0f, ParamMapping.linearGainToDb(1.0f), 1e-4f)
         assertEquals("0 dB", ParamMapping.formatSignedDb(0f))
         assertEquals("-6 dB", ParamMapping.formatSignedDb(-6f))
+        assertEquals("+24 dB", ParamMapping.formatSignedDb(24f))
         assertEquals("+3.5 dB", ParamMapping.formatSignedDb(3.5f))
-        assertEquals("-∞ dB", ParamMapping.formatSignedDb(-36f))
+        assertEquals("-36 dB", ParamMapping.formatSignedDb(-36f))
+        assertEquals("-∞ dB", ParamMapping.formatSignedDb(-120f))
 
         assertEquals(0f, ParamMapping.rateToSemitones(1.0f), 1e-4f)
         assertEquals(12f, ParamMapping.rateToSemitones(2.0f), 1e-4f)

@@ -3,9 +3,12 @@ package com.dissolvecrux.app.ui.tabs
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,13 +32,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AudioFile
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.LinkOff
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Search
@@ -46,6 +56,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -70,6 +81,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -94,6 +107,7 @@ import com.dissolvecrux.app.service.PlaybackServiceState
 import com.dissolvecrux.app.service.SavedPreset
 import com.dissolvecrux.app.ui.LocalAppContext
 import com.dissolvecrux.app.ui.StudioTheme
+import com.dissolvecrux.app.ui.UnboundedDbEditDialog
 import com.dissolvecrux.app.ui.components.StudioTickFader
 import com.dissolvecrux.app.ui.components.WaveformSilhouetteCanvas
 import com.dissolvecrux.app.ui.displaySoundscapeTitle
@@ -108,9 +122,12 @@ import java.util.Locale
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * Full-screen Sound Library workspace ("音源库"):
- * Search, acoustic category browsing, live waveform envelopes, audition preview, favorites, and 1-tap mounting.
+ * Full-screen Sound Folder & Materials Library Workspace ("音源文件夹库"):
+ * - Unlimited custom folder creation, renaming, category organization, and local audio import
+ * - Long-press multi-select batch operations (Mount, Favorite, Delete custom folders)
+ * - Opening any folder manages its linked materials, renames materials, links existing materials, or imports files
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SoundLibraryWorkspace(
     soundPack: SoundPack,
@@ -119,18 +136,29 @@ fun SoundLibraryWorkspace(
     envelopeRevision: Int,
     columns: Int,
     onMountSoundSet: (SoundSetDefinition) -> Unit,
+    onBatchMountSoundSets: (List<SoundSetDefinition>) -> Unit,
+    onOpenFolderMaterials: (SoundSetDefinition) -> Unit,
+    onCreateNewFolder: () -> Unit,
+    onRenameFolder: (String, String) -> Unit,
+    onDeleteCustomFolder: (String) -> Unit,
+    onImportLocalAudio: () -> Unit,
     onPreviewClip: (AudioClipSpec) -> Unit,
     onStopPreview: () -> Unit,
     onToggleFavorite: (String) -> Unit,
+    onBatchSetFavorites: (Set<String>, Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalAppContext.current
     val isZh = context.isChineseLocale()
     val palette = StudioTheme.colors
+    val haptics = LocalHapticFeedback.current
 
     var query by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(StudioSoundCategory.ALL) }
     var previewingSetId by remember { mutableStateOf<String?>(null) }
+    var renamingFolder by remember { mutableStateOf<SoundSetDefinition?>(null) }
+    var batchSelectedIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val inBatchMode = batchSelectedIds.isNotEmpty()
 
     DisposableEffect(Unit) {
         onDispose { onStopPreview() }
@@ -146,7 +174,7 @@ fun SoundLibraryWorkspace(
         }
     }
 
-    val filteredSets = remember(soundPack, query, category, favoriteSoundSetIds) {
+    val filteredSets = remember(soundPack, query, category, favoriteSoundSetIds, isZh) {
         val needle = query.trim().lowercase(Locale.US)
         soundPack.soundSets.filter { set ->
             if (!SoundCategoryCatalog.matchesCategory(set, category, favoriteSoundSetIds)) {
@@ -155,7 +183,11 @@ fun SoundLibraryWorkspace(
             if (needle.isEmpty()) return@filter true
             set.id.lowercase(Locale.US).contains(needle) ||
                 set.nameZh.lowercase(Locale.US).contains(needle) ||
-                set.nameEn.lowercase(Locale.US).contains(needle)
+                set.nameEn.lowercase(Locale.US).contains(needle) ||
+                set.clips.any {
+                    it.displayTitle(isZh).lowercase(Locale.US).contains(needle) ||
+                        it.titleEn.lowercase(Locale.US).contains(needle)
+                }
         }
     }
 
@@ -172,7 +204,90 @@ fun SoundLibraryWorkspace(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        // Search & Category Control Panel
+        // Batch Bar if active
+        if (inBatchMode) {
+            val allFav = batchSelectedIds.all { it in favoriteSoundSetIds }
+            val customDeletable = filteredSets.filter { it.id in batchSelectedIds && it.isUserCreated }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.goldContainer)
+                    .border(1.dp, palette.goldPrimary, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = tr(R.string.batch_selected_count, batchSelectedIds.size),
+                    style = MaterialTheme.typography.labelLarge.tabularNums(),
+                    fontWeight = FontWeight.Bold,
+                    color = palette.goldBright,
+                )
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            batchSelectedIds = if (batchSelectedIds.size == filteredSets.size) {
+                                emptySet()
+                            } else {
+                                filteredSets.map { it.id }.toSet()
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.DoneAll, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(if (batchSelectedIds.size == filteredSets.size) R.string.batch_deselect_all else R.string.batch_select_all), fontSize = 11.sp)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onBatchMountSoundSets(filteredSets.filter { it.id in batchSelectedIds })
+                            batchSelectedIds = emptySet()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(R.string.batch_mount), fontSize = 11.sp)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            onBatchSetFavorites(batchSelectedIds, !allFav)
+                            batchSelectedIds = emptySet()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(if (allFav) Icons.Rounded.StarOutline else Icons.Rounded.Star, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(if (allFav) R.string.batch_unfavorite else R.string.batch_favorite), fontSize = 11.sp)
+                    }
+                    if (customDeletable.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = {
+                                customDeletable.forEach { onDeleteCustomFolder(it.id) }
+                                batchSelectedIds = emptySet()
+                            },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        ) {
+                            Icon(Icons.Rounded.Delete, contentDescription = null, tint = palette.coralRight, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(tr(R.string.action_delete), fontSize = 11.sp, color = palette.coralRight)
+                        }
+                    }
+                }
+                IconButton(onClick = { batchSelectedIds = emptySet() }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = tr(R.string.batch_exit), tint = palette.textPrimary)
+                }
+            }
+        }
+
+        // Search, Folder Creation & Category Control Panel
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -180,6 +295,35 @@ fun SoundLibraryWorkspace(
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = onCreateNewFolder,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.goldPrimary,
+                        contentColor = palette.onGold,
+                    ),
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Rounded.CreateNewFolder, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(tr(R.string.folder_create_title), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                OutlinedButton(
+                    onClick = onImportLocalAudio,
+                    shape = RoundedCornerShape(9.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Icon(Icons.Rounded.AudioFile, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(tr(R.string.folder_import_audio), fontSize = 12.sp)
+                }
+            }
+
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -198,29 +342,33 @@ fun SoundLibraryWorkspace(
 
             val chips = listOf(
                 StudioSoundCategory.ALL to tr(R.string.cat_all_sets, soundPack.soundSets.size),
-                StudioSoundCategory.CORE_ORIGINAL to tr(
-                    R.string.cat_core_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.CORE_ORIGINAL, favoriteSoundSetIds),
+                StudioSoundCategory.BODY_RHYTHM to tr(
+                    R.string.cat_body_rhythm,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.BODY_RHYTHM, favoriteSoundSetIds),
                 ),
                 StudioSoundCategory.STOMACH_GURGLE to tr(
                     R.string.cat_stomach_sets,
                     SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.STOMACH_GURGLE, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.LIQUID_SWALLOW to tr(
-                    R.string.cat_liquid_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.LIQUID_SWALLOW, favoriteSoundSetIds),
+                StudioSoundCategory.THROAT_SWALLOW to tr(
+                    R.string.cat_throat_swallow,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.THROAT_SWALLOW, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.SQUISH_FLESH to tr(
+                StudioSoundCategory.WATER_LIQUID to tr(
+                    R.string.cat_water_liquid,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.WATER_LIQUID, favoriteSoundSetIds),
+                ),
+                StudioSoundCategory.SQUISH_TEXTURE to tr(
                     R.string.cat_squish_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.SQUISH_FLESH, favoriteSoundSetIds),
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.SQUISH_TEXTURE, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.BURP_RELEASE to tr(
+                StudioSoundCategory.GAS_RELEASE to tr(
                     R.string.cat_burp_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.BURP_RELEASE, favoriteSoundSetIds),
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.GAS_RELEASE, favoriteSoundSetIds),
                 ),
-                StudioSoundCategory.PULSE_LOOP to tr(
-                    R.string.cat_loop_sets,
-                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.PULSE_LOOP, favoriteSoundSetIds),
+                StudioSoundCategory.CUSTOM_FOLDERS to tr(
+                    R.string.cat_custom_folders,
+                    SoundCategoryCatalog.countInCategory(soundPack, StudioSoundCategory.CUSTOM_FOLDERS, favoriteSoundSetIds),
                 ),
                 StudioSoundCategory.FAVORITES to tr(R.string.cat_favorites, favoriteSoundSetIds.size),
             )
@@ -254,7 +402,7 @@ fun SoundLibraryWorkspace(
             }
         }
 
-        // Responsive Grid of SoundSet Cards
+        // Responsive Grid of Sound Source Folder Cards
         val safeCols = columns.coerceIn(1, 3)
         if (filteredSets.isEmpty()) {
             Box(
@@ -265,7 +413,7 @@ fun SoundLibraryWorkspace(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = tr(R.string.variants_empty_match),
+                    text = tr(R.string.materials_empty_match),
                     style = MaterialTheme.typography.bodyMedium,
                     color = palette.textSecondary,
                 )
@@ -280,13 +428,10 @@ fun SoundLibraryWorkspace(
                         key(set.id) {
                             val mountedCount = activeSoundscape?.sources?.count { it.soundSetId == set.id } ?: 0
                             val isFav = set.id in favoriteSoundSetIds
+                            val isChecked = set.id in batchSelectedIds
                             val isPreviewing = previewingSetId == set.id
                             val durLabel = formatDurationCompact(set.totalDurationSec, isZh)
-                            val meta = if (set.sourceType == SoundSourceType.INTERVAL) {
-                                tr(R.string.sounds_meta_interval, set.clips.size, durLabel)
-                            } else {
-                                tr(R.string.sounds_meta_loop, set.clips.size, durLabel)
-                            }
+                            val meta = SoundCategoryCatalog.secondarySubtitle(set, isZh) + " · $durLabel"
                             val envBars = remember(set.id, envelopeRevision) {
                                 WaveformEnvelopeCache.getEnvelope(
                                     set.id,
@@ -297,8 +442,28 @@ fun SoundLibraryWorkspace(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .studioPadSurface(selected = mountedCount > 0, audible = true, cornerRadius = 12.dp)
-                                    .clickable { onMountSoundSet(set) }
+                                    .studioPadSurface(selected = mountedCount > 0 || isChecked, audible = true, cornerRadius = 12.dp)
+                                    .then(
+                                        if (isChecked) Modifier.border(1.5.dp, palette.cyanSpatial, RoundedCornerShape(12.dp))
+                                        else Modifier,
+                                    )
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (inBatchMode) {
+                                                batchSelectedIds = if (isChecked) {
+                                                    batchSelectedIds - set.id
+                                                } else {
+                                                    batchSelectedIds + set.id
+                                                }
+                                            } else {
+                                                onOpenFolderMaterials(set)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            batchSelectedIds = batchSelectedIds + set.id
+                                        },
+                                    )
                                     .padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(6.dp),
                             ) {
@@ -307,24 +472,57 @@ fun SoundLibraryWorkspace(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = SoundCategoryCatalog.compactDisplayName(set, set.id, isZh),
-                                            style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = if (mountedCount > 0) palette.goldBright else palette.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                        Text(
-                                            text = meta,
-                                            style = MaterialTheme.typography.labelSmall.tabularNums(),
-                                            color = palette.textSecondary,
-                                            maxLines = 1,
-                                        )
+                                    Row(
+                                        modifier = Modifier.weight(1f),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        if (inBatchMode) {
+                                            Icon(
+                                                imageVector = if (isChecked) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                                contentDescription = null,
+                                                tint = if (isChecked) palette.cyanSpatial else palette.textMuted,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.Rounded.FolderOpen,
+                                                contentDescription = null,
+                                                tint = if (set.isUserCreated) palette.cyanSpatial else palette.goldPrimary,
+                                                modifier = Modifier.size(18.dp),
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = SoundCategoryCatalog.compactDisplayName(set, set.id, isZh),
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (mountedCount > 0) palette.goldBright else palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                            Text(
+                                                text = meta,
+                                                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                                color = palette.textSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
                                     }
 
-                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        IconButton(
+                                            onClick = { renamingFolder = set },
+                                            modifier = Modifier.size(32.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Edit,
+                                                contentDescription = tr(R.string.folder_rename_action),
+                                                tint = palette.textSecondary,
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                        }
                                         IconButton(
                                             onClick = {
                                                 if (isPreviewing) {
@@ -337,27 +535,40 @@ fun SoundLibraryWorkspace(
                                                     }
                                                 }
                                             },
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(32.dp),
                                         ) {
                                             Icon(
                                                 imageVector = if (isPreviewing) Icons.Rounded.Stop else Icons.Rounded.PlayArrow,
                                                 contentDescription = tr(
-                                                    if (isPreviewing) R.string.variants_audition_stop else R.string.variants_audition_play,
+                                                    if (isPreviewing) R.string.materials_audition_stop else R.string.materials_audition_play,
                                                 ),
                                                 tint = if (isPreviewing) palette.coralRight else palette.cyanSpatial,
-                                                modifier = Modifier.size(20.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
                                         }
                                         IconButton(
                                             onClick = { onToggleFavorite(set.id) },
-                                            modifier = Modifier.size(36.dp),
+                                            modifier = Modifier.size(32.dp),
                                         ) {
                                             Icon(
                                                 imageVector = if (isFav) Icons.Rounded.Star else Icons.Rounded.StarOutline,
                                                 contentDescription = tr(R.string.favorite_toggle_desc),
                                                 tint = if (isFav) palette.goldBright else palette.textMuted,
-                                                modifier = Modifier.size(19.dp),
+                                                modifier = Modifier.size(18.dp),
                                             )
+                                        }
+                                        if (set.isUserCreated) {
+                                            IconButton(
+                                                onClick = { onDeleteCustomFolder(set.id) },
+                                                modifier = Modifier.size(32.dp),
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Delete,
+                                                    contentDescription = tr(R.string.action_delete),
+                                                    tint = palette.coralRight,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -369,7 +580,7 @@ fun SoundLibraryWorkspace(
                                     highlightGold = isPreviewing,
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .height(30.dp),
+                                        .height(28.dp),
                                 )
 
                                 Row(
@@ -377,13 +588,30 @@ fun SoundLibraryWorkspace(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                 ) {
-                                    Text(
-                                        text = SoundCategoryCatalog.cornerBadgeTag(set),
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = palette.goldPrimary,
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(palette.surfaceCard)
+                                            .border(0.75.dp, palette.borderHairline, RoundedCornerShape(7.dp))
+                                            .clickable { onOpenFolderMaterials(set) }
+                                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.FolderOpen,
+                                            contentDescription = null,
+                                            tint = palette.cyanSpatial,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = tr(R.string.folder_manage_materials, set.clips.size),
+                                            style = MaterialTheme.typography.labelSmall.tabularNums(),
+                                            fontSize = 10.sp,
+                                            color = palette.textPrimary,
+                                        )
+                                    }
+
                                     Row(
                                         modifier = Modifier
                                             .clip(RoundedCornerShape(7.dp))
@@ -426,10 +654,42 @@ fun SoundLibraryWorkspace(
         }
         Spacer(Modifier.height(12.dp))
     }
+
+    renamingFolder?.let { target ->
+        val curName = SoundCategoryCatalog.compactDisplayName(target, target.id, isZh)
+        var edited by remember(target.id) { mutableStateOf(curName) }
+        AlertDialog(
+            onDismissRequest = { renamingFolder = null },
+            title = { Text(tr(R.string.folder_rename_action)) },
+            text = {
+                OutlinedTextField(
+                    value = edited,
+                    onValueChange = { edited = it },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        if (edited.isNotBlank()) onRenameFolder(target.id, edited)
+                        renamingFolder = null
+                    },
+                ) {
+                    Text(tr(R.string.action_save))
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renamingFolder = null }) {
+                    Text(tr(R.string.action_cancel))
+                }
+            },
+        )
+    }
 }
 
 /**
- * Full-screen Presets & Patchbay Import/Export Workspace ("预设").
+ * Full-screen Presets & Patchbay Import/Export Workspace ("预设") + Customizable Randomizer CTA.
  */
 @Composable
 fun PresetsWorkspace(
@@ -443,6 +703,7 @@ fun PresetsWorkspace(
     onRenamePreset: (String, String) -> Unit,
     onDeletePreset: (String) -> Unit,
     onImportText: (String, (Result<SavedPreset>) -> Unit) -> Unit,
+    onOpenRandomizer: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -463,12 +724,26 @@ fun PresetsWorkspace(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(
-                text = tr(R.string.presets_sheet_title),
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.Bold,
-                color = palette.goldBright,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = tr(R.string.presets_sheet_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.goldBright,
+                )
+                FilledTonalButton(
+                    onClick = onOpenRandomizer,
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = palette.cyanSpatial, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(5.dp))
+                    Text(tr(R.string.randomizer_open_short), fontSize = 11.sp, color = palette.cyanSpatial)
+                }
+            }
 
             presets.forEachIndexed { idx, preset ->
                 val isSelected = idx == activeIndex
@@ -817,7 +1092,7 @@ fun SettingsWorkspace(
             }
         }
 
-        // Pillow-Mode L/R Ear Balance Trim Rack
+        // Unbounded L/R Ear Output Gain Trim Rack
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -885,9 +1160,17 @@ fun SettingsWorkspace(
             ) {
                 ChannelTrimMiniRow(
                     badge = "L",
+                    channelLabel = tr(R.string.channel_left_header),
                     dbValue = state.leftTrimDb,
                     onStep = { delta ->
-                        val nextL = (state.leftTrimDb + delta).coerceIn(-24f, 6f)
+                        val nextL = state.leftTrimDb + delta
+                        onSetStereoBalance(
+                            state.stereoBalanceLocked,
+                            nextL,
+                            if (state.stereoBalanceLocked) nextL else state.rightTrimDb,
+                        )
+                    },
+                    onSetExact = { nextL ->
                         onSetStereoBalance(
                             state.stereoBalanceLocked,
                             nextL,
@@ -898,9 +1181,17 @@ fun SettingsWorkspace(
                 )
                 ChannelTrimMiniRow(
                     badge = "R",
+                    channelLabel = tr(R.string.channel_right_header),
                     dbValue = state.rightTrimDb,
                     onStep = { delta ->
-                        val nextR = (state.rightTrimDb + delta).coerceIn(-24f, 6f)
+                        val nextR = state.rightTrimDb + delta
+                        onSetStereoBalance(
+                            state.stereoBalanceLocked,
+                            if (state.stereoBalanceLocked) nextR else state.leftTrimDb,
+                            nextR,
+                        )
+                    },
+                    onSetExact = { nextR ->
                         onSetStereoBalance(
                             state.stereoBalanceLocked,
                             if (state.stereoBalanceLocked) nextR else state.leftTrimDb,
@@ -958,11 +1249,15 @@ fun SettingsWorkspace(
 @Composable
 private fun ChannelTrimMiniRow(
     badge: String,
+    channelLabel: String,
     dbValue: Float,
     onStep: (Float) -> Unit,
+    onSetExact: (Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val palette = StudioTheme.colors
+    var showEditDialog by remember { mutableStateOf(false) }
+
     Row(
         modifier = modifier
             .clip(RoundedCornerShape(8.dp))
@@ -982,14 +1277,36 @@ private fun ChannelTrimMiniRow(
         IconButton(onClick = { onStep(-1f) }, modifier = Modifier.size(34.dp)) {
             Icon(Icons.Rounded.Remove, contentDescription = tr(R.string.channel_trim_dec), tint = palette.goldPrimary)
         }
-        Text(
-            text = ParamMapping.formatSignedDb(dbValue),
-            style = MaterialTheme.typography.labelSmall.tabularNums(),
-            color = palette.textPrimary,
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(palette.bgCanvas)
+                .border(0.75.dp, palette.borderHairline, RoundedCornerShape(6.dp))
+                .clickable { showEditDialog = true }
+                .padding(horizontal = 6.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = ParamMapping.formatSignedDb(dbValue),
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                fontWeight = FontWeight.SemiBold,
+                color = palette.goldBright,
+            )
+        }
         IconButton(onClick = { onStep(+1f) }, modifier = Modifier.size(34.dp)) {
             Icon(Icons.Rounded.Add, contentDescription = tr(R.string.channel_trim_inc), tint = palette.goldPrimary)
         }
+    }
+
+    if (showEditDialog) {
+        UnboundedDbEditDialog(
+            channelLabel = channelLabel,
+            initialDb = dbValue,
+            onDismiss = { showEditDialog = false },
+            onConfirm = {
+                onSetExact(it)
+                showEditDialog = false
+            },
+        )
     }
 }
 
@@ -1004,6 +1321,7 @@ fun SoundscapeLayersBottomSheet(
     onSelectSoundscape: (String) -> Unit,
     onToggleMultiLayer: (Boolean) -> Unit,
     onAddSoundscape: () -> Unit,
+    onOpenRandomizer: () -> Unit,
     onUpdateSoundscape: (SoundscapeState) -> Unit,
     onRenameSoundscape: (SoundscapeState) -> Unit,
     onDeleteSoundscape: (SoundscapeState) -> Unit,
@@ -1038,20 +1356,33 @@ fun SoundscapeLayersBottomSheet(
                     fontWeight = FontWeight.Bold,
                     color = palette.goldBright,
                 )
-                Button(
-                    onClick = onAddSoundscape,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = palette.goldContainer,
-                        contentColor = palette.goldBright,
-                    ),
-                ) {
-                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(tr(R.string.action_add_soundscape))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilledTonalButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenRandomizer()
+                        },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = palette.cyanSpatial, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(R.string.randomizer_open_short), fontSize = 11.sp, color = palette.cyanSpatial)
+                    }
+                    Button(
+                        onClick = onAddSoundscape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.goldContainer,
+                            contentColor = palette.goldBright,
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(R.string.action_add_soundscape), fontSize = 11.sp)
+                    }
                 }
             }
 
-            // Mix Mode Selector
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = !scene.multiLayerMixEnabled,
