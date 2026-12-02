@@ -5,8 +5,10 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.WebPermalinkCodec
@@ -31,6 +33,17 @@ enum class AppLanguage(val code: String) {
     }
 }
 
+enum class StudioOrientationMode(val code: String) {
+    AUTO("auto"),
+    LANDSCAPE_CONSOLE("landscape"),
+    PORTRAIT_DECK("portrait");
+
+    companion object {
+        fun fromCode(code: String?): StudioOrientationMode =
+            entries.firstOrNull { it.code == code } ?: AUTO
+    }
+}
+
 @Serializable
 data class UserPreferencesSnapshot(
     val userPresets: List<SavedPreset> = emptyList(),
@@ -39,6 +52,11 @@ data class UserPreferencesSnapshot(
     val oledPureBlack: Boolean = false,
     val languageCode: String = AppLanguage.SYSTEM.code,
     val lastCustomSleepMinutes: Int = 20,
+    val favoriteSoundSetIds: Set<String> = emptySet(),
+    val stereoBalanceLocked: Boolean = true,
+    val leftTrimDb: Float = 0f,
+    val rightTrimDb: Float = 0f,
+    val orientationModeCode: String = StudioOrientationMode.AUTO.code,
 )
 
 @Serializable
@@ -127,6 +145,11 @@ class PresetRepository(private val context: Context) {
         val OLED_PURE_BLACK = booleanPreferencesKey("oled_pure_black")
         val LANGUAGE_CODE = stringPreferencesKey("language_code")
         val CUSTOM_SLEEP_MIN = intPreferencesKey("custom_sleep_min")
+        val FAVORITE_SOUND_SETS = stringSetPreferencesKey("favorite_sound_sets")
+        val STEREO_BALANCE_LOCKED = booleanPreferencesKey("stereo_balance_locked")
+        val LEFT_TRIM_DB = floatPreferencesKey("left_trim_db")
+        val RIGHT_TRIM_DB = floatPreferencesKey("right_trim_db")
+        val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
     }
 
     val snapshotFlow: Flow<UserPreferencesSnapshot> = context.dissolveDataStore.data.map { prefs ->
@@ -152,6 +175,11 @@ class PresetRepository(private val context: Context) {
             oledPureBlack = prefs[Keys.OLED_PURE_BLACK] ?: false,
             languageCode = prefs[Keys.LANGUAGE_CODE] ?: AppLanguage.SYSTEM.code,
             lastCustomSleepMinutes = prefs[Keys.CUSTOM_SLEEP_MIN] ?: 20,
+            favoriteSoundSetIds = prefs[Keys.FAVORITE_SOUND_SETS] ?: emptySet(),
+            stereoBalanceLocked = prefs[Keys.STEREO_BALANCE_LOCKED] ?: true,
+            leftTrimDb = (prefs[Keys.LEFT_TRIM_DB] ?: 0f).coerceIn(-24f, 6f),
+            rightTrimDb = (prefs[Keys.RIGHT_TRIM_DB] ?: 0f).coerceIn(-24f, 6f),
+            orientationModeCode = prefs[Keys.ORIENTATION_MODE] ?: StudioOrientationMode.AUTO.code,
         )
     }
 
@@ -194,6 +222,26 @@ class PresetRepository(private val context: Context) {
     suspend fun setCustomSleepMinutes(minutes: Int) {
         context.dissolveDataStore.edit { prefs ->
             prefs[Keys.CUSTOM_SLEEP_MIN] = minutes.coerceIn(1, 480)
+        }
+    }
+
+    suspend fun setFavoriteSoundSets(ids: Set<String>) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.FAVORITE_SOUND_SETS] = ids
+        }
+    }
+
+    suspend fun setStereoBalance(locked: Boolean, leftDb: Float, rightDb: Float) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.STEREO_BALANCE_LOCKED] = locked
+            prefs[Keys.LEFT_TRIM_DB] = leftDb.coerceIn(-24f, 6f)
+            prefs[Keys.RIGHT_TRIM_DB] = rightDb.coerceIn(-24f, 6f)
+        }
+    }
+
+    suspend fun setOrientationMode(mode: StudioOrientationMode) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.ORIENTATION_MODE] = mode.code
         }
     }
 }

@@ -4,6 +4,9 @@ package com.dissolvecrux.app.audio
  * JNI entrypoint wrapper for the C++20 Oboe native audio engine (`libdissolve_engine.so`).
  */
 object NativeAudioBridge {
+    const val SCOPE_POINT_COUNT: Int = 64
+    const val TELEMETRY_FLOAT_COUNT: Int = 6 + SCOPE_POINT_COUNT * 2
+
     init {
         System.loadLibrary("dissolve_engine")
     }
@@ -28,6 +31,8 @@ object NativeAudioBridge {
     )
 
     external fun nativeSetMasterVolume(volume: Float)
+
+    external fun nativeSetChannelTrim(leftGain: Float, rightGain: Float)
 
     external fun nativeSetSleepTimerGain(gain: Float)
 
@@ -172,4 +177,6 @@ object NativeAudioBridge {
     external fun nativeStopPreview()
 
     external fun nativeIsPreviewActive(): Boolean
+
+    external fun nativePollAudioTelemetry(outFloats: FloatArray)
 }

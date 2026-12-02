@@ -176,6 +176,17 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetMasterVolume(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetChannelTrim(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jfloat leftGain,
+        jfloat rightGain) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    auto& driver = ensureDriverLocked();
+    driver.engine().setChannelTrim(leftGain, rightGain);
+}
+
+JNIEXPORT void JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetSleepTimerGain(
         JNIEnv* /* env */,
         jobject /* thiz */,
@@ -676,6 +687,31 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeIsPreviewActive(
         jobject /* thiz */) {
     std::lock_guard<std::mutex> lock(gControlMutex);
     return (gDriver && gDriver->engine().isPreviewActive()) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativePollAudioTelemetry(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jfloatArray jOutArray) {
+    if (!jOutArray) return;
+    const jsize len = env->GetArrayLength(jOutArray);
+    if (len < dissolve::dsp::AudioMixerEngine::kTelemetryFloats) return;
+
+    float localBuf[dissolve::dsp::AudioMixerEngine::kTelemetryFloats] = {0.0f};
+    {
+        std::lock_guard<std::mutex> lock(gControlMutex);
+        if (gDriver) {
+            gDriver->engine().pollTelemetry(
+                    localBuf,
+                    dissolve::dsp::AudioMixerEngine::kTelemetryFloats);
+        }
+    }
+    env->SetFloatArrayRegion(
+            jOutArray,
+            0,
+            dissolve::dsp::AudioMixerEngine::kTelemetryFloats,
+            localBuf);
 }
 
 }  // extern "C"

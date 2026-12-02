@@ -29,6 +29,7 @@ captures/
 *.dex
 *.keystore
 *.jks
+keystore.properties
 __pycache__/
 *.pyc
 .DS_Store

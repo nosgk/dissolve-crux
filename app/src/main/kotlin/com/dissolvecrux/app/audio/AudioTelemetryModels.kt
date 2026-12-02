@@ -1,0 +1,118 @@
+package com.dissolvecrux.app.audio
+
+import androidx.compose.runtime.Immutable
+import kotlin.math.log10
+
+/**
+ * Immutable UI-safe snapshot of real-time stereo audio telemetry and scrolling bar-meter history.
+ */
+@Immutable
+data class AudioTelemetrySnapshot(
+    val peakL: Float = 0f,
+    val peakR: Float = 0f,
+    val rmsL: Float = 0f,
+    val rmsR: Float = 0f,
+    val peakHoldL: Float = 0f,
+    val peakHoldR: Float = 0f,
+    val activeVoices: Int = 0,
+    val stereoCorrelation: Float = 0f,
+    val scopeL: List<Float> = EmptyScope,
+    val scopeR: List<Float> = EmptyScope,
+    val meterBarsL: List<Float> = EmptyBars,
+    val meterBarsR: List<Float> = EmptyBars,
+) {
+    val peakDbL: Float get() = amplitudeToDb(peakL)
+    val peakDbR: Float get() = amplitudeToDb(peakR)
+
+    companion object {
+        const val METER_HISTORY_BARS: Int = 36
+        const val MIN_METER_DB: Float = -42f
+
+        val EmptyScope: List<Float> = List(NativeAudioBridge.SCOPE_POINT_COUNT) { 0f }
+        val EmptyBars: List<Float> = List(METER_HISTORY_BARS) { 0f }
+        val Silent = AudioTelemetrySnapshot()
+
+        fun amplitudeToDb(amp: Float, floorDb: Float = MIN_METER_DB): Float {
+            if (amp <= 1e-5f) return floorDb
+            return (20f * log10(amp)).coerceIn(floorDb, 6f)
+        }
+
+        fun normalizedMeterLevel(amp: Float, floorDb: Float = MIN_METER_DB): Float {
+            val db = amplitudeToDb(amp, floorDb)
+            return ((db - floorDb) / (0f - floorDb)).coerceIn(0f, 1f)
+        }
+    }
+}
+
+/**
+ * Stateful accumulator maintaining scrolling meter bars & peak-hold decay on the UI side.
+ */
+class AudioTelemetryTracker {
+    private val rawBuf = FloatArray(NativeAudioBridge.TELEMETRY_FLOAT_COUNT)
+    private val barsL = FloatArray(AudioTelemetrySnapshot.METER_HISTORY_BARS)
+    private val barsR = FloatArray(AudioTelemetrySnapshot.METER_HISTORY_BARS)
+    private var holdL = 0f
+    private var holdR = 0f
+
+    fun pollFromNative(): AudioTelemetrySnapshot {
+        NativeAudioBridge.nativePollAudioTelemetry(rawBuf)
+        val pL = rawBuf[0].coerceIn(0f, 1.2f)
+        val pR = rawBuf[1].coerceIn(0f, 1.2f)
+        val rL = rawBuf[2].coerceIn(0f, 1.2f)
+        val rR = rawBuf[3].coerceIn(0f, 1.2f)
+        val voices = rawBuf[4].toInt().coerceAtLeast(0)
+        val corr = rawBuf[5].coerceIn(-1f, 1f)
+
+        holdL = maxOf(pL, holdL * 0.965f).let { if (it < 1e-4f) 0f else it }
+        holdR = maxOf(pR, holdR * 0.965f).let { if (it < 1e-4f) 0f else it }
+
+        val normL = AudioTelemetrySnapshot.normalizedMeterLevel(pL * 0.65f + rL * 0.35f)
+        val normR = AudioTelemetrySnapshot.normalizedMeterLevel(pR * 0.65f + rR * 0.35f)
+
+        System.arraycopy(barsL, 1, barsL, 0, barsL.size - 1)
+        System.arraycopy(barsR, 1, barsR, 0, barsR.size - 1)
+        barsL[barsL.lastIndex] = normL
+        barsR[barsR.lastIndex] = normR
+
+        val n = NativeAudioBridge.SCOPE_POINT_COUNT
+        val sL = ArrayList<Float>(n)
+        val sR = ArrayList<Float>(n)
+        for (i in 0 until n) {
+            sL.add(rawBuf[6 + i])
+            sR.add(rawBuf[6 + n + i])
+        }
+
+        return AudioTelemetrySnapshot(
+            peakL = pL,
+            peakR = pR,
+            rmsL = rL,
+            rmsR = rR,
+            peakHoldL = holdL,
+            peakHoldR = holdR,
+            activeVoices = voices,
+            stereoCorrelation = corr,
+            scopeL = sL,
+            scopeR = sR,
+            meterBarsL = barsL.toList(),
+            meterBarsR = barsR.toList(),
+        )
+    }
+
+    fun decayTowardSilence(): AudioTelemetrySnapshot {
+        holdL = (holdL * 0.85f).let { if (it < 1e-3f) 0f else it }
+        holdR = (holdR * 0.85f).let { if (it < 1e-3f) 0f else it }
+        var anyNonZero = holdL > 0f || holdR > 0f
+        for (i in barsL.indices) {
+            barsL[i] = (barsL[i] * 0.80f).let { if (it < 1e-3f) 0f else it }
+            barsR[i] = (barsR[i] * 0.80f).let { if (it < 1e-3f) 0f else it }
+            if (barsL[i] > 0f || barsR[i] > 0f) anyNonZero = true
+        }
+        if (!anyNonZero) return AudioTelemetrySnapshot.Silent
+        return AudioTelemetrySnapshot(
+            peakHoldL = holdL,
+            peakHoldR = holdR,
+            meterBarsL = barsL.toList(),
+            meterBarsR = barsR.toList(),
+        )
+    }
+}

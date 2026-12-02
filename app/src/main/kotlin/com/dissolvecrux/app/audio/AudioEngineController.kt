@@ -5,6 +5,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.SoundPack
+import com.dissolvecrux.app.data.WaveformEnvelopeCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -96,8 +97,8 @@ class AudioEngineController(
         if (clipKeys.isEmpty()) return@withContext
         val clipByKey = pack.soundSets
             .asSequence()
-            .flatMap { it.clips.asSequence() }
-            .associateBy { it.key }
+            .flatMap { set -> set.clips.asSequence().map { clip -> clip.key to (set.id to clip) } }
+            .toMap()
 
         val targetSet = clipKeys.toHashSet()
         decodeMutex.withLock {
@@ -118,12 +119,17 @@ class AudioEngineController(
             val semaphore = Semaphore(4)
             try {
                 coroutineScope {
-                    missingClips.map { clip ->
+                    missingClips.map { (setId, clip) ->
                         async(Dispatchers.IO) {
                             coroutineContext.ensureActive()
                             semaphore.withPermit {
                                 coroutineContext.ensureActive()
                                 val decoded = OggAssetDecoder.decodeAsset(context, clip.assetPath)
+                                WaveformEnvelopeCache.recordFromPcm(
+                                    soundSetId = setId,
+                                    samples = decoded.samples,
+                                    channels = decoded.channels,
+                                )
                                 NativeAudioBridge.nativeRegisterClip(
                                     key = clip.key,
                                     samples = decoded.samples,
@@ -377,6 +383,12 @@ class AudioEngineController(
 
     fun setSleepTimerGain(gain: Float) {
         NativeAudioBridge.nativeSetSleepTimerGain(gain)
+    }
+
+    fun setChannelTrimDb(leftDb: Float, rightDb: Float) {
+        val lGain = ParamMapping.dbToLinearGain(leftDb)
+        val rGain = ParamMapping.dbToLinearGain(rightDb)
+        NativeAudioBridge.nativeSetChannelTrim(lGain, rGain)
     }
 
     fun shutdown() {

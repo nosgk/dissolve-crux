@@ -6,7 +6,10 @@ import com.dissolvecrux.app.audio.SceneMixCalculator
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.audio.WebPermalinkCodec
+import com.dissolvecrux.app.data.SoundCategoryCatalog
 import com.dissolvecrux.app.data.SoundPackCodec
+import com.dissolvecrux.app.data.StudioSoundCategory
+import com.dissolvecrux.app.data.WaveformEnvelopeCache
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -143,5 +146,47 @@ class AudioSceneModelsTest {
             listOf(intervalSet.clips[1].key, intervalSet.clips[3].key),
             customInterval.resolveActiveClipKeys(intervalSet),
         )
+    }
+
+    @Test
+    fun soundscapeSelectionHelpers_resolveSelectedSourceAndPreferReverbFilter() {
+        val s1 = SourceTrackState(id = "s1", soundSetId = "Rumble", name = "Rumble", isInterval = false)
+        val s2 = SourceTrackState(id = "s2", soundSetId = "Guts", name = "Guts", isInterval = true)
+        val lpf = FilterNodeState.Lowpass(id = "f_lpf", cutoffHz = 800f)
+        val rev = FilterNodeState.Reverb(id = "f_rev", timeSec = 1.2f)
+
+        val sc = SoundscapeState(
+            id = "sc1",
+            name = "Studio",
+            sources = listOf(s1, s2),
+            filters = listOf(lpf, rev),
+        )
+
+        assertEquals("s1", sc.resolvedSelectedSource()?.id)
+        assertEquals("f_rev", sc.resolvedSelectedFilter()?.id)
+
+        val scExplicit = sc.copy(selectedSourceId = "s2", selectedFilterId = "f_lpf")
+        assertEquals("s2", scExplicit.resolvedSelectedSource()?.id)
+        assertEquals("f_lpf", scExplicit.resolvedSelectedFilter()?.id)
+
+        val scStale = sc.copy(selectedSourceId = "deleted_id", selectedFilterId = "deleted_flt")
+        assertEquals("s1", scStale.resolvedSelectedSource()?.id)
+        assertEquals("f_rev", scStale.resolvedSelectedFilter()?.id)
+    }
+
+    @Test
+    fun soundCategoryCatalogAndWaveformBars_validateCleanly() {
+        val pack = loadPack()
+        val favs = setOf("Gurgles", "Heartbeat")
+        assertEquals(pack.soundSets.size, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.ALL, favs))
+        assertEquals(11, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.CORE_ORIGINAL, favs))
+        assertEquals(2, SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.FAVORITES, favs))
+        assertTrue(SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.STOMACH_GURGLE, favs) >= 8)
+        assertTrue(SoundCategoryCatalog.countInCategory(pack, StudioSoundCategory.PULSE_LOOP, favs) >= 6)
+
+        val pcm = ShortArray(4800) { i -> ((i % 100) * 250).toShort() }
+        val bars = WaveformEnvelopeCache.computeNormalizedBars(pcm, channels = 2, barCount = 48)
+        assertEquals(48, bars.size)
+        assertTrue(bars.all { it in 0.05f..1.0f })
     }
 }

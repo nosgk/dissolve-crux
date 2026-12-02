@@ -82,4 +82,40 @@ object ParamMapping {
         }
         return "${nf.format(ms.toDouble())}ms"
     }
+
+    fun dbToLinearGain(db: Float): Float {
+        if (db <= -36f) return 0f
+        return 10.0.pow(db.toDouble() / 20.0).toFloat().coerceIn(0f, 2f)
+    }
+
+    fun linearGainToDb(gain: Float, floorDb: Float = -36f): Float {
+        if (gain <= 1e-4f) return floorDb
+        return (20.0 * kotlin.math.log10(gain.toDouble())).toFloat().coerceIn(floorDb, 6f)
+    }
+
+    fun formatSignedDb(db: Float): String {
+        if (db <= -35.5f) return "-∞ dB"
+        val rounded = (db * 10f).roundToInt() / 10f
+        return when {
+            rounded > 0.04f -> String.format(Locale.US, "+%.1f dB", rounded).replace(".0 ", " ")
+            rounded < -0.04f -> String.format(Locale.US, "%.1f dB", rounded).replace(".0 ", " ")
+            else -> "0 dB"
+        }
+    }
+
+    fun rateToSemitones(rate: Float): Float {
+        val clamped = rate.coerceIn(0.25f, 4.0f)
+        return (12.0 * ln(clamped.toDouble()) / LN2).toFloat()
+    }
+
+    fun formatRateMultiplier(rate: Float): String =
+        String.format(Locale.US, "%.2fx", rate.coerceIn(0.25f, 4.0f))
+
+    fun formatSemitones(rate: Float): String {
+        val semi = rateToSemitones(rate).roundToInt()
+        return when {
+            semi > 0 -> "+${semi}st"
+            else -> "${semi}st"
+        }
+    }
 }

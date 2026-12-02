@@ -376,6 +376,62 @@ void testIntervalNudgeTriggerSoon() {
     std::printf("[PASS] testIntervalNudgeTriggerSoon\n");
 }
 
+void testChannelTrimAndLockFreeTelemetry() {
+    constexpr float kSr = 48000.0f;
+    AudioMixerEngine engine(kSr);
+    auto clip = makeSineClip("trim_tone", 44100, 2, 4410, 0.0f, 0.7f, 44);
+    engine.registerClip(clip);
+
+    auto sc = std::make_shared<SoundscapeNode>("sc_trim", "TrimTest");
+    auto loop = std::make_shared<LoopingSourceNode>("loop_trim", "Rumble", engine.resolveClips({"trim_tone"}), 7);
+    loop->setParameters(1.0f, 1.0f, true, false);
+    sc->loopingSources_.push_back(loop);
+
+    engine.commitScene({sc});
+    engine.setMasterVolume(1.0f);
+    // Simulate pillow-mode asymmetric attenuation: Left ear -12 dB (~0.25x), Right ear 0 dB (1.0x)
+    engine.setChannelTrim(0.25f, 1.0f);
+    engine.setPlaying(true, 0.01f);
+
+    std::vector<float> buf(1024 * 2, 0.0f);
+    // Let exponential trim smoother settle (~200ms = 10 blocks)
+    for (int b = 0; b < 14; ++b) {
+        engine.renderFrames(buf.data(), 1024);
+    }
+
+    float telemetry[AudioMixerEngine::kTelemetryFloats] = {0.0f};
+    engine.pollTelemetry(telemetry, AudioMixerEngine::kTelemetryFloats);
+
+    const float peakL = telemetry[0];
+    const float peakR = telemetry[1];
+    const float rmsL = telemetry[2];
+    const float rmsR = telemetry[3];
+    const int voices = static_cast<int>(telemetry[4]);
+
+    assert(peakR > 0.45f);
+    assert(peakL > 0.08f && peakL < peakR * 0.45f);
+    assert(rmsR > rmsL * 2.5f);
+    assert(voices >= 1);
+
+    float scopeEnergy = 0.0f;
+    for (int k = 0; k < AudioMixerEngine::kScopePoints; ++k) {
+        scopeEnergy += std::abs(telemetry[6 + k]) + std::abs(telemetry[6 + AudioMixerEngine::kScopePoints + k]);
+    }
+    assert(scopeEnergy > 0.5f);
+
+    // Pause and verify telemetry decays cleanly toward silence without freezing stale peaks
+    engine.setPlaying(false, 0.01f);
+    for (int b = 0; b < 4; ++b) engine.renderFrames(buf.data(), 1024);
+    for (int p = 0; p < 30; ++p) {
+        engine.pollTelemetry(telemetry, AudioMixerEngine::kTelemetryFloats);
+    }
+    assert(telemetry[0] < 0.01f && telemetry[1] < 0.01f);
+    assert(static_cast<int>(telemetry[4]) == 0);
+
+    std::printf("[PASS] testChannelTrimAndLockFreeTelemetry (peakL=%.3f, peakR=%.3f, voices=%d)\n",
+                peakL, peakR, voices);
+}
+
 }  // namespace
 
 int main() {
@@ -388,6 +444,7 @@ int main() {
     testStrictTrackMuteDisableAndActivation();
     testStrictPresetSwapVariantUpdateAndPreview();
     testIntervalNudgeTriggerSoon();
+    testChannelTrimAndLockFreeTelemetry();
     std::printf("ALL C++ DSP & SCHEDULER TESTS PASSED.\n");
     return 0;
 }

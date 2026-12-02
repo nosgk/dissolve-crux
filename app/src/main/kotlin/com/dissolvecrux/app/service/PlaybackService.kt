@@ -26,6 +26,7 @@ import com.dissolvecrux.app.data.BundledSoundPackRepository
 import com.dissolvecrux.app.data.PresetRepository
 import com.dissolvecrux.app.data.PresetShareCodec
 import com.dissolvecrux.app.data.SoundPack
+import com.dissolvecrux.app.data.StudioOrientationMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +58,11 @@ data class PlaybackServiceState(
     val oledPureBlack: Boolean = false,
     val language: AppLanguage = AppLanguage.SYSTEM,
     val customSleepMinutes: Int = 20,
+    val favoriteSoundSetIds: Set<String> = emptySet(),
+    val stereoBalanceLocked: Boolean = true,
+    val leftTrimDb: Float = 0f,
+    val rightTrimDb: Float = 0f,
+    val orientationMode: StudioOrientationMode = StudioOrientationMode.AUTO,
 )
 
 /**
@@ -232,8 +238,10 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             val prefs = presetRepository.loadSnapshot()
             val appLang = AppLanguage.fromCode(prefs.languageCode)
+            val orientMode = StudioOrientationMode.fromCode(prefs.orientationModeCode)
             val localizedBuiltIns = buildLocalizedBuiltIns(appLang)
             val allPresets = localizedBuiltIns + prefs.userPresets
+            engineController.setChannelTrimDb(prefs.leftTrimDb, prefs.rightTrimDb)
             if (userModifiedSceneBeforeRestore) {
                 val cur = _runtimeState.value
                 val curActiveId = cur.presets.getOrNull(cur.activePresetIndex)?.id
@@ -245,6 +253,11 @@ class PlaybackService : MediaSessionService() {
                     oledPureBlack = prefs.oledPureBlack,
                     language = appLang,
                     customSleepMinutes = prefs.lastCustomSleepMinutes,
+                    favoriteSoundSetIds = prefs.favoriteSoundSetIds,
+                    stereoBalanceLocked = prefs.stereoBalanceLocked,
+                    leftTrimDb = prefs.leftTrimDb,
+                    rightTrimDb = prefs.rightTrimDb,
+                    orientationMode = orientMode,
                 )
                 syncMediaSessionMetadata()
                 if (sceneSyncJob == null) {
@@ -265,6 +278,11 @@ class PlaybackService : MediaSessionService() {
                 oledPureBlack = prefs.oledPureBlack,
                 language = appLang,
                 customSleepMinutes = prefs.lastCustomSleepMinutes,
+                favoriteSoundSetIds = prefs.favoriteSoundSetIds,
+                stereoBalanceLocked = prefs.stereoBalanceLocked,
+                leftTrimDb = prefs.leftTrimDb,
+                rightTrimDb = prefs.rightTrimDb,
+                orientationMode = orientMode,
             )
             syncMediaSessionMetadata()
             scheduleSceneSync()
@@ -491,6 +509,36 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    fun toggleFavoriteSoundSet(soundSetId: String) {
+        val current = _runtimeState.value.favoriteSoundSetIds
+        val next = if (soundSetId in current) current - soundSetId else current + soundSetId
+        _runtimeState.value = _runtimeState.value.copy(favoriteSoundSetIds = next)
+        serviceScope.launch {
+            presetRepository.setFavoriteSoundSets(next)
+        }
+    }
+
+    fun setStereoBalance(locked: Boolean, leftDb: Float, rightDb: Float) {
+        val safeL = leftDb.coerceIn(-24f, 6f)
+        val safeR = if (locked) safeL else rightDb.coerceIn(-24f, 6f)
+        _runtimeState.value = _runtimeState.value.copy(
+            stereoBalanceLocked = locked,
+            leftTrimDb = safeL,
+            rightTrimDb = safeR,
+        )
+        engineController.setChannelTrimDb(safeL, safeR)
+        serviceScope.launch {
+            presetRepository.setStereoBalance(locked, safeL, safeR)
+        }
+    }
+
+    fun setOrientationMode(mode: StudioOrientationMode) {
+        _runtimeState.value = _runtimeState.value.copy(orientationMode = mode)
+        serviceScope.launch {
+            presetRepository.setOrientationMode(mode)
+        }
+    }
+
     fun setAppLanguage(language: AppLanguage) {
         val localizedBuiltIns = buildLocalizedBuiltIns(language).associateBy { it.id }
         val updatedPresets = _runtimeState.value.presets.map { preset ->
@@ -711,6 +759,8 @@ class PlaybackService : MediaSessionService() {
 
     private fun applyEnvelopeGain() {
         engineController.setSleepTimerGain((sleepFadeGain * audioFocusDuckGain).coerceIn(0f, 1f))
+        val st = _runtimeState.value
+        engineController.setChannelTrimDb(st.leftTrimDb, st.rightTrimDb)
     }
 
     private fun acquireWakeLock() {

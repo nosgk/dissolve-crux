@@ -59,24 +59,45 @@ jobs:
       - name: Build Release APK (arm64-v8a)
         if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
-            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 --decode > app/release.keystore
-            export KEYSTORE_PATH="release.keystore"
-          fi
-          gradle assembleRelease -PtargetAbis=arm64-v8a --no-daemon --stacktrace
-          rm -f app/release.keystore
+          set -euo pipefail
+          for var_name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!var_name:-}" ]; then
+              echo "Error: required signing secret $var_name is not configured." >&2
+              exit 1
+            fi
+          done
 
-      - name: Prepare Release APK artifact
+          KEYSTORE_FILE="$GITHUB_WORKSPACE/app/release.keystore"
+          trap 'rm -f "$KEYSTORE_FILE"' EXIT
+
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
+          test -s "$KEYSTORE_FILE"
+          keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
+
+          export KEYSTORE_PATH="$KEYSTORE_FILE"
+          gradle assembleRelease -PtargetAbis=arm64-v8a --no-daemon --stacktrace
+
+      - name: Prepare and Verify Release APK artifact
         if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         run: |
+          set -euo pipefail
           mkdir -p dist
           APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
           test -n "$APK_PATH"
           cp "$APK_PATH" dist/dissolve-crux-release-arm64-v8a.apk
+
+          APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          CERT_OUT=$("$APKSIGNER" verify --print-certs dist/dissolve-crux-release-arm64-v8a.apk)
+          echo "$CERT_OUT"
+          if echo "$CERT_OUT" | grep -qi "CN=Android Debug"; then
+            echo "Error: release APK was signed with Android Debug key!" >&2
+            exit 1
+          fi
 
       - name: Upload Release APK Artifact
         if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}

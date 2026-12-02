@@ -7,6 +7,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import com.dissolvecrux.app.data.AppLanguage
@@ -23,36 +24,48 @@ fun tr(@StringRes id: Int, vararg args: Any): String {
     return if (args.isEmpty()) ctx.getString(id) else ctx.getString(id, *args)
 }
 
-private val SoftNightColors: ColorScheme = darkColorScheme(
-    primary = Color(0xFFD7B4F3),
-    secondary = Color(0xFF5EEAD4),
-    tertiary = Color(0xFFFBBF24),
-    background = Color(0xFF0B0D12),
-    surface = Color(0xFF141720),
-    surfaceVariant = Color(0xFF1D2230),
-    onPrimary = Color(0xFF1D102A),
-    onSecondary = Color(0xFF07231E),
-    onBackground = Color(0xFFE5E7EB),
-    onSurface = Color(0xFFE5E7EB),
-    onSurfaceVariant = Color(0xFF9CA3AF),
-    outline = Color(0xFF2D3548),
-    error = Color(0xFFF87171),
+private val ObsidianStudioM3Colors: ColorScheme = darkColorScheme(
+    primary = ConsoleObsidianPalette.goldPrimary,
+    onPrimary = ConsoleObsidianPalette.onGold,
+    primaryContainer = ConsoleObsidianPalette.goldContainer,
+    onPrimaryContainer = ConsoleObsidianPalette.goldBright,
+    secondary = ConsoleObsidianPalette.cyanSpatial,
+    onSecondary = Color(0xFF042219),
+    secondaryContainer = Color(0xFF123229),
+    onSecondaryContainer = ConsoleObsidianPalette.cyanSpatial,
+    tertiary = ConsoleObsidianPalette.cyanIce,
+    background = ConsoleObsidianPalette.bgCanvas,
+    surface = ConsoleObsidianPalette.surfaceRack,
+    surfaceVariant = ConsoleObsidianPalette.surfaceCard,
+    surfaceContainerHigh = ConsoleObsidianPalette.surfaceElevated,
+    onBackground = ConsoleObsidianPalette.textPrimary,
+    onSurface = ConsoleObsidianPalette.textPrimary,
+    onSurfaceVariant = ConsoleObsidianPalette.textSecondary,
+    outline = ConsoleObsidianPalette.borderHairline,
+    outlineVariant = ConsoleObsidianPalette.borderSubtle,
+    error = ConsoleObsidianPalette.coralRight,
 )
 
-private val OledBlackColors: ColorScheme = darkColorScheme(
-    primary = Color(0xFFC49EE6),
-    secondary = Color(0xFF4FD1BE),
-    tertiary = Color(0xFFE5AD21),
-    background = Color(0xFF000000),
-    surface = Color(0xFF090B10),
-    surfaceVariant = Color(0xFF111520),
-    onPrimary = Color(0xFF180D24),
-    onSecondary = Color(0xFF051C18),
-    onBackground = Color(0xFFD1D5DB),
-    onSurface = Color(0xFFD1D5DB),
-    onSurfaceVariant = Color(0xFF8B93A3),
-    outline = Color(0xFF232938),
-    error = Color(0xFFEF4444),
+private val OledStudioM3Colors: ColorScheme = darkColorScheme(
+    primary = OledPitchBlackPalette.goldPrimary,
+    onPrimary = OledPitchBlackPalette.onGold,
+    primaryContainer = OledPitchBlackPalette.goldContainer,
+    onPrimaryContainer = OledPitchBlackPalette.goldBright,
+    secondary = OledPitchBlackPalette.cyanSpatial,
+    onSecondary = Color(0xFF031B14),
+    secondaryContainer = Color(0xFF0D261F),
+    onSecondaryContainer = OledPitchBlackPalette.cyanSpatial,
+    tertiary = OledPitchBlackPalette.cyanIce,
+    background = OledPitchBlackPalette.bgCanvas,
+    surface = OledPitchBlackPalette.surfaceRack,
+    surfaceVariant = OledPitchBlackPalette.surfaceCard,
+    surfaceContainerHigh = OledPitchBlackPalette.surfaceElevated,
+    onBackground = OledPitchBlackPalette.textPrimary,
+    onSurface = OledPitchBlackPalette.textPrimary,
+    onSurfaceVariant = OledPitchBlackPalette.textSecondary,
+    outline = OledPitchBlackPalette.borderHairline,
+    outlineVariant = OledPitchBlackPalette.borderSubtle,
+    error = OledPitchBlackPalette.coralRight,
 )
 
 @Composable
@@ -60,10 +73,14 @@ fun DissolveTheme(
     oledPureBlack: Boolean,
     content: @Composable () -> Unit,
 ) {
-    MaterialTheme(
-        colorScheme = if (oledPureBlack) OledBlackColors else SoftNightColors,
-        content = content,
-    )
+    val studioPalette = if (oledPureBlack) OledPitchBlackPalette else ConsoleObsidianPalette
+    val colorScheme = if (oledPureBlack) OledStudioM3Colors else ObsidianStudioM3Colors
+    CompositionLocalProvider(LocalStudioColors provides studioPalette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            content = content,
+        )
+    }
 }
 
 fun createLocalizedContext(baseContext: Context, language: AppLanguage): Context {

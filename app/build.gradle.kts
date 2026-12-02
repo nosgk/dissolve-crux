@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -39,14 +41,43 @@ android {
     }
 
     signingConfigs {
-        val ksPath = System.getenv("KEYSTORE_PATH")
-        val ksFile = if (!ksPath.isNullOrBlank()) file(ksPath) else null
-        if (ksFile != null && ksFile.exists()) {
+        val envKsPath = System.getenv("KEYSTORE_PATH")
+        val envStorePass = System.getenv("STORE_PASSWORD")
+        val envAlias = System.getenv("KEY_ALIAS")
+        val envKeyPass = System.getenv("KEY_PASSWORD")
+
+        val localPropsFile = rootProject.file("keystore.properties")
+        val localProps = Properties().apply {
+            if (localPropsFile.exists()) {
+                localPropsFile.inputStream().use { load(it) }
+            }
+        }
+
+        val ksFile = when {
+            !envKsPath.isNullOrBlank() -> file(envKsPath)
+            !localProps.getProperty("storeFile").isNullOrBlank() ->
+                rootProject.file(localProps.getProperty("storeFile"))
+            else -> null
+        }
+        val resolvedStorePass = envStorePass?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty("storePassword")
+        val resolvedAlias = envAlias?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty("keyAlias")
+        val resolvedKeyPass = envKeyPass?.takeIf { it.isNotBlank() }
+            ?: localProps.getProperty("keyPassword")
+
+        if (
+            ksFile != null &&
+            ksFile.exists() &&
+            !resolvedStorePass.isNullOrBlank() &&
+            !resolvedAlias.isNullOrBlank() &&
+            !resolvedKeyPass.isNullOrBlank()
+        ) {
             create("release") {
                 storeFile = ksFile
-                storePassword = System.getenv("STORE_PASSWORD")
-                keyAlias = System.getenv("KEY_ALIAS")
-                keyPassword = System.getenv("KEY_PASSWORD")
+                storePassword = resolvedStorePass
+                keyAlias = resolvedAlias
+                keyPassword = resolvedKeyPass
             }
         }
     }

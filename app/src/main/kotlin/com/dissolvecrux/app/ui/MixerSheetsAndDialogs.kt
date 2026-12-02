@@ -976,7 +976,7 @@ fun TouchLockOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (dimMode) Color.Black else Color.Black.copy(alpha = 0.58f))
+            .background(if (dimMode) Color.Black else StudioTheme.colors.scrimStrong)
             .pointerInput(Unit) {
                 awaitPointerEventScope {
                     while (true) {
@@ -986,6 +986,7 @@ fun TouchLockOverlay(
             },
         contentAlignment = if (dimMode) Alignment.Center else Alignment.BottomCenter,
     ) {
+        val palette = StudioTheme.colors
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -998,7 +999,7 @@ fun TouchLockOverlay(
                 Text(
                     text = presetName,
                     style = MaterialTheme.typography.titleLarge,
-                    color = Color(0xFF7B6B8D),
+                    color = palette.goldDim,
                 )
                 if (sleepState.active) {
                     val secTotal = (sleepState.remainingMs / 1000L).coerceAtLeast(0L)
@@ -1008,8 +1009,8 @@ fun TouchLockOverlay(
                             (secTotal / 60L).toInt(),
                             (secTotal % 60L).toInt(),
                         ),
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = Color(0xFF458077),
+                        style = MaterialTheme.typography.headlineMedium.tabularNums(),
+                        color = palette.cyanSpatial.copy(alpha = 0.58f),
                     )
                 }
                 IconButton(
@@ -1018,21 +1019,21 @@ fun TouchLockOverlay(
                 ) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                        contentDescription = null,
-                        tint = Color(0xFF7B6B8D),
+                        contentDescription = tr(if (isPlaying) R.string.action_pause else R.string.action_play),
+                        tint = palette.goldDim,
                         modifier = Modifier.size(40.dp),
                     )
                 }
                 Text(
                     text = tr(R.string.dim_mode_hint),
                     style = MaterialTheme.typography.bodySmall,
-                    color = Color(0xFF555B66),
+                    color = palette.textMuted,
                 )
             }
 
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = if (dimMode) 0.45f else 0.95f),
+                shape = RoundedCornerShape(16.dp),
+                color = palette.surfaceRack.copy(alpha = if (dimMode) 0.55f else 0.96f),
                 modifier = Modifier
                     .fillMaxWidth()
                     .pointerInput(Unit) {
@@ -1057,7 +1058,7 @@ fun TouchLockOverlay(
                         Icon(
                             imageVector = Icons.Rounded.LockOpen,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = palette.goldPrimary,
                         )
                         Text(
                             text = if (dimMode) {
@@ -1068,11 +1069,13 @@ fun TouchLockOverlay(
                                 }"
                             },
                             style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
+                            color = palette.textPrimary,
                         )
                     }
                     LinearProgressIndicator(
                         progress = { progress },
+                        color = palette.goldPrimary,
+                        trackColor = palette.borderHairline,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }

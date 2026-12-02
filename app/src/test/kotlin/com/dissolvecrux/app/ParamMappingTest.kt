@@ -45,4 +45,23 @@ class ParamMappingTest {
         assertEquals("0.63s", ParamMapping.formatIntervalSeconds(0.6328f))
         assertEquals("50%", ParamMapping.formatPercent(0.5f))
     }
+
+    @Test
+    fun decibelAndSemitoneConversions_areAccurate() {
+        assertEquals(1.0f, ParamMapping.dbToLinearGain(0f), 1e-5f)
+        assertEquals(0.501187f, ParamMapping.dbToLinearGain(-6f), 1e-3f)
+        assertEquals(0.0f, ParamMapping.dbToLinearGain(-36f), 1e-6f)
+        assertEquals(0.0f, ParamMapping.linearGainToDb(1.0f), 1e-4f)
+        assertEquals("0 dB", ParamMapping.formatSignedDb(0f))
+        assertEquals("-6 dB", ParamMapping.formatSignedDb(-6f))
+        assertEquals("+3.5 dB", ParamMapping.formatSignedDb(3.5f))
+        assertEquals("-∞ dB", ParamMapping.formatSignedDb(-36f))
+
+        assertEquals(0f, ParamMapping.rateToSemitones(1.0f), 1e-4f)
+        assertEquals(12f, ParamMapping.rateToSemitones(2.0f), 1e-4f)
+        assertEquals(-12f, ParamMapping.rateToSemitones(0.5f), 1e-4f)
+        assertEquals("+12st", ParamMapping.formatSemitones(2.0f))
+        assertEquals("-12st", ParamMapping.formatSemitones(0.5f))
+        assertEquals("1.00x", ParamMapping.formatRateMultiplier(1.0f))
+    }
 }

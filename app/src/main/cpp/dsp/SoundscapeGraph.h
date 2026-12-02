@@ -487,6 +487,12 @@ public:
     const std::string& soundSetId() const { return soundSetId_; }
     double readPos() const { return readPos_; }
 
+    bool isAudible() const {
+        return activeClip_ != nullptr && activeClip_->frameCount > 0 &&
+               ((active_ && !effectiveMuted_) || activeRamp_.isRamping() || muteRamp_.isRamping() ||
+                activeRamp_.current() * muteRamp_.current() > 1e-6f);
+    }
+
 private:
     std::string id_;
     std::string soundSetId_;
@@ -593,6 +599,10 @@ public:
         pendingVolume_.store(std::clamp(volume, 0.0f, 1.5f), std::memory_order_relaxed);
         pendingEffectiveMuted_.store(effectiveMuted, std::memory_order_relaxed);
         paramsDirty_.store(true, std::memory_order_release);
+    }
+
+    bool isAudible() const {
+        return !effectiveMuted_ || muteRamp_.isRamping() || muteRamp_.current() > 1e-6f;
     }
 
     void render(float* masterL, float* masterR, int numFrames) {

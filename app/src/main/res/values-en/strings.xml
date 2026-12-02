@@ -146,4 +146,95 @@
     <string name="sounds_filter_looping">Looping</string>
     <string name="sounds_meta_interval">Random · %1$d clips · %2$s</string>
     <string name="sounds_meta_loop">Loop · %1$d clips · %2$s</string>
+
+    <!-- Studio Console v2 Strings -->
+    <string name="studio_brand_title">Dissolve ASMR 3D</string>
+    <string name="studio_engine_pill_online">Engine Live (%1$d voices)</string>
+    <string name="studio_engine_pill_idle">Offline DSP Ready</string>
+    <string name="studio_engine_pill_decoding">Decoding %1$d/%2$d</string>
+
+    <string name="tab_presets">Presets</string>
+    <string name="tab_spatial_studio">Spatial Studio</string>
+    <string name="tab_sound_library">Sound Library</string>
+    <string name="tab_settings">Settings</string>
+
+    <string name="channel_left_header">Left Ch / L Bus</string>
+    <string name="channel_right_header">Right Ch / R Bus</string>
+    <string name="stereo_lock_on">Stereo Link</string>
+    <string name="stereo_lock_off">Unlinked L/R</string>
+    <string name="channel_trim_dec">Trim -1 dB</string>
+    <string name="channel_trim_inc">Trim +1 dB</string>
+    <string name="channel_trim_reset">Reset 0 dB</string>
+    <string name="stereo_meters_compact">L/R Live Output Meter · %1$s</string>
+
+    <string name="spatial_rack_header">3D Spatial Reverb &amp; FX Rack</string>
+    <string name="spatial_rack_empty">Direct bypass (no FX in layer) · Add Spatial Reverb or Filter</string>
+    <string name="spatial_quick_add_reverb">Mount 3D Spatial Reverb</string>
+    <string name="knob_reverb_time">Room Size</string>
+    <string name="knob_reverb_time_sub">(Reverb Time)</string>
+    <string name="knob_reverb_decay">Decay</string>
+    <string name="knob_reverb_decay_sub">(Slope)</string>
+    <string name="knob_reverb_wet">Wet Mix</string>
+    <string name="knob_reverb_wet_sub">(Effect)</string>
+    <string name="knob_reverb_dry">Dry Mix</string>
+    <string name="knob_reverb_dry_sub">(Direct)</string>
+    <string name="knob_cutoff">Cutoff</string>
+    <string name="knob_cutoff_sub">(Freq Hz)</string>
+    <string name="knob_stereo_width">Stereo Width</string>
+    <string name="knob_stereo_width_sub">(Mid/Side)</string>
+    <string name="knob_delay_left">Left Delay</string>
+    <string name="knob_delay_left_sub">(Haas L)</string>
+    <string name="knob_delay_right">Right Delay</string>
+    <string name="knob_delay_right_sub">(Haas R)</string>
+    <string name="filter_slot_reverb">Reverb</string>
+    <string name="filter_slot_lowpass">Lowpass</string>
+    <string name="filter_slot_highpass">Highpass</string>
+    <string name="filter_slot_width">Width</string>
+    <string name="filter_slot_delay">Delay</string>
+
+    <string name="source_editor_header">Selected Source Editor</string>
+    <string name="source_editor_empty">Select a waveform pad below or tap "+ Add Sound" to mount a track</string>
+    <string name="source_fader_volume">Track Gain</string>
+    <string name="source_fader_layer">Layer Bus</string>
+    <string name="knob_interval_title">Interval</string>
+    <string name="knob_interval_sub">Uniform Random Trigger</string>
+    <string name="knob_pitch_min_title">Pitch Min</string>
+    <string name="knob_pitch_max_title">Pitch Max</string>
+    <string name="knob_pitch_loop_title">Loop Speed / Pitch</string>
+    <string name="binaural_pan_header">Pan Range</string>
+    <string name="binaural_pan_center_label">3D Binaural Arc</string>
+    <string name="binaural_pan_center_sub">(Stereo Span)</string>
+    <string name="binaural_loop_fixed">Native Stereo Loop</string>
+    <string name="btn_solo_bilingual">Solo\nTrack</string>
+    <string name="btn_mute_bilingual">Mute\nTrack</string>
+    <string name="btn_audition_clip">Audition One-Shot</string>
+
+    <string name="matrix_source_origin">Layer ▸</string>
+    <string name="cat_active_tracks">Mounted (%1$d)</string>
+    <string name="cat_all_sets">All (%1$d)</string>
+    <string name="cat_core_sets">Original (%1$d)</string>
+    <string name="cat_stomach_sets">Stomach (%1$d)</string>
+    <string name="cat_liquid_sets">Liquid (%1$d)</string>
+    <string name="cat_squish_sets">Squish (%1$d)</string>
+    <string name="cat_burp_sets">Burps (%1$d)</string>
+    <string name="cat_loop_sets">Loops (%1$d)</string>
+    <string name="cat_favorites">★ Starred (%1$d)</string>
+    <string name="favorite_toggle_desc">Star or unstar sound set</string>
+    <string name="pad_mount_to_layer">Mount to Layer</string>
+
+    <string name="dock_master_volume">Master</string>
+    <string name="dock_sleep_off">Sleep Timer (Off)</string>
+    <string name="dock_sleep_active">Sleep (%1$s)</string>
+    <string name="dock_touch_lock">Touch Lock</string>
+    <string name="dock_transport_playing">Pause · Looping Scene</string>
+    <string name="dock_transport_paused">Play / Pause / Loop</string>
+    <string name="dock_global_switch">Console\nView</string>
+    <string name="dock_layers_drawer">Soundscape Layers</string>
+
+    <string name="settings_orientation_title">Studio Console Orientation</string>
+    <string name="orient_auto">Adaptive Auto</string>
+    <string name="orient_landscape">Panoramic Landscape</string>
+    <string name="orient_portrait">Portrait Deck</string>
+    <string name="settings_pillow_balance_title">Pillow-Mode Ear Balance Trim</string>
+    <string name="settings_pillow_balance_desc">Unlink stereo channels to attenuate your pillow-side ear independently</string>
 </resources>

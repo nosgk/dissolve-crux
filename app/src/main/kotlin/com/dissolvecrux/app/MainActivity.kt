@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.os.Build
@@ -15,12 +16,14 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
+import com.dissolvecrux.app.data.StudioOrientationMode
 import com.dissolvecrux.app.service.PlaybackService
 import com.dissolvecrux.app.service.PlaybackServiceState
 import com.dissolvecrux.app.service.SleepTimerState
@@ -66,8 +69,20 @@ class MainActivity : ComponentActivity() {
                 .collectAsState()
 
             val baseContext = LocalContext.current
-            val localizedContext = remember(baseContext, playbackState.language) {
+            val liveConfig = LocalConfiguration.current
+            val localizedContext = remember(baseContext, liveConfig, playbackState.language) {
                 createLocalizedContext(baseContext, playbackState.language)
+            }
+
+            LaunchedEffect(playbackState.orientationMode) {
+                val targetOrientation = when (playbackState.orientationMode) {
+                    StudioOrientationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+                    StudioOrientationMode.LANDSCAPE_CONSOLE -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                    StudioOrientationMode.PORTRAIT_DECK -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                }
+                if (requestedOrientation != targetOrientation) {
+                    requestedOrientation = targetOrientation
+                }
             }
 
             CompositionLocalProvider(
@@ -107,6 +122,11 @@ class MainActivity : ComponentActivity() {
                         onCancelSleepTimer = { boundService?.cancelSleepTimer() },
                         onToggleOledBlack = { enabled -> boundService?.setOledPureBlack(enabled) },
                         onSelectLanguage = { lang -> boundService?.setAppLanguage(lang) },
+                        onToggleFavorite = { id -> boundService?.toggleFavoriteSoundSet(id) },
+                        onSetStereoBalance = { locked, lDb, rDb ->
+                            boundService?.setStereoBalance(locked, lDb, rDb)
+                        },
+                        onSetOrientationMode = { mode -> boundService?.setOrientationMode(mode) },
                         onPreviewClip = { clip -> boundService?.previewClip(clip) },
                         onStopPreview = { boundService?.stopPreview() },
                     )

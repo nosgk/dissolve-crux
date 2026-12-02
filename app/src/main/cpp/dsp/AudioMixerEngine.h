@@ -3,6 +3,7 @@
 #include "SoundscapeGraph.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -31,13 +32,24 @@ struct LoopingClipUpdate {
  */
 class AudioMixerEngine {
 public:
+    static constexpr int kScopePoints = 64;
+    static constexpr int kTelemetryFloats = 6 + kScopePoints * 2;
+
     explicit AudioMixerEngine(float initialSampleRate = 48000.0f)
             : sampleRate_(initialSampleRate) {
         masterVolumeSmoother_.configure(0.05f, sampleRate_);
         masterVolumeSmoother_.reset(1.0f);
+        leftTrimSmoother_.configure(0.05f, sampleRate_);
+        leftTrimSmoother_.reset(1.0f);
+        rightTrimSmoother_.configure(0.05f, sampleRate_);
+        rightTrimSmoother_.reset(1.0f);
         sleepTimerSmoother_.configure(0.10f, sampleRate_);
         sleepTimerSmoother_.reset(1.0f);
         playbackRamp_.reset(0.0f);
+        for (int i = 0; i < kScopePoints; ++i) {
+            scopeL_[static_cast<size_t>(i)].store(0.0f, std::memory_order_relaxed);
+            scopeR_[static_cast<size_t>(i)].store(0.0f, std::memory_order_relaxed);
+        }
         mixL_.reserve(8192);
         mixR_.reserve(8192);
     }
@@ -47,6 +59,8 @@ public:
         std::lock_guard<std::mutex> lock(sceneMutex_);
         sampleRate_ = sampleRate;
         masterVolumeSmoother_.configure(0.05f, sampleRate_);
+        leftTrimSmoother_.configure(0.05f, sampleRate_);
+        rightTrimSmoother_.configure(0.05f, sampleRate_);
         sleepTimerSmoother_.configure(0.10f, sampleRate_);
         for (auto& sc : soundscapes_) {
             sc->prepare(sampleRate_);
@@ -165,6 +179,11 @@ public:
         masterVolumeTarget_.store(std::clamp(volume, 0.0f, 1.5f), std::memory_order_relaxed);
     }
 
+    void setChannelTrim(float leftGain, float rightGain) {
+        leftTrimTarget_.store(std::clamp(leftGain, 0.0f, 2.0f), std::memory_order_relaxed);
+        rightTrimTarget_.store(std::clamp(rightGain, 0.0f, 2.0f), std::memory_order_relaxed);
+    }
+
     void setSleepTimerGain(float gain) {
         sleepGainTarget_.store(std::clamp(gain, 0.0f, 1.0f), std::memory_order_relaxed);
     }
@@ -186,6 +205,55 @@ public:
     }
 
     /**
+     * Lock-free snapshot of real-time stereo peak, RMS, active polyphony, stereo correlation,
+     * and 64-point decimated L/R waveform scope samples. Never locks or allocates.
+     * Layout: [peakL, peakR, rmsL, rmsR, activeVoices, correlation, scopeL(64), scopeR(64)].
+     */
+    void pollTelemetry(float* outFloats, int length) {
+        if (outFloats == nullptr || length < kTelemetryFloats) return;
+
+        const bool activeNow =
+                playing_.load(std::memory_order_relaxed) ||
+                previewActiveAtomic_.load(std::memory_order_relaxed) ||
+                !isPlaybackRampSettled();
+
+        if (!activeNow) {
+            const float decayedPeakL = telemetryPeakL_.load(std::memory_order_relaxed) * 0.72f;
+            const float decayedPeakR = telemetryPeakR_.load(std::memory_order_relaxed) * 0.72f;
+            const float decayedRmsL = telemetryRmsL_.load(std::memory_order_relaxed) * 0.72f;
+            const float decayedRmsR = telemetryRmsR_.load(std::memory_order_relaxed) * 0.72f;
+            telemetryPeakL_.store(decayedPeakL < 1e-4f ? 0.0f : decayedPeakL, std::memory_order_relaxed);
+            telemetryPeakR_.store(decayedPeakR < 1e-4f ? 0.0f : decayedPeakR, std::memory_order_relaxed);
+            telemetryRmsL_.store(decayedRmsL < 1e-4f ? 0.0f : decayedRmsL, std::memory_order_relaxed);
+            telemetryRmsR_.store(decayedRmsR < 1e-4f ? 0.0f : decayedRmsR, std::memory_order_relaxed);
+        }
+
+        // Consume held peak since previous UI poll while preserving smooth ballistic falloff.
+        const float pL = telemetryPeakL_.load(std::memory_order_relaxed);
+        const float pR = telemetryPeakR_.load(std::memory_order_relaxed);
+        telemetryPeakL_.store(pL * 0.86f, std::memory_order_relaxed);
+        telemetryPeakR_.store(pR * 0.86f, std::memory_order_relaxed);
+
+        outFloats[0] = pL;
+        outFloats[1] = pR;
+        outFloats[2] = telemetryRmsL_.load(std::memory_order_relaxed);
+        outFloats[3] = telemetryRmsR_.load(std::memory_order_relaxed);
+        outFloats[4] = activeNow
+                ? static_cast<float>(lastObservedActiveVoices_.load(std::memory_order_relaxed))
+                : 0.0f;
+        outFloats[5] = telemetryCorrelation_.load(std::memory_order_relaxed);
+
+        const int cursor = scopeWriteCursor_.load(std::memory_order_relaxed) & (kScopePoints - 1);
+        const float scopeScale = activeNow ? 1.0f : 0.0f;
+        for (int k = 0; k < kScopePoints; ++k) {
+            const int idx = (cursor + k) & (kScopePoints - 1);
+            outFloats[6 + k] = scopeL_[static_cast<size_t>(idx)].load(std::memory_order_relaxed) * scopeScale;
+            outFloats[6 + kScopePoints + k] =
+                    scopeR_[static_cast<size_t>(idx)].load(std::memory_order_relaxed) * scopeScale;
+        }
+    }
+
+    /**
      * Renders stereo interleaved Float32 frames. Safe for Oboe real-time audio callbacks.
      */
     void renderFrames(float* outInterleaved, int numFrames) {
@@ -193,6 +261,8 @@ public:
 
         // Apply atomic parameter targets lock-free.
         masterVolumeSmoother_.setTarget(masterVolumeTarget_.load(std::memory_order_relaxed));
+        leftTrimSmoother_.setTarget(leftTrimTarget_.load(std::memory_order_relaxed));
+        rightTrimSmoother_.setTarget(rightTrimTarget_.load(std::memory_order_relaxed));
         sleepTimerSmoother_.setTarget(sleepGainTarget_.load(std::memory_order_relaxed));
 
         if (playbackChangePending_.exchange(false, std::memory_order_acquire)) {
@@ -242,12 +312,26 @@ private:
     std::vector<std::shared_ptr<SoundscapeNode>> soundscapes_;
 
     std::atomic<float> masterVolumeTarget_{1.0f};
+    std::atomic<float> leftTrimTarget_{1.0f};
+    std::atomic<float> rightTrimTarget_{1.0f};
     std::atomic<float> sleepGainTarget_{1.0f};
     std::atomic<bool> playing_{false};
     std::atomic<float> pendingPlaybackRampSec_{0.08f};
     std::atomic<bool> playbackChangePending_{false};
     std::atomic<int> lastObservedActiveVoices_{0};
     std::atomic<bool> previewActiveAtomic_{false};
+
+    // Lock-free telemetry atomics updated on audio thread with memory_order_relaxed.
+    std::atomic<float> telemetryPeakL_{0.0f};
+    std::atomic<float> telemetryPeakR_{0.0f};
+    std::atomic<float> telemetryRmsL_{0.0f};
+    std::atomic<float> telemetryRmsR_{0.0f};
+    std::atomic<float> telemetryCorrelation_{0.0f};
+    std::array<std::atomic<float>, kScopePoints> scopeL_{};
+    std::array<std::atomic<float>, kScopePoints> scopeR_{};
+    std::atomic<int> scopeWriteCursor_{0};
+    int scopeDecimCounter_ = 0;
+    int scopeWriteIdx_ = 0;
 
     struct PreviewVoice {
         bool active = false;
@@ -260,6 +344,8 @@ private:
     PreviewVoice preview_;
 
     ExpSmoother masterVolumeSmoother_;
+    ExpSmoother leftTrimSmoother_;
+    ExpSmoother rightTrimSmoother_;
     ExpSmoother sleepTimerSmoother_;
     LinearRamp playbackRamp_;
     std::vector<float> mixL_;
@@ -278,6 +364,11 @@ private:
             for (int i = 0; i < numFrames * 2; ++i) {
                 outInterleaved[i] = 0.0f;
             }
+            lastObservedActiveVoices_.store(0, std::memory_order_relaxed);
+            telemetryPeakL_.store(0.0f, std::memory_order_relaxed);
+            telemetryPeakR_.store(0.0f, std::memory_order_relaxed);
+            telemetryRmsL_.store(0.0f, std::memory_order_relaxed);
+            telemetryRmsR_.store(0.0f, std::memory_order_relaxed);
             return;
         }
 
@@ -288,8 +379,13 @@ private:
         if (mainActive) {
             for (auto& sc : soundscapes_) {
                 sc->render(mixL_.data(), mixR_.data(), numFrames);
-                for (const auto& src : sc->intervalSources_) {
-                    activeVoices += src->activeVoiceCount();
+                if (sc->isAudible()) {
+                    for (const auto& src : sc->intervalSources_) {
+                        activeVoices += src->activeVoiceCount();
+                    }
+                    for (const auto& src : sc->loopingSources_) {
+                        if (src->isAudible()) activeVoices += 1;
+                    }
                 }
             }
         }
@@ -331,10 +427,55 @@ private:
             }
         }
 
+        float blockPeakL = 0.0f;
+        float blockPeakR = 0.0f;
+        double sumSqL = 0.0;
+        double sumSqR = 0.0;
+        double sumCross = 0.0;
+        constexpr int kScopeStride = 12;
+
         for (int i = 0; i < numFrames; ++i) {
-            outInterleaved[i * 2] = softLimit(mixL_[static_cast<size_t>(i)]);
-            outInterleaved[i * 2 + 1] = softLimit(mixR_[static_cast<size_t>(i)]);
+            const float trimL = leftTrimSmoother_.next();
+            const float trimR = rightTrimSmoother_.next();
+            const float outL = softLimit(mixL_[static_cast<size_t>(i)] * trimL);
+            const float outR = softLimit(mixR_[static_cast<size_t>(i)] * trimR);
+            outInterleaved[i * 2] = outL;
+            outInterleaved[i * 2 + 1] = outR;
+
+            const float absL = std::abs(outL);
+            const float absR = std::abs(outR);
+            if (absL > blockPeakL) blockPeakL = absL;
+            if (absR > blockPeakR) blockPeakR = absR;
+            sumSqL += static_cast<double>(outL) * static_cast<double>(outL);
+            sumSqR += static_cast<double>(outR) * static_cast<double>(outR);
+            sumCross += static_cast<double>(outL) * static_cast<double>(outR);
+
+            if (++scopeDecimCounter_ >= kScopeStride) {
+                scopeDecimCounter_ = 0;
+                scopeL_[static_cast<size_t>(scopeWriteIdx_)].store(outL, std::memory_order_relaxed);
+                scopeR_[static_cast<size_t>(scopeWriteIdx_)].store(outR, std::memory_order_relaxed);
+                scopeWriteIdx_ = (scopeWriteIdx_ + 1) & (kScopePoints - 1);
+            }
         }
+        scopeWriteCursor_.store(scopeWriteIdx_, std::memory_order_relaxed);
+
+        const float invN = 1.0f / static_cast<float>(numFrames);
+        const float rmsL = std::sqrt(static_cast<float>(sumSqL) * invN);
+        const float rmsR = std::sqrt(static_cast<float>(sumSqR) * invN);
+        const double denom = std::sqrt(sumSqL * sumSqR);
+        const float corr = (denom > 1e-9)
+                ? std::clamp(static_cast<float>(sumCross / denom), -1.0f, 1.0f)
+                : 0.0f;
+
+        const float prevPeakL = telemetryPeakL_.load(std::memory_order_relaxed);
+        const float prevPeakR = telemetryPeakR_.load(std::memory_order_relaxed);
+        const float prevRmsL = telemetryRmsL_.load(std::memory_order_relaxed);
+        const float prevRmsR = telemetryRmsR_.load(std::memory_order_relaxed);
+        telemetryPeakL_.store(std::max(blockPeakL, prevPeakL * 0.94f), std::memory_order_relaxed);
+        telemetryPeakR_.store(std::max(blockPeakR, prevPeakR * 0.94f), std::memory_order_relaxed);
+        telemetryRmsL_.store(prevRmsL * 0.65f + rmsL * 0.35f, std::memory_order_relaxed);
+        telemetryRmsR_.store(prevRmsR * 0.65f + rmsR * 0.35f, std::memory_order_relaxed);
+        telemetryCorrelation_.store(corr, std::memory_order_relaxed);
     }
 };
 

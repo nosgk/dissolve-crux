@@ -217,7 +217,7 @@ fun PrecisionRangeSlider(
 }
 
 @Composable
-private fun SingleNumberEditDialog(
+internal fun SingleNumberEditDialog(
     label: String,
     initialDisplayValue: Float,
     minDisplay: Float,
@@ -266,7 +266,7 @@ private fun SingleNumberEditDialog(
 }
 
 @Composable
-private fun RangeNumberEditDialog(
+internal fun RangeNumberEditDialog(
     label: String,
     initialLow: Float,
     initialHigh: Float,

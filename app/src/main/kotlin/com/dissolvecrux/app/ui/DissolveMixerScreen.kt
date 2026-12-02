@@ -1,70 +1,36 @@
 package com.dissolvecrux.app.ui
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import android.provider.Settings
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.Delete
-import androidx.compose.material.icons.rounded.Edit
-import androidx.compose.material.icons.rounded.GraphicEq
-import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Timer
-import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -72,11 +38,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
+import com.dissolvecrux.app.audio.AudioTelemetryTracker
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.MixerSceneState
+import com.dissolvecrux.app.audio.NativeAudioBridge
 import com.dissolvecrux.app.audio.SceneMixCalculator
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
@@ -85,20 +53,35 @@ import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
+import com.dissolvecrux.app.data.StudioOrientationMode
+import com.dissolvecrux.app.data.StudioSoundCategory
+import com.dissolvecrux.app.data.WaveformEnvelopeCache
 import com.dissolvecrux.app.service.PlaybackServiceState
 import com.dissolvecrux.app.service.SavedPreset
 import com.dissolvecrux.app.service.SleepTimerState
+import com.dissolvecrux.app.ui.components.CompactStereoMeterStrip
+import com.dissolvecrux.app.ui.components.StereoLevelMeterCard
+import com.dissolvecrux.app.ui.modules.MasterTransportDock
+import com.dissolvecrux.app.ui.modules.SelectedSourceEditor
+import com.dissolvecrux.app.ui.modules.SpatialDspRack
+import com.dissolvecrux.app.ui.modules.StudioTopBar
+import com.dissolvecrux.app.ui.modules.StudioWorkspaceTab
+import com.dissolvecrux.app.ui.modules.WaveformPadMatrix
+import com.dissolvecrux.app.ui.tabs.PresetsWorkspace
+import com.dissolvecrux.app.ui.tabs.SettingsWorkspace
+import com.dissolvecrux.app.ui.tabs.SoundLibraryWorkspace
+import com.dissolvecrux.app.ui.tabs.SoundscapeLayersBottomSheet
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.UUID
-import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 
-private enum class ActiveSheet {
+private enum class ActiveStudioSheet {
     NONE,
+    LAYERS,
     ADD_SOUND,
     ADD_FILTER,
-    PRESETS,
     SLEEP_TIMER,
-    SETTINGS,
 }
 
 @Composable
@@ -121,19 +104,67 @@ fun DissolveMixerScreen(
     onCancelSleepTimer: () -> Unit,
     onToggleOledBlack: (Boolean) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
+    onToggleFavorite: (String) -> Unit = {},
+    onSetStereoBalance: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
+    onSetOrientationMode: (StudioOrientationMode) -> Unit = {},
     onPreviewClip: (AudioClipSpec) -> Unit = {},
     onStopPreview: () -> Unit = {},
 ) {
     val context = LocalAppContext.current
-    val isZh = context.isChineseLocale()
+    val palette = StudioTheme.colors
     val scope = rememberCoroutineScope()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    var activeSheet by remember { mutableStateOf(ActiveSheet.NONE) }
+    val reducedMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+
+    var activeTab by remember { mutableStateOf(StudioWorkspaceTab.SPATIAL_STUDIO) }
+    var activeSheet by remember { mutableStateOf(ActiveStudioSheet.NONE) }
+    var matrixCategory by remember { mutableStateOf(StudioSoundCategory.ACTIVE_SCENE) }
+    var portraitMetersExpanded by remember { mutableStateOf(false) }
     var touchLocked by remember { mutableStateOf(false) }
     var dimMode by remember { mutableStateOf(false) }
     var renamingSoundscape by remember { mutableStateOf<SoundscapeState?>(null) }
     var variantPickerTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var previewPulseNonce by remember { mutableIntStateOf(0) }
+
+    val envelopeRevision by WaveformEnvelopeCache.revision.collectAsState()
+    val telemetryTracker = remember { AudioTelemetryTracker() }
+    var telemetry by remember { mutableStateOf(AudioTelemetrySnapshot.Silent) }
+
+    // Battery-aware ~30fps lock-free audio telemetry loop (halted when paused, dimmed, or reduced motion)
+    LaunchedEffect(
+        serviceConnected,
+        state.ready,
+        state.isPlaying,
+        dimMode,
+        reducedMotion,
+        previewPulseNonce,
+    ) {
+        if (!serviceConnected || !state.ready || dimMode || reducedMotion) {
+            telemetry = AudioTelemetrySnapshot.Silent
+            return@LaunchedEffect
+        }
+        while (true) {
+            val previewActive = runCatching { NativeAudioBridge.nativeIsPreviewActive() }.getOrDefault(false)
+            if (state.isPlaying || previewActive) {
+                telemetry = telemetryTracker.pollFromNative()
+                delay(33.milliseconds)
+            } else {
+                val decayed = telemetryTracker.decayTowardSilence()
+                telemetry = decayed
+                if (decayed == AudioTelemetrySnapshot.Silent) break
+                delay(40.milliseconds)
+            }
+        }
+    }
 
     val soundSetById = remember(soundPack) {
         soundPack?.soundSets?.associateBy { it.id }.orEmpty()
@@ -158,705 +189,553 @@ fun DissolveMixerScreen(
         }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        Scaffold(
+    fun triggerAuditionClip(clip: AudioClipSpec) {
+        previewPulseNonce += 1
+        onPreviewClip(clip)
+    }
+
+    fun mountSoundSetToActiveLayer(setDef: SoundSetDefinition, switchToStudio: Boolean = false) {
+        val sc = activeSoundscape ?: return
+        val newTrack = buildTrackFromDefaults(setDef)
+        val nextSc = sc.copy(
+            sources = sc.sources + newTrack,
+            selectedSourceId = newTrack.id,
+        )
+        onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+        matrixCategory = StudioSoundCategory.ACTIVE_SCENE
+        if (switchToStudio) {
+            activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+        }
+    }
+
+    fun stepLeftTrim(delta: Float) {
+        val nextL = (state.leftTrimDb + delta).coerceIn(-24f, 6f)
+        onSetStereoBalance(
+            state.stereoBalanceLocked,
+            nextL,
+            if (state.stereoBalanceLocked) nextL else state.rightTrimDb,
+        )
+    }
+
+    fun stepRightTrim(delta: Float) {
+        val nextR = (state.rightTrimDb + delta).coerceIn(-24f, 6f)
+        onSetStereoBalance(
+            state.stereoBalanceLocked,
+            if (state.stereoBalanceLocked) nextR else state.leftTrimDb,
+            nextR,
+        )
+    }
+
+    fun toggleStereoLink() {
+        val nextLocked = !state.stereoBalanceLocked
+        val synced = if (nextLocked) {
+            ((state.leftTrimDb + state.rightTrimDb) * 0.5f).coerceIn(-24f, 6f)
+        } else {
+            state.leftTrimDb
+        }
+        onSetStereoBalance(nextLocked, synced, if (nextLocked) synced else state.rightTrimDb)
+    }
+
+    fun cycleOrientationMode() {
+        val next = when (state.orientationMode) {
+            StudioOrientationMode.AUTO -> StudioOrientationMode.LANDSCAPE_CONSOLE
+            StudioOrientationMode.LANDSCAPE_CONSOLE -> StudioOrientationMode.PORTRAIT_DECK
+            StudioOrientationMode.PORTRAIT_DECK -> StudioOrientationMode.AUTO
+        }
+        onSetOrientationMode(next)
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.bgCanvas),
+    ) {
+        BoxWithConstraints(
             modifier = Modifier
+                .fillMaxSize()
                 .safeDrawingPadding()
                 .then(if (touchLocked || dimMode) Modifier.clearAndSetSemantics {} else Modifier),
-            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-            containerColor = MaterialTheme.colorScheme.background,
-        ) { innerPadding ->
-            if (!serviceConnected || !state.ready || soundPack == null) {
-                val prog = state.loadingProgress
+        ) {
+            val isLandscapeConsole = maxWidth >= 700.dp
+            val padColumns = when {
+                maxWidth >= 840.dp -> 4
+                maxWidth >= 620.dp -> 3
+                else -> 2
+            }
+            val libraryColumns = when {
+                maxWidth >= 860.dp -> 3
+                maxWidth >= 560.dp -> 2
+                else -> 1
+            }
+
+            Scaffold(
+                containerColor = palette.bgCanvas,
+                snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                topBar = {
+                    if (serviceConnected && state.ready && soundPack != null) {
+                        StudioTopBar(
+                            isLandscape = isLandscapeConsole,
+                            activeTab = activeTab,
+                            isPlaying = state.isPlaying,
+                            activeVoices = telemetry.activeVoices,
+                            loadingProgress = state.loadingProgress,
+                            multiLayerEnabled = scene.multiLayerMixEnabled,
+                            onSelectTab = { activeTab = it },
+                            onOpenQuickAdd = { activeSheet = ActiveStudioSheet.ADD_SOUND },
+                            onToggleMultiLayer = {
+                                onUpdateSceneParameters(
+                                    scene.copy(
+                                        multiLayerMixEnabled = !scene.multiLayerMixEnabled,
+                                        selectedSoundscapeId = activeSoundscape?.id,
+                                    ),
+                                )
+                            },
+                            onOpenDimMode = {
+                                dimMode = true
+                                touchLocked = true
+                            },
+                            onOpenTouchLock = { touchLocked = true },
+                            onOpenEngineLayers = { activeSheet = ActiveStudioSheet.LAYERS },
+                        )
+                    }
+                },
+                bottomBar = {
+                    if (serviceConnected && state.ready && soundPack != null) {
+                        MasterTransportDock(
+                            isLandscape = isLandscapeConsole,
+                            isPlaying = state.isPlaying,
+                            playPending = state.playPending,
+                            masterVolume = scene.masterVolume,
+                            sleepState = sleepState,
+                            orientationMode = state.orientationMode,
+                            canCyclePresets = state.presets.size > 1,
+                            onMasterVolumeChange = onMasterVolumeChange,
+                            onTogglePlay = onTogglePlay,
+                            onPrevPreset = {
+                                if (state.presets.size > 1) {
+                                    val prev = (state.activePresetIndex - 1 + state.presets.size) % state.presets.size
+                                    onSelectPreset(prev)
+                                }
+                            },
+                            onNextPreset = {
+                                if (state.presets.size > 1) {
+                                    val next = (state.activePresetIndex + 1) % state.presets.size
+                                    onSelectPreset(next)
+                                }
+                            },
+                            onOpenSleepTimer = { activeSheet = ActiveStudioSheet.SLEEP_TIMER },
+                            onActivateTouchLock = { touchLocked = true },
+                            onOpenLayerDrawer = { activeSheet = ActiveStudioSheet.LAYERS },
+                            onCycleOrientationMode = ::cycleOrientationMode,
+                        )
+                    }
+                },
+            ) { innerPadding ->
+                if (!serviceConnected || !state.ready || soundPack == null) {
+                    val prog = state.loadingProgress
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(innerPadding),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator(color = palette.goldPrimary)
+                            Text(
+                                text = if (prog != null && prog.second > 0) {
+                                    tr(R.string.service_decoding_progress, prog.first, prog.second)
+                                } else {
+                                    tr(R.string.service_connecting)
+                                },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textSecondary,
+                            )
+                        }
+                    }
+                    return@Scaffold
+                }
+
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .padding(innerPadding),
-                    contentAlignment = Alignment.Center,
                 ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator()
-                        Text(
-                            text = if (prog != null && prog.second > 0) {
-                                tr(R.string.service_decoding_progress, prog.first, prog.second)
-                            } else {
-                                tr(R.string.service_connecting)
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                return@Scaffold
-            }
+                    when (activeTab) {
+                        StudioWorkspaceTab.SPATIAL_STUDIO -> {
+                            if (activeSoundscape != null) {
+                                val selectedTrack = activeSoundscape.resolvedSelectedSource()
+                                val selectedTrackSet = selectedTrack?.let { soundSetById[it.soundSetId] }
+                                val selectedTrackEffMuted = selectedTrack?.let {
+                                    effectiveMutes.sourceMuted[it.id] == true
+                                } ?: false
 
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.TopCenter,
-            ) {
-                val isWide = maxWidth >= 760.dp
-
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    // 1. Global Header & Transport Card
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = tr(R.string.app_name),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
-                                    Text(
-                                        text = activePreset?.name ?: tr(R.string.subtitle_offline_engine),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.secondary,
-                                    )
-                                }
-
-                                Button(
-                                    onClick = onTogglePlay,
-                                    modifier = Modifier.heightIn(min = 48.dp),
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = if (state.isPlaying) {
-                                            MaterialTheme.colorScheme.secondary
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                    ),
-                                ) {
-                                    if (state.playPending && !state.isPlaying) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary,
-                                        )
-                                    } else {
-                                        Icon(
-                                            imageVector = if (state.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                            contentDescription = null,
-                                        )
-                                    }
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = tr(
-                                            when {
-                                                state.isPlaying -> R.string.action_pause
-                                                state.playPending -> R.string.action_preparing
-                                                else -> R.string.action_play
-                                            },
-                                        ),
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-
-                            state.loadingProgress?.let { (done, total) ->
-                                if (total > 0) {
-                                    Column(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                                    ) {
-                                        LinearProgressIndicator(
-                                            progress = { (done.toFloat() / total).coerceIn(0f, 1f) },
-                                            modifier = Modifier.fillMaxWidth(),
-                                        )
-                                        Text(
-                                            text = tr(R.string.service_decoding_progress, done, total),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Text(
-                                    text = tr(
-                                        R.string.master_volume_label,
-                                        (scene.masterVolume * 100f).roundToInt(),
-                                    ),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                )
-                                Slider(
-                                    value = scene.masterVolume.coerceIn(0f, 1f),
-                                    onValueChange = onMasterVolumeChange,
-                                    valueRange = 0f..1f,
+                                Column(
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .heightIn(min = 48.dp),
-                                )
-                            }
-
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                AssistChip(
-                                    onClick = { activeSheet = ActiveSheet.PRESETS },
-                                    leadingIcon = { Icon(Icons.Rounded.LibraryMusic, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(tr(R.string.action_presets)) },
-                                )
-                                val timerLabel = if (sleepState.active) {
-                                    val totalSec = (sleepState.remainingMs / 1000L).coerceAtLeast(0L)
-                                    val clock = tr(
-                                        R.string.sleep_timer_remaining,
-                                        (totalSec / 60L).toInt(),
-                                        (totalSec % 60L).toInt(),
-                                    )
-                                    if (sleepState.isFadingOut) "$clock · ${tr(R.string.sleep_timer_fading)}" else clock
-                                } else {
-                                    tr(R.string.action_timer)
-                                }
-                                AssistChip(
-                                    onClick = { activeSheet = ActiveSheet.SLEEP_TIMER },
-                                    leadingIcon = { Icon(Icons.Rounded.Timer, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(timerLabel) },
-                                )
-                                AssistChip(
-                                    onClick = { touchLocked = true },
-                                    leadingIcon = { Icon(Icons.Rounded.Lock, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(tr(R.string.action_lock)) },
-                                )
-                                AssistChip(
-                                    onClick = { dimMode = true; touchLocked = true },
-                                    leadingIcon = { Icon(Icons.Rounded.Bedtime, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(tr(R.string.action_dim_mode)) },
-                                )
-                                AssistChip(
-                                    onClick = { activeSheet = ActiveSheet.SETTINGS },
-                                    leadingIcon = { Icon(Icons.Rounded.Settings, contentDescription = null, modifier = Modifier.size(18.dp)) },
-                                    label = { Text(tr(R.string.action_settings)) },
-                                )
-                            }
-                        }
-                    }
-
-                    // 2. Mix Mode Selector (Plan B: Selected Layer Only by default, optional Multi-Layer Mix)
-                    val activeAudibleLayers = soundscapes.count { sc ->
-                        effectiveMutes.soundscapeMuted[sc.id] != true &&
-                            sc.sources.any { it.active && effectiveMutes.sourceMuted[it.id] != true }
-                    }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                FilterChip(
-                                    selected = !scene.multiLayerMixEnabled,
-                                    onClick = {
-                                        if (scene.multiLayerMixEnabled) {
-                                            onUpdateSceneParameters(
-                                                scene.copy(
-                                                    multiLayerMixEnabled = false,
-                                                    selectedSoundscapeId = activeSoundscape?.id,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                    label = { Text(tr(R.string.mix_mode_single)) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                        selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                    ),
-                                )
-                                FilterChip(
-                                    selected = scene.multiLayerMixEnabled,
-                                    onClick = {
-                                        if (!scene.multiLayerMixEnabled) {
-                                            onUpdateSceneParameters(
-                                                scene.copy(
-                                                    multiLayerMixEnabled = true,
-                                                    selectedSoundscapeId = activeSoundscape?.id,
-                                                ),
-                                            )
-                                        }
-                                    },
-                                    label = { Text(tr(R.string.mix_mode_multi)) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = MaterialTheme.colorScheme.secondary.copy(alpha = 0.25f),
-                                        selectedLabelColor = MaterialTheme.colorScheme.secondary,
-                                    ),
-                                )
-                            }
-                            val selectedName = activeSoundscape?.let {
-                                displaySoundscapeTitle(
-                                    rawName = it.name,
-                                    isChinese = isZh,
-                                    fallbackName = tr(R.string.soundscape_prefix, safeScIdx + 1),
-                                )
-                            } ?: ""
-                            val selectedActiveTracks = activeSoundscape?.sources?.count {
-                                it.active && effectiveMutes.sourceMuted[it.id] != true
-                            } ?: 0
-                            Text(
-                                text = if (scene.multiLayerMixEnabled) {
-                                    tr(R.string.mix_mode_multi_desc, activeAudibleLayers)
-                                } else {
-                                    tr(R.string.mix_mode_single_desc, selectedName, selectedActiveTracks)
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-
-                    // 3. Soundscape Layer Tab Strip
-                    LazyRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        itemsIndexed(soundscapes, key = { _, sc -> sc.id }) { idx, sc ->
-                            val isSelected = idx == safeScIdx
-                            val label = displaySoundscapeTitle(
-                                rawName = sc.name,
-                                isChinese = isZh,
-                                fallbackName = tr(R.string.soundscape_prefix, idx + 1),
-                            )
-                            val audibleTracks = sc.sources.count {
-                                it.active && effectiveMutes.sourceMuted[it.id] != true
-                            }
-                            val isLayerAudible = effectiveMutes.soundscapeMuted[sc.id] != true && audibleTracks > 0
-                            val chipLabel = buildString {
-                                if (isLayerAudible) append("● ")
-                                append(label)
-                                append(" ($audibleTracks)")
-                                if (scene.multiLayerMixEnabled) {
-                                    when {
-                                        !sc.active -> append(" · ${tr(R.string.track_status_off)}")
-                                        sc.muted -> append(" (M)")
-                                        sc.soloed -> append(" (S)")
-                                    }
-                                } else if (sc.muted && isSelected) {
-                                    append(" (M)")
-                                }
-                            }
-                            FilterChip(
-                                selected = isSelected,
-                                onClick = {
-                                    onUpdateSceneParameters(scene.copy(selectedSoundscapeId = sc.id))
-                                },
-                                label = { Text(text = chipLabel) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary,
-                                ),
-                            )
-                        }
-                        item(key = "add_sc") {
-                            FilledTonalButton(
-                                onClick = {
-                                    val newIndex = soundscapes.size + 1
-                                    val newLayer = SoundscapeState(
-                                        id = "sc_${UUID.randomUUID()}",
-                                        name = context.getString(R.string.soundscape_prefix, newIndex),
-                                    )
-                                    val updated = scene.copy(
-                                        soundscapes = soundscapes + newLayer,
-                                        selectedSoundscapeId = newLayer.id,
-                                    )
-                                    onUpdateSceneTopology(updated)
-                                },
-                                modifier = Modifier.heightIn(min = 40.dp),
-                            ) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr(R.string.action_add_soundscape))
-                            }
-                        }
-                    }
-
-                    // 4. Active Soundscape Layer Controls + Sources + Filter Chain
-                    if (activeSoundscape != null) {
-                        val scEffMuted = effectiveMutes.soundscapeMuted[activeSoundscape.id] == true
-                        val layerAudibleCount = activeSoundscape.sources.count {
-                            it.active && effectiveMutes.sourceMuted[it.id] != true
-                        }
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(18.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(
+                                            horizontal = if (isLandscapeConsole) 10.dp else 10.dp,
+                                            vertical = 6.dp,
+                                        ),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clickable { renamingSoundscape = activeSoundscape },
-                                    ) {
-                                        Text(
-                                            text = displaySoundscapeTitle(
-                                                rawName = activeSoundscape.name,
-                                                isChinese = isZh,
-                                                fallbackName = tr(R.string.soundscape_prefix, safeScIdx + 1),
-                                            ),
-                                            style = MaterialTheme.typography.titleMedium,
-                                            fontWeight = FontWeight.SemiBold,
-                                        )
-                                        Icon(
-                                            Icons.Rounded.Edit,
-                                            contentDescription = tr(R.string.action_rename),
-                                            modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-
-                                    Row(
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                    ) {
-                                        if (scene.multiLayerMixEnabled) {
-                                            Switch(
-                                                checked = activeSoundscape.active,
-                                                onCheckedChange = { enabled ->
-                                                    val next = replaceSoundscape(
-                                                        scene,
-                                                        activeSoundscape.copy(active = enabled),
-                                                    )
-                                                    onUpdateSceneParameters(next)
+                                    // ROW 1: Dual L/R Output Monitors + 3D Spatial DSP Rack
+                                    if (isLandscapeConsole) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalAlignment = Alignment.Top,
+                                        ) {
+                                            StereoLevelMeterCard(
+                                                isLeftChannel = true,
+                                                meterBars = telemetry.meterBarsL,
+                                                peakHoldAmp = telemetry.peakHoldL,
+                                                trimDb = state.leftTrimDb,
+                                                stereoLocked = state.stereoBalanceLocked,
+                                                onToggleStereoLock = ::toggleStereoLink,
+                                                onStepTrimDb = ::stepLeftTrim,
+                                                onResetTrimDb = {
+                                                    onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
+                                                modifier = Modifier.weight(2.45f),
+                                            )
+
+                                            SpatialDspRack(
+                                                soundscape = activeSoundscape,
+                                                telemetry = telemetry,
+                                                isPlaying = state.isPlaying,
+                                                reducedMotion = reducedMotion,
+                                                isLandscape = true,
+                                                onSelectFilter = { fltId ->
+                                                    onUpdateSceneParameters(
+                                                        replaceSoundscape(
+                                                            scene,
+                                                            activeSoundscape.copy(selectedFilterId = fltId),
+                                                        ),
+                                                    )
+                                                },
+                                                onUpdateFilter = { updatedFlt ->
+                                                    val nextSc = activeSoundscape.copy(
+                                                        filters = activeSoundscape.filters.map {
+                                                            if (it.id == updatedFlt.id) updatedFlt else it
+                                                        },
+                                                    )
+                                                    onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                                },
+                                                onMoveFilter = { fromIdx, toIdx ->
+                                                    val mutable = activeSoundscape.filters.toMutableList()
+                                                    if (fromIdx in mutable.indices && toIdx in mutable.indices) {
+                                                        val item = mutable.removeAt(fromIdx)
+                                                        mutable.add(toIdx, item)
+                                                        onUpdateSceneTopology(
+                                                            replaceSoundscape(
+                                                                scene,
+                                                                activeSoundscape.copy(filters = mutable),
+                                                            ),
+                                                        )
+                                                    }
+                                                },
+                                                onResetFilter = { flt ->
+                                                    val resetFlt = resetFilterDefaults(flt)
+                                                    val nextSc = activeSoundscape.copy(
+                                                        filters = activeSoundscape.filters.map {
+                                                            if (it.id == flt.id) resetFlt else it
+                                                        },
+                                                    )
+                                                    onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                                },
+                                                onDeleteFilter = { flt ->
+                                                    val nextList = activeSoundscape.filters.filterNot { it.id == flt.id }
+                                                    val nextSc = activeSoundscape.copy(
+                                                        filters = nextList,
+                                                        selectedFilterId = nextList.firstOrNull()?.id,
+                                                    )
+                                                    onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                                    showUndoableDeletion(flt.name, scene)
+                                                },
+                                                onQuickAddReverb = {
+                                                    val rev = FilterNodeState.Reverb()
+                                                    val nextSc = activeSoundscape.copy(
+                                                        filters = activeSoundscape.filters + rev,
+                                                        selectedFilterId = rev.id,
+                                                    )
+                                                    onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                                },
+                                                onOpenAddFilterSheet = {
+                                                    activeSheet = ActiveStudioSheet.ADD_FILTER
+                                                },
+                                                modifier = Modifier.weight(5.1f),
+                                            )
+
+                                            StereoLevelMeterCard(
+                                                isLeftChannel = false,
+                                                meterBars = telemetry.meterBarsR,
+                                                peakHoldAmp = telemetry.peakHoldR,
+                                                trimDb = state.rightTrimDb,
+                                                stereoLocked = state.stereoBalanceLocked,
+                                                onToggleStereoLock = ::toggleStereoLink,
+                                                onStepTrimDb = ::stepRightTrim,
+                                                onResetTrimDb = {
+                                                    onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
+                                                },
+                                                modifier = Modifier.weight(2.45f),
                                             )
                                         }
-                                        FilterChip(
-                                            selected = activeSoundscape.muted,
-                                            onClick = {
-                                                val nextMuted = !activeSoundscape.muted
-                                                val next = replaceSoundscape(
-                                                    scene,
-                                                    activeSoundscape.copy(
-                                                        muted = nextMuted,
-                                                        soloed = if (nextMuted) false else activeSoundscape.soloed,
+                                    } else {
+                                        // Portrait Stack: Compact Expandable Dual Meter + 3D Spatial Rack
+                                        CompactStereoMeterStrip(
+                                            telemetry = telemetry,
+                                            stereoLocked = state.stereoBalanceLocked,
+                                            leftTrimDb = state.leftTrimDb,
+                                            rightTrimDb = state.rightTrimDb,
+                                            expanded = portraitMetersExpanded,
+                                            onToggleExpanded = { portraitMetersExpanded = !portraitMetersExpanded },
+                                            onToggleStereoLock = ::toggleStereoLink,
+                                            onAdjustLeftDb = ::stepLeftTrim,
+                                            onAdjustRightDb = ::stepRightTrim,
+                                            onResetBothDb = {
+                                                onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
+                                            },
+                                        )
+
+                                        SpatialDspRack(
+                                            soundscape = activeSoundscape,
+                                            telemetry = telemetry,
+                                            isPlaying = state.isPlaying,
+                                            reducedMotion = reducedMotion,
+                                            isLandscape = false,
+                                            onSelectFilter = { fltId ->
+                                                onUpdateSceneParameters(
+                                                    replaceSoundscape(
+                                                        scene,
+                                                        activeSoundscape.copy(selectedFilterId = fltId),
                                                     ),
                                                 )
-                                                onUpdateSceneParameters(next)
                                             },
-                                            label = { Text(tr(R.string.mute_short)) },
-                                        )
-                                        if (scene.multiLayerMixEnabled) {
-                                            FilterChip(
-                                                selected = activeSoundscape.soloed,
-                                                onClick = {
-                                                    val nextSolo = !activeSoundscape.soloed
-                                                    val next = replaceSoundscape(
-                                                        scene,
-                                                        activeSoundscape.copy(
-                                                            soloed = nextSolo,
-                                                            muted = if (nextSolo) false else activeSoundscape.muted,
-                                                            active = if (nextSolo) true else activeSoundscape.active,
-                                                        ),
-                                                    )
-                                                    onUpdateSceneParameters(next)
-                                                },
-                                                label = { Text(tr(R.string.solo_short)) },
-                                            )
-                                        }
-                                        if (soundscapes.size > 1) {
-                                            IconButton(
-                                                onClick = {
-                                                    val nextList = soundscapes.filterNot { it.id == activeSoundscape.id }
-                                                    val nextSelectedId = nextList.getOrNull(
-                                                        safeScIdx.coerceAtMost(nextList.lastIndex),
-                                                    )?.id
+                                            onUpdateFilter = { updatedFlt ->
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = activeSoundscape.filters.map {
+                                                        if (it.id == updatedFlt.id) updatedFlt else it
+                                                    },
+                                                )
+                                                onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                            },
+                                            onMoveFilter = { fromIdx, toIdx ->
+                                                val mutable = activeSoundscape.filters.toMutableList()
+                                                if (fromIdx in mutable.indices && toIdx in mutable.indices) {
+                                                    val item = mutable.removeAt(fromIdx)
+                                                    mutable.add(toIdx, item)
                                                     onUpdateSceneTopology(
-                                                        scene.copy(
-                                                            soundscapes = nextList,
-                                                            selectedSoundscapeId = nextSelectedId,
+                                                        replaceSoundscape(
+                                                            scene,
+                                                            activeSoundscape.copy(filters = mutable),
                                                         ),
                                                     )
-                                                    showUndoableDeletion(activeSoundscape.name, scene)
-                                                },
-                                                modifier = Modifier.size(44.dp),
-                                            ) {
-                                                Icon(Icons.Rounded.Delete, contentDescription = tr(R.string.action_delete))
-                                            }
-                                        }
+                                                }
+                                            },
+                                            onResetFilter = { flt ->
+                                                val resetFlt = resetFilterDefaults(flt)
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = activeSoundscape.filters.map {
+                                                        if (it.id == flt.id) resetFlt else it
+                                                    },
+                                                )
+                                                onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                            },
+                                            onDeleteFilter = { flt ->
+                                                val nextList = activeSoundscape.filters.filterNot { it.id == flt.id }
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = nextList,
+                                                    selectedFilterId = nextList.firstOrNull()?.id,
+                                                )
+                                                onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                                showUndoableDeletion(flt.name, scene)
+                                            },
+                                            onQuickAddReverb = {
+                                                val rev = FilterNodeState.Reverb()
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = activeSoundscape.filters + rev,
+                                                    selectedFilterId = rev.id,
+                                                )
+                                                onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                            },
+                                            onOpenAddFilterSheet = {
+                                                activeSheet = ActiveStudioSheet.ADD_FILTER
+                                            },
+                                        )
                                     }
-                                }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                ) {
-                                    Text(
-                                        text = tr(
-                                            R.string.soundscape_volume_label,
-                                            (activeSoundscape.volume * 100f).roundToInt(),
-                                        ),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (scEffMuted) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                    Slider(
-                                        value = activeSoundscape.volume.coerceIn(0f, 1f),
-                                        onValueChange = { v ->
+                                    // ROW 2: Selected Source Editor ("音源细控区")
+                                    SelectedSourceEditor(
+                                        soundscape = activeSoundscape,
+                                        track = selectedTrack,
+                                        soundSet = selectedTrackSet,
+                                        effectivelyMuted = selectedTrackEffMuted,
+                                        envelopeRevision = envelopeRevision,
+                                        isLandscape = isLandscapeConsole,
+                                        onUpdateTrack = { updatedTrack ->
+                                            val nextSc = activeSoundscape.copy(
+                                                sources = activeSoundscape.sources.map {
+                                                    if (it.id == updatedTrack.id) updatedTrack else it
+                                                },
+                                            )
+                                            onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                        },
+                                        onUpdateLayerVolume = { nextVol ->
                                             onUpdateSceneParameters(
-                                                replaceSoundscape(scene, activeSoundscape.copy(volume = v)),
+                                                replaceSoundscape(scene, activeSoundscape.copy(volume = nextVol)),
                                             )
                                         },
-                                        valueRange = 0f..1f,
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .heightIn(min = 48.dp),
+                                        onOpenVariants = {
+                                            if (selectedTrack != null) {
+                                                variantPickerTarget = activeSoundscape.id to selectedTrack.id
+                                            }
+                                        },
+                                        onAuditionTrack = {
+                                            if (selectedTrack != null && selectedTrackSet != null) {
+                                                val activeKeys = selectedTrack.resolveActiveClipKeys(selectedTrackSet)
+                                                val keyToPlay = activeKeys.firstOrNull()
+                                                val clip = selectedTrackSet.clips.firstOrNull { it.key == keyToPlay }
+                                                    ?: selectedTrackSet.clips.firstOrNull()
+                                                if (clip != null) triggerAuditionClip(clip)
+                                            }
+                                        },
+                                        onResetTrack = {
+                                            if (selectedTrack != null && selectedTrackSet != null) {
+                                                val resetTrack = buildTrackFromDefaults(
+                                                    selectedTrackSet,
+                                                    existingId = selectedTrack.id,
+                                                )
+                                                val nextSc = activeSoundscape.copy(
+                                                    sources = activeSoundscape.sources.map {
+                                                        if (it.id == selectedTrack.id) resetTrack else it
+                                                    },
+                                                )
+                                                onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                            }
+                                        },
+                                        onDeleteTrack = {
+                                            if (selectedTrack != null) {
+                                                val nextList = activeSoundscape.sources.filterNot {
+                                                    it.id == selectedTrack.id
+                                                }
+                                                val nextSc = activeSoundscape.copy(
+                                                    sources = nextList,
+                                                    selectedSourceId = nextList.firstOrNull()?.id,
+                                                )
+                                                onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                                showUndoableDeletion(
+                                                    selectedTrackSet?.nameZh ?: selectedTrack.name,
+                                                    scene,
+                                                )
+                                            }
+                                        },
+                                        onOpenAddSound = { activeSheet = ActiveStudioSheet.ADD_SOUND },
                                     )
-                                }
 
-                                if (scEffMuted || layerAudibleCount == 0) {
-                                    Text(
-                                        text = if (scEffMuted) {
-                                            tr(R.string.layer_muted_hint)
-                                        } else {
-                                            tr(R.string.layer_silent_hint)
+                                    // ROW 3: Waveform Pad Matrix ("波形来源" + Category Filter + Glowing Pad Grid)
+                                    WaveformPadMatrix(
+                                        soundscape = activeSoundscape,
+                                        soundscapeIndex = safeScIdx,
+                                        effectiveMutes = effectiveMutes,
+                                        soundPack = soundPack,
+                                        soundSetById = soundSetById,
+                                        selectedCategory = matrixCategory,
+                                        favoriteSoundSetIds = state.favoriteSoundSetIds,
+                                        envelopeRevision = envelopeRevision,
+                                        columns = padColumns,
+                                        onSelectCategory = { matrixCategory = it },
+                                        onOpenLayerDrawer = { activeSheet = ActiveStudioSheet.LAYERS },
+                                        onSelectTrack = { trackId ->
+                                            onUpdateSceneParameters(
+                                                replaceSoundscape(
+                                                    scene,
+                                                    activeSoundscape.copy(selectedSourceId = trackId),
+                                                ),
+                                            )
                                         },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (scEffMuted) {
-                                            MaterialTheme.colorScheme.error
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        onToggleTrackActive = { track ->
+                                            val updated = track.copy(active = !track.active)
+                                            val nextSc = activeSoundscape.copy(
+                                                sources = activeSoundscape.sources.map {
+                                                    if (it.id == updated.id) updated else it
+                                                },
+                                            )
+                                            onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
                                         },
+                                        onOpenTrackVariants = { track ->
+                                            variantPickerTarget = activeSoundscape.id to track.id
+                                        },
+                                        onMountSoundSet = { setDef ->
+                                            mountSoundSetToActiveLayer(setDef, switchToStudio = false)
+                                        },
+                                        onPreviewClip = ::triggerAuditionClip,
+                                        onToggleFavorite = onToggleFavorite,
+                                        onOpenFullLibrary = { activeTab = StudioWorkspaceTab.SOUND_LIBRARY },
                                     )
+
+                                    Spacer(Modifier.height(6.dp))
                                 }
                             }
                         }
 
-                        // Sources Section
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    Icon(Icons.Rounded.GraphicEq, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                                    Text(
-                                        text = tr(R.string.section_sources, activeSoundscape.sources.size),
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                FilledTonalButton(onClick = { activeSheet = ActiveSheet.ADD_SOUND }) {
-                                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(tr(R.string.action_add_sound))
-                                }
-                            }
-                            Text(
-                                text = tr(R.string.ms_help_hint),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        StudioWorkspaceTab.SOUND_LIBRARY -> {
+                            SoundLibraryWorkspace(
+                                soundPack = soundPack,
+                                activeSoundscape = activeSoundscape,
+                                favoriteSoundSetIds = state.favoriteSoundSetIds,
+                                envelopeRevision = envelopeRevision,
+                                columns = libraryColumns,
+                                onMountSoundSet = { setDef ->
+                                    mountSoundSetToActiveLayer(setDef, switchToStudio = true)
+                                },
+                                onPreviewClip = ::triggerAuditionClip,
+                                onStopPreview = onStopPreview,
+                                onToggleFavorite = onToggleFavorite,
                             )
                         }
 
-                        if (activeSoundscape.sources.isEmpty()) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                            ) {
-                                Text(
-                                    text = tr(R.string.empty_sources_hint),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp),
-                                )
-                            }
-                        } else {
-                            AdaptiveCardGrid(
-                                items = activeSoundscape.sources,
-                                columns = if (isWide) 2 else 1,
-                                keySelector = { it.id },
-                            ) { src ->
-                                val setDef = soundSetById[src.soundSetId]
-                                SourceTrackCard(
-                                    track = src,
-                                    soundSet = setDef,
-                                    effectivelyMuted = effectiveMutes.sourceMuted[src.id] == true,
-                                    onUpdate = { updatedTrack ->
-                                        val nextSc = activeSoundscape.copy(
-                                            sources = activeSoundscape.sources.map {
-                                                if (it.id == updatedTrack.id) updatedTrack else it
-                                            },
-                                        )
-                                        onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
-                                    },
-                                    onOpenVariants = {
-                                        variantPickerTarget = activeSoundscape.id to src.id
-                                    },
-                                    onReset = {
-                                        val resetTrack = if (setDef != null) {
-                                            buildTrackFromDefaults(setDef, existingId = src.id)
-                                        } else {
-                                            src
-                                        }
-                                        val nextSc = activeSoundscape.copy(
-                                            sources = activeSoundscape.sources.map {
-                                                if (it.id == src.id) resetTrack else it
-                                            },
-                                        )
-                                        onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
-                                    },
-                                    onDelete = {
-                                        val nextSc = activeSoundscape.copy(
-                                            sources = activeSoundscape.sources.filterNot { it.id == src.id },
-                                        )
-                                        onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
-                                        showUndoableDeletion(setDef?.nameZh ?: src.name, scene)
-                                    },
-                                )
-                            }
+                        StudioWorkspaceTab.PRESETS -> {
+                            PresetsWorkspace(
+                                presets = state.presets,
+                                activeIndex = state.activePresetIndex,
+                                currentScene = scene,
+                                isLandscape = isLandscapeConsole,
+                                onSelectPreset = { idx ->
+                                    onSelectPreset(idx)
+                                    activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+                                },
+                                onSaveNew = onSaveNewPreset,
+                                onOverwriteActive = onOverwritePreset,
+                                onRenamePreset = onRenamePreset,
+                                onDeletePreset = onDeletePreset,
+                                onImportText = onImportPresetText,
+                                onShowMessage = { msg ->
+                                    scope.launch { snackbarHostState.showSnackbar(msg) }
+                                },
+                            )
                         }
 
-                        // Filters Section
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            ) {
-                                Icon(Icons.Rounded.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                                Text(
-                                    text = tr(R.string.section_filters, activeSoundscape.filters.size),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                            OutlinedButton(onClick = { activeSheet = ActiveSheet.ADD_FILTER }) {
-                                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(tr(R.string.action_add_filter))
-                            }
-                        }
-
-                        if (activeSoundscape.filters.isEmpty()) {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                            ) {
-                                Text(
-                                    text = tr(R.string.empty_filters_hint),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(16.dp),
-                                )
-                            }
-                        } else {
-                            AdaptiveIndexedCardGrid(
-                                items = activeSoundscape.filters,
-                                columns = if (isWide) 2 else 1,
-                                keySelector = { it.id },
-                            ) { idx, flt ->
-                                FilterNodeCard(
-                                    filter = flt,
-                                    canMoveUp = idx > 0,
-                                    canMoveDown = idx < activeSoundscape.filters.lastIndex,
-                                    onUpdate = { updatedFlt ->
-                                        val nextSc = activeSoundscape.copy(
-                                            filters = activeSoundscape.filters.map {
-                                                if (it.id == updatedFlt.id) updatedFlt else it
-                                            },
-                                        )
-                                        onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
-                                    },
-                                    onMoveUp = {
-                                        if (idx > 0) {
-                                            val mutable = activeSoundscape.filters.toMutableList()
-                                            val item = mutable.removeAt(idx)
-                                            mutable.add(idx - 1, item)
-                                            onUpdateSceneTopology(
-                                                replaceSoundscape(scene, activeSoundscape.copy(filters = mutable)),
-                                            )
-                                        }
-                                    },
-                                    onMoveDown = {
-                                        if (idx < activeSoundscape.filters.lastIndex) {
-                                            val mutable = activeSoundscape.filters.toMutableList()
-                                            val item = mutable.removeAt(idx)
-                                            mutable.add(idx + 1, item)
-                                            onUpdateSceneTopology(
-                                                replaceSoundscape(scene, activeSoundscape.copy(filters = mutable)),
-                                            )
-                                        }
-                                    },
-                                    onReset = {
-                                        val resetFlt = resetFilterDefaults(flt)
-                                        val nextSc = activeSoundscape.copy(
-                                            filters = activeSoundscape.filters.map {
-                                                if (it.id == flt.id) resetFlt else it
-                                            },
-                                        )
-                                        onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
-                                    },
-                                    onDelete = {
-                                        val nextSc = activeSoundscape.copy(
-                                            filters = activeSoundscape.filters.filterNot { it.id == flt.id },
-                                        )
-                                        onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
-                                        showUndoableDeletion(flt.name, scene)
-                                    },
-                                )
-                            }
+                        StudioWorkspaceTab.SETTINGS -> {
+                            SettingsWorkspace(
+                                state = state,
+                                soundPack = soundPack,
+                                activeVoicesLive = telemetry.activeVoices,
+                                onToggleOledBlack = onToggleOledBlack,
+                                onSelectLanguage = onSelectLanguage,
+                                onSelectOrientationMode = onSetOrientationMode,
+                                onSetStereoBalance = onSetStereoBalance,
+                            )
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(32.dp))
                 }
             }
         }
 
-        // Touch Lock & Bedtime Dim Overlay
+        // Touch Lock & Bedtime Ultra-Dim Pure Black Overlay
         if (touchLocked || dimMode) {
             TouchLockOverlay(
                 dimMode = dimMode,
@@ -874,69 +753,93 @@ fun DissolveMixerScreen(
 
     // Bottom Sheets & Dialogs
     when (activeSheet) {
-        ActiveSheet.ADD_SOUND -> if (soundPack != null && activeSoundscape != null) {
+        ActiveStudioSheet.LAYERS -> {
+            SoundscapeLayersBottomSheet(
+                scene = scene,
+                effectiveMutes = effectiveMutes,
+                onSelectSoundscape = { scId ->
+                    onUpdateSceneParameters(scene.copy(selectedSoundscapeId = scId))
+                },
+                onToggleMultiLayer = { multi ->
+                    onUpdateSceneParameters(
+                        scene.copy(
+                            multiLayerMixEnabled = multi,
+                            selectedSoundscapeId = activeSoundscape?.id,
+                        ),
+                    )
+                },
+                onAddSoundscape = {
+                    val newIndex = soundscapes.size + 1
+                    val newLayer = SoundscapeState(
+                        id = "sc_${UUID.randomUUID()}",
+                        name = context.getString(R.string.soundscape_prefix, newIndex),
+                    )
+                    onUpdateSceneTopology(
+                        scene.copy(
+                            soundscapes = soundscapes + newLayer,
+                            selectedSoundscapeId = newLayer.id,
+                        ),
+                    )
+                },
+                onUpdateSoundscape = { updatedSc ->
+                    onUpdateSceneParameters(replaceSoundscape(scene, updatedSc))
+                },
+                onRenameSoundscape = { target ->
+                    renamingSoundscape = target
+                },
+                onDeleteSoundscape = { target ->
+                    if (soundscapes.size > 1) {
+                        val nextList = soundscapes.filterNot { it.id == target.id }
+                        val nextSelected = nextList.getOrNull(safeScIdx.coerceAtMost(nextList.lastIndex))?.id
+                        onUpdateSceneTopology(
+                            scene.copy(
+                                soundscapes = nextList,
+                                selectedSoundscapeId = nextSelected,
+                            ),
+                        )
+                        showUndoableDeletion(target.name, scene)
+                    }
+                },
+                onDismiss = { activeSheet = ActiveStudioSheet.NONE },
+            )
+        }
+
+        ActiveStudioSheet.ADD_SOUND -> if (soundPack != null && activeSoundscape != null) {
             AddSoundBottomSheet(
                 soundPack = soundPack,
                 onSelectSoundSet = { setDef ->
-                    val newTrack = buildTrackFromDefaults(setDef)
-                    val nextSc = activeSoundscape.copy(sources = activeSoundscape.sources + newTrack)
-                    onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
-                    activeSheet = ActiveSheet.NONE
+                    mountSoundSetToActiveLayer(setDef, switchToStudio = false)
+                    activeSheet = ActiveStudioSheet.NONE
                 },
-                onDismiss = { activeSheet = ActiveSheet.NONE },
+                onDismiss = { activeSheet = ActiveStudioSheet.NONE },
             )
         }
 
-        ActiveSheet.ADD_FILTER -> if (activeSoundscape != null) {
+        ActiveStudioSheet.ADD_FILTER -> if (activeSoundscape != null) {
             AddFilterBottomSheet(
                 onSelectFilter = { flt ->
-                    val nextSc = activeSoundscape.copy(filters = activeSoundscape.filters + flt)
+                    val nextSc = activeSoundscape.copy(
+                        filters = activeSoundscape.filters + flt,
+                        selectedFilterId = flt.id,
+                    )
                     onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
-                    activeSheet = ActiveSheet.NONE
+                    activeSheet = ActiveStudioSheet.NONE
                 },
-                onDismiss = { activeSheet = ActiveSheet.NONE },
+                onDismiss = { activeSheet = ActiveStudioSheet.NONE },
             )
         }
 
-        ActiveSheet.SLEEP_TIMER -> {
+        ActiveStudioSheet.SLEEP_TIMER -> {
             SleepTimerBottomSheet(
                 sleepState = sleepState,
                 customMinutes = state.customSleepMinutes,
                 onSelectMinutes = onStartSleepTimer,
                 onCancel = onCancelSleepTimer,
-                onDismiss = { activeSheet = ActiveSheet.NONE },
+                onDismiss = { activeSheet = ActiveStudioSheet.NONE },
             )
         }
 
-        ActiveSheet.PRESETS -> {
-            PresetManagerBottomSheet(
-                presets = state.presets,
-                activeIndex = state.activePresetIndex,
-                currentScene = scene,
-                onSelectPreset = onSelectPreset,
-                onSaveNew = onSaveNewPreset,
-                onOverwriteActive = onOverwritePreset,
-                onRenamePreset = onRenamePreset,
-                onDeletePreset = onDeletePreset,
-                onImportText = onImportPresetText,
-                onShowMessage = { msg ->
-                    scope.launch { snackbarHostState.showSnackbar(msg) }
-                },
-                onDismiss = { activeSheet = ActiveSheet.NONE },
-            )
-        }
-
-        ActiveSheet.SETTINGS -> if (soundPack != null) {
-            SettingsBottomSheet(
-                state = state,
-                soundPack = soundPack,
-                onToggleOledBlack = onToggleOledBlack,
-                onSelectLanguage = onSelectLanguage,
-                onDismiss = { activeSheet = ActiveSheet.NONE },
-            )
-        }
-
-        ActiveSheet.NONE -> Unit
+        ActiveStudioSheet.NONE -> Unit
     }
 
     variantPickerTarget?.let { (scId, trackId) ->
@@ -956,7 +859,7 @@ fun DissolveMixerScreen(
                     )
                     onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
                 },
-                onPreviewClip = onPreviewClip,
+                onPreviewClip = ::triggerAuditionClip,
                 onStopPreview = onStopPreview,
                 onDismiss = {
                     onStopPreview()
@@ -997,63 +900,6 @@ fun DissolveMixerScreen(
                 }
             },
         )
-    }
-}
-
-@Composable
-private fun <T> AdaptiveCardGrid(
-    items: List<T>,
-    columns: Int,
-    keySelector: (T) -> Any,
-    itemContent: @Composable (T) -> Unit,
-) {
-    if (columns <= 1) {
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items.forEach { item ->
-                key(keySelector(item)) {
-                    itemContent(item)
-                }
-            }
-        }
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        items.chunked(columns).forEach { rowItems ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                rowItems.forEach { item ->
-                    key(keySelector(item)) {
-                        Box(modifier = Modifier.weight(1f)) {
-                            itemContent(item)
-                        }
-                    }
-                }
-                if (rowItems.size < columns) {
-                    repeat(columns - rowItems.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun <T> AdaptiveIndexedCardGrid(
-    items: List<T>,
-    columns: Int,
-    keySelector: (T) -> Any,
-    itemContent: @Composable (Int, T) -> Unit,
-) {
-    val indexed = items.mapIndexed { i, v -> i to v }
-    AdaptiveCardGrid(
-        items = indexed,
-        columns = columns,
-        keySelector = { (_, value) -> keySelector(value) },
-    ) { (idx, value) ->
-        itemContent(idx, value)
     }
 }
 

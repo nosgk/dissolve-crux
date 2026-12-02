@@ -146,4 +146,95 @@
     <string name="sounds_filter_looping">连续循环</string>
     <string name="sounds_meta_interval">随机 %1$d 变体 · %2$s</string>
     <string name="sounds_meta_loop">循环 %1$d 变体 · %2$s</string>
+
+    <!-- Studio Console v2 Strings -->
+    <string name="studio_brand_title">溶响 ASMR 3D</string>
+    <string name="studio_engine_pill_online">引擎在线 (%1$d 复音)</string>
+    <string name="studio_engine_pill_idle">离线引擎就绪</string>
+    <string name="studio_engine_pill_decoding">解码中 %1$d/%2$d</string>
+
+    <string name="tab_presets">预设</string>
+    <string name="tab_spatial_studio">混响空间</string>
+    <string name="tab_sound_library">音源库</string>
+    <string name="tab_settings">设置</string>
+
+    <string name="channel_left_header">左声道 / L 输出</string>
+    <string name="channel_right_header">右声道 / R 输出</string>
+    <string name="stereo_lock_on">双声道锁定</string>
+    <string name="stereo_lock_off">双耳独立</string>
+    <string name="channel_trim_dec">左/右衰减 1dB</string>
+    <string name="channel_trim_inc">左/右增益 1dB</string>
+    <string name="channel_trim_reset">归零 0dB</string>
+    <string name="stereo_meters_compact">L/R 实时声压监测 · %1$s</string>
+
+    <string name="spatial_rack_header">3D 空间混响与滤波机架 (Spatial DSP)</string>
+    <string name="spatial_rack_empty">当前声景层直通无效果器 · 点击添加空间混响或滤波</string>
+    <string name="spatial_quick_add_reverb">一键挂载 3D 空间混响</string>
+    <string name="knob_reverb_time">混响大小</string>
+    <string name="knob_reverb_time_sub">(Room Size)</string>
+    <string name="knob_reverb_decay">衰减</string>
+    <string name="knob_reverb_decay_sub">(Decay)</string>
+    <string name="knob_reverb_wet">湿声比</string>
+    <string name="knob_reverb_wet_sub">(Wet Mix)</string>
+    <string name="knob_reverb_dry">干声比</string>
+    <string name="knob_reverb_dry_sub">(Dry Mix)</string>
+    <string name="knob_cutoff">截止频率</string>
+    <string name="knob_cutoff_sub">(Cutoff Hz)</string>
+    <string name="knob_stereo_width">声场宽度</string>
+    <string name="knob_stereo_width_sub">(Width M/S)</string>
+    <string name="knob_delay_left">左耳延迟</string>
+    <string name="knob_delay_left_sub">(Left ms)</string>
+    <string name="knob_delay_right">右耳延迟</string>
+    <string name="knob_delay_right_sub">(Right ms)</string>
+    <string name="filter_slot_reverb">空间混响</string>
+    <string name="filter_slot_lowpass">低通包裹</string>
+    <string name="filter_slot_highpass">高通清澈</string>
+    <string name="filter_slot_width">声场宽度</string>
+    <string name="filter_slot_delay">双耳延迟</string>
+
+    <string name="source_editor_header">音源细控区 (Selected Source Editor)</string>
+    <string name="source_editor_empty">请从下方波形矩阵点选一条音轨，或点击「+ 添加音源」挂载新轨道</string>
+    <string name="source_fader_volume">音轨增益</string>
+    <string name="source_fader_layer">声景总线</string>
+    <string name="knob_interval_title">触发间隔 (Interval)</string>
+    <string name="knob_interval_sub">随机均匀分布触发</string>
+    <string name="knob_pitch_min_title">音调下限 (Pitch Lo)</string>
+    <string name="knob_pitch_max_title">音调上限 (Pitch Hi)</string>
+    <string name="knob_pitch_loop_title">循环变速 / 音调 (Speed)</string>
+    <string name="binaural_pan_header">左右声像 (Pan Range)</string>
+    <string name="binaural_pan_center_label">3D 声场范围</string>
+    <string name="binaural_pan_center_sub">(Binaural Arc)</string>
+    <string name="binaural_loop_fixed">立体声原位循环</string>
+    <string name="btn_solo_bilingual">独奏\nSolo</string>
+    <string name="btn_mute_bilingual">静音\nMute</string>
+    <string name="btn_audition_clip">单次试听样本</string>
+
+    <string name="matrix_source_origin">声景层 ▸</string>
+    <string name="cat_active_tracks">当前挂载 (%1$d)</string>
+    <string name="cat_all_sets">全部音源 (%1$d)</string>
+    <string name="cat_core_sets">经典原版 (%1$d)</string>
+    <string name="cat_stomach_sets">咕噜腹鸣 (%1$d)</string>
+    <string name="cat_liquid_sets">吞咽水声 (%1$d)</string>
+    <string name="cat_squish_sets">湿滑揉压 (%1$d)</string>
+    <string name="cat_burp_sets">饱嗝排气 (%1$d)</string>
+    <string name="cat_loop_sets">呼吸底噪 (%1$d)</string>
+    <string name="cat_favorites">★ 我的收藏 (%1$d)</string>
+    <string name="favorite_toggle_desc">收藏或取消收藏该音源</string>
+    <string name="pad_mount_to_layer">挂载到当前声景</string>
+
+    <string name="dock_master_volume">主音量</string>
+    <string name="dock_sleep_off">睡眠定时 (未开启)</string>
+    <string name="dock_sleep_active">睡眠定时 (%1$s)</string>
+    <string name="dock_touch_lock">防误触锁</string>
+    <string name="dock_transport_playing">暂停 · 循环声景运行中</string>
+    <string name="dock_transport_paused">播放 / 暂停 / 循环</string>
+    <string name="dock_global_switch">全局\n切换</string>
+    <string name="dock_layers_drawer">声景层混音与管理</string>
+
+    <string name="settings_orientation_title">调音台屏幕方向模式</string>
+    <string name="orient_auto">自动响应横竖屏</string>
+    <string name="orient_landscape">强制横屏全景台</string>
+    <string name="orient_portrait">强制竖屏单手台</string>
+    <string name="settings_pillow_balance_title">侧睡双耳独立微调 (Pillow Trim)</string>
+    <string name="settings_pillow_balance_desc">解锁双声道后可单独衰减贴枕侧耳朵音量，不影响预设导出参数</string>
 </resources>

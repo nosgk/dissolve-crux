@@ -120,7 +120,37 @@ data class SoundscapeState(
     val soloed: Boolean = false,
     val sources: List<SourceTrackState> = emptyList(),
     val filters: List<FilterNodeState> = emptyList(),
-)
+    val selectedSourceId: String? = null,
+    val selectedFilterId: String? = null,
+) {
+    fun resolvedSelectedSourceIndex(): Int {
+        if (sources.isEmpty()) return -1
+        val sid = selectedSourceId ?: return 0
+        return sources.indexOfFirst { it.id == sid }.takeIf { it >= 0 } ?: 0
+    }
+
+    fun resolvedSelectedSource(): SourceTrackState? {
+        val idx = resolvedSelectedSourceIndex()
+        return if (idx >= 0) sources.getOrNull(idx) else null
+    }
+
+    fun resolvedSelectedFilterIndex(): Int {
+        if (filters.isEmpty()) return -1
+        val fid = selectedFilterId
+        if (fid != null) {
+            val match = filters.indexOfFirst { it.id == fid }
+            if (match >= 0) return match
+        }
+        // Prefer Reverb by default to match the 3D Spatial Reverb hero rack when available.
+        val reverbIdx = filters.indexOfFirst { it is FilterNodeState.Reverb }
+        return if (reverbIdx >= 0) reverbIdx else 0
+    }
+
+    fun resolvedSelectedFilter(): FilterNodeState? {
+        val idx = resolvedSelectedFilterIndex()
+        return if (idx >= 0) filters.getOrNull(idx) else null
+    }
+}
 
 @Serializable
 data class MixerSceneState(
