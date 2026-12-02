@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -137,7 +138,12 @@ fun AddSoundBottomSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioTheme.colors.surfaceRack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -277,7 +283,12 @@ fun VariantSelectorBottomSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioTheme.colors.surfaceRack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -493,7 +504,12 @@ fun AddFilterBottomSheet(
         ) { FilterNodeState.Reverb() },
     )
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioTheme.colors.surfaceRack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -533,10 +549,16 @@ fun SleepTimerBottomSheet(
 ) {
     var customInput by remember(customMinutes) { mutableStateOf(customMinutes.toString()) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioTheme.colors.surfaceRack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -644,7 +666,12 @@ fun PresetManagerBottomSheet(
     val copiedMsg = tr(R.string.copied_to_clipboard)
     val importFailMsg = tr(R.string.presets_import_failed)
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioTheme.colors.surfaceRack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -852,7 +879,12 @@ fun SettingsBottomSheet(
     val activeVoices = remember { NativeAudioBridge.nativeGetActiveVoiceCount() }
     val xRuns = remember { NativeAudioBridge.nativeGetXRunCount() }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = StudioTheme.colors.surfaceRack,
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

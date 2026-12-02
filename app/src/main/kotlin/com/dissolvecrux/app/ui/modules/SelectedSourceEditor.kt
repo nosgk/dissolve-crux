@@ -329,21 +329,23 @@ fun SelectedSourceEditor(
 
                 SourceParameterKnobs(
                     track = track,
-                    knobSize = 52.dp,
+                    knobSize = 48.dp,
                     onUpdateTrack = onUpdateTrack,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
-                BinauralPanArc(
-                    panMin = track.panMin,
-                    panMax = track.panMax,
-                    enabled = track.isInterval,
-                    onPanRangeChanged = { lo, hi ->
-                        onUpdateTrack(track.copy(panMin = lo, panMax = hi))
-                    },
-                    arcHeight = 82.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                if (track.isInterval) {
+                    BinauralPanArc(
+                        panMin = track.panMin,
+                        panMax = track.panMax,
+                        enabled = true,
+                        onPanRangeChanged = { lo, hi ->
+                            onUpdateTrack(track.copy(panMin = lo, panMax = hi))
+                        },
+                        arcHeight = 76.dp,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
         }
     }
@@ -489,10 +491,11 @@ private fun SourceParameterKnobs(
         Row(
             modifier = modifier,
             horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically,
+            verticalAlignment = Alignment.Top,
         ) {
             DualRangeRotaryKnob(
                 label = tr(R.string.knob_interval_title),
+                subLabel = tr(R.string.knob_interval_sub),
                 formattedRange = "${ParamMapping.formatIntervalSeconds(track.intervalMinSec)}-${
                     ParamMapping.formatIntervalSeconds(track.intervalMaxSec)
                 }",

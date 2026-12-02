@@ -111,6 +111,7 @@ fun StudioTopBar(
                     isPlaying = isPlaying,
                     activeVoices = activeVoices,
                     loadingProgress = loadingProgress,
+                    compact = false,
                     onClick = onOpenEngineLayers,
                 )
             }
@@ -208,6 +209,7 @@ fun StudioTopBar(
                         isPlaying = isPlaying,
                         activeVoices = activeVoices,
                         loadingProgress = loadingProgress,
+                        compact = true,
                         onClick = onOpenEngineLayers,
                     )
                 }
@@ -253,6 +255,7 @@ fun StudioTopBar(
                     StudioTabPill(
                         label = label,
                         selected = tab == activeTab,
+                        compact = true,
                         onClick = { onSelectTab(tab) },
                         modifier = Modifier.weight(1f),
                     )
@@ -268,6 +271,7 @@ private fun StudioTabPill(
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    compact: Boolean = false,
 ) {
     val palette = StudioTheme.colors
     val shape = RoundedCornerShape(8.dp)
@@ -282,12 +286,13 @@ private fun StudioTabPill(
             )
             .clickable(role = Role.Tab, onClick = onClick)
             .semantics { this.selected = selected }
-            .padding(horizontal = 12.dp, vertical = 6.dp),
+            .padding(horizontal = if (compact) 6.dp else 12.dp, vertical = 6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelMedium,
+            fontSize = if (compact) 11.sp else 12.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
             color = if (selected) palette.goldBright else palette.textSecondary,
             maxLines = 1,
@@ -301,17 +306,25 @@ private fun EngineStatusPill(
     isPlaying: Boolean,
     activeVoices: Int,
     loadingProgress: Pair<Int, Int>?,
+    compact: Boolean,
     onClick: () -> Unit,
 ) {
     val palette = StudioTheme.colors
     val shape = RoundedCornerShape(8.dp)
     val label = when {
         loadingProgress != null && loadingProgress.second > 0 ->
-            tr(R.string.studio_engine_pill_decoding, loadingProgress.first, loadingProgress.second)
+            tr(
+                if (compact) R.string.studio_engine_pill_decoding_compact else R.string.studio_engine_pill_decoding,
+                loadingProgress.first,
+                loadingProgress.second,
+            )
         isPlaying ->
-            tr(R.string.studio_engine_pill_online, activeVoices)
+            tr(
+                if (compact) R.string.studio_engine_pill_online_compact else R.string.studio_engine_pill_online,
+                activeVoices,
+            )
         else ->
-            tr(R.string.studio_engine_pill_idle)
+            tr(if (compact) R.string.studio_engine_pill_idle_compact else R.string.studio_engine_pill_idle)
     }
 
     Row(

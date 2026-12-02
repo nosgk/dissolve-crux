@@ -150,8 +150,11 @@
     <!-- Studio Console v2 Strings -->
     <string name="studio_brand_title">溶响 ASMR 3D</string>
     <string name="studio_engine_pill_online">引擎在线 (%1$d 复音)</string>
+    <string name="studio_engine_pill_online_compact">%1$d 复音</string>
     <string name="studio_engine_pill_idle">离线引擎就绪</string>
+    <string name="studio_engine_pill_idle_compact">就绪</string>
     <string name="studio_engine_pill_decoding">解码中 %1$d/%2$d</string>
+    <string name="studio_engine_pill_decoding_compact">%1$d/%2$d</string>
 
     <string name="tab_presets">预设</string>
     <string name="tab_spatial_studio">混响空间</string>
@@ -196,11 +199,11 @@
     <string name="source_editor_empty">请从下方波形矩阵点选一条音轨，或点击「+ 添加音源」挂载新轨道</string>
     <string name="source_fader_volume">音轨增益</string>
     <string name="source_fader_layer">声景总线</string>
-    <string name="knob_interval_title">触发间隔 (Interval)</string>
-    <string name="knob_interval_sub">随机均匀分布触发</string>
-    <string name="knob_pitch_min_title">音调下限 (Pitch Lo)</string>
-    <string name="knob_pitch_max_title">音调上限 (Pitch Hi)</string>
-    <string name="knob_pitch_loop_title">循环变速 / 音调 (Speed)</string>
+    <string name="knob_interval_title">触发间隔</string>
+    <string name="knob_interval_sub">(Interval)</string>
+    <string name="knob_pitch_min_title">音调下限</string>
+    <string name="knob_pitch_max_title">音调上限</string>
+    <string name="knob_pitch_loop_title">循环变速 / 音调</string>
     <string name="binaural_pan_header">左右声像 (Pan Range)</string>
     <string name="binaural_pan_center_label">3D 声场范围</string>
     <string name="binaural_pan_center_sub">(Binaural Arc)</string>
@@ -208,6 +211,7 @@
     <string name="btn_solo_bilingual">独奏\nSolo</string>
     <string name="btn_mute_bilingual">静音\nMute</string>
     <string name="btn_audition_clip">单次试听样本</string>
+    <string name="preset_meta_summary">%1$s · %2$d 声景层 · %3$d 音轨</string>
 
     <string name="matrix_source_origin">声景层 ▸</string>
     <string name="cat_active_tracks">当前挂载 (%1$d)</string>
@@ -228,7 +232,7 @@
     <string name="dock_touch_lock">防误触锁</string>
     <string name="dock_transport_playing">暂停 · 循环声景运行中</string>
     <string name="dock_transport_paused">播放 / 暂停 / 循环</string>
-    <string name="dock_global_switch">全局\n切换</string>
+    <string name="dock_global_switch">全局切换</string>
     <string name="dock_layers_drawer">声景层混音与管理</string>
 
     <string name="settings_orientation_title">调音台屏幕方向模式</string>

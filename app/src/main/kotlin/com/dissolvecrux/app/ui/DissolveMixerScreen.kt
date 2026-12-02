@@ -1,13 +1,16 @@
 package com.dissolvecrux.app.ui
 
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -138,6 +141,13 @@ fun DissolveMixerScreen(
     val envelopeRevision by WaveformEnvelopeCache.revision.collectAsState()
     val telemetryTracker = remember { AudioTelemetryTracker() }
     var telemetry by remember { mutableStateOf(AudioTelemetrySnapshot.Silent) }
+    val studioScrollState = rememberScrollState()
+
+    // Protect bedtime touch lock from accidental system back-swipes, and return secondary tabs to Studio
+    BackHandler(enabled = touchLocked || dimMode) { /* Intentionally blocked until 1.2s unlock */ }
+    BackHandler(enabled = !touchLocked && !dimMode && activeTab != StudioWorkspaceTab.SPATIAL_STUDIO) {
+        activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+    }
 
     // Battery-aware ~30fps lock-free audio telemetry loop (halted when paused, dimmed, or reduced motion)
     LaunchedEffect(
@@ -257,6 +267,9 @@ fun DissolveMixerScreen(
                 .then(if (touchLocked || dimMode) Modifier.clearAndSetSemantics {} else Modifier),
         ) {
             val isLandscapeConsole = maxWidth >= 700.dp
+            LaunchedEffect(isLandscapeConsole) {
+                studioScrollState.scrollTo(0)
+            }
             val padColumns = when {
                 maxWidth >= 840.dp -> 4
                 maxWidth >= 620.dp -> 3
@@ -375,17 +388,19 @@ fun DissolveMixerScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
-                                        .verticalScroll(rememberScrollState())
+                                        .verticalScroll(studioScrollState)
                                         .padding(
-                                            horizontal = if (isLandscapeConsole) 10.dp else 10.dp,
+                                            horizontal = 10.dp,
                                             vertical = 6.dp,
                                         ),
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
-                                    // ROW 1: Dual L/R Output Monitors + 3D Spatial DSP Rack
+                                    // ROW 1: Dual L/R Output Monitors + 3D Spatial DSP Rack (precision equal-height)
                                     if (isLandscapeConsole) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(IntrinsicSize.Max),
                                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                                             verticalAlignment = Alignment.Top,
                                         ) {
@@ -400,7 +415,9 @@ fun DissolveMixerScreen(
                                                 onResetTrimDb = {
                                                     onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
-                                                modifier = Modifier.weight(2.45f),
+                                                modifier = Modifier
+                                                    .weight(2.45f)
+                                                    .fillMaxHeight(),
                                             )
 
                                             SpatialDspRack(
@@ -467,7 +484,9 @@ fun DissolveMixerScreen(
                                                 onOpenAddFilterSheet = {
                                                     activeSheet = ActiveStudioSheet.ADD_FILTER
                                                 },
-                                                modifier = Modifier.weight(5.1f),
+                                                modifier = Modifier
+                                                    .weight(5.1f)
+                                                    .fillMaxHeight(),
                                             )
 
                                             StereoLevelMeterCard(
@@ -481,7 +500,9 @@ fun DissolveMixerScreen(
                                                 onResetTrimDb = {
                                                     onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
-                                                modifier = Modifier.weight(2.45f),
+                                                modifier = Modifier
+                                                    .weight(2.45f)
+                                                    .fillMaxHeight(),
                                             )
                                         }
                                     } else {

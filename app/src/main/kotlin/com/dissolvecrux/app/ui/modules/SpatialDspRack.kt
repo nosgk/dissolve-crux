@@ -3,10 +3,10 @@ package com.dissolvecrux.app.ui.modules
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -15,8 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -94,13 +93,15 @@ fun SpatialDspRack(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            LazyRow(
-                modifier = Modifier.weight(1f),
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState())
+                    .padding(end = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                contentPadding = PaddingValues(end = 6.dp),
             ) {
-                itemsIndexed(filters, key = { _, f -> f.id }) { idx, flt ->
+                filters.forEachIndexed { idx, flt ->
                     val isSel = idx == selectedIdx
                     val slotLabel = when (flt) {
                         is FilterNodeState.Reverb -> tr(R.string.filter_slot_reverb)
@@ -142,31 +143,29 @@ fun SpatialDspRack(
                     }
                 }
 
-                item(key = "add_fx_slot") {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(7.dp))
-                            .background(palette.surfaceCard)
-                            .border(1.dp, palette.borderHairline, RoundedCornerShape(7.dp))
-                            .clickable(onClick = onOpenAddFilterSheet)
-                            .padding(horizontal = 7.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Add,
-                            contentDescription = tr(R.string.action_add_filter),
-                            tint = palette.goldPrimary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "FX",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.goldPrimary,
-                        )
-                    }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(palette.surfaceCard)
+                        .border(1.dp, palette.borderHairline, RoundedCornerShape(7.dp))
+                        .clickable(onClick = onOpenAddFilterSheet)
+                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = tr(R.string.action_add_filter),
+                        tint = palette.goldPrimary,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = "FX",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = palette.goldPrimary,
+                    )
                 }
             }
 
@@ -332,10 +331,10 @@ fun SpatialDspRack(
                 )
             }
         } else {
-            // Portrait: Visualizer bar on top + full-width Knobs row below for comfortable thumb drag
+            // Portrait: Compact Visualizer bar on top + full-width Knobs row below
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 SpatialFieldVisualizer(
                     telemetry = telemetry,
@@ -346,11 +345,11 @@ fun SpatialDspRack(
                     reducedMotion = reducedMotion,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(74.dp),
+                        .height(58.dp),
                 )
                 FilterKnobsStrip(
                     filter = selectedFilter,
-                    knobSize = 54.dp,
+                    knobSize = 48.dp,
                     onUpdateFilter = onUpdateFilter,
                     modifier = Modifier.fillMaxWidth(),
                 )

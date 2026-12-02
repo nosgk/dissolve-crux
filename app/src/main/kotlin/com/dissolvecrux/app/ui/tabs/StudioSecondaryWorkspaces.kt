@@ -47,6 +47,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -57,6 +58,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -489,10 +491,14 @@ fun PresetsWorkspace(
                             overflow = TextOverflow.Ellipsis,
                         )
                         val totalTracks = preset.scene.soundscapes.sumOf { it.sources.size }
+                        val tagLabel = tr(if (preset.isBuiltIn) R.string.presets_builtin_tag else R.string.presets_custom_tag)
                         Text(
-                            text = "${
-                                tr(if (preset.isBuiltIn) R.string.presets_builtin_tag else R.string.presets_custom_tag)
-                            } · ${preset.scene.soundscapes.size} layers · $totalTracks tracks",
+                            text = tr(
+                                R.string.preset_meta_summary,
+                                tagLabel,
+                                preset.scene.soundscapes.size,
+                                totalTracks,
+                            ),
                             style = MaterialTheme.typography.labelSmall.tabularNums(),
                             color = palette.textSecondary,
                         )
@@ -548,6 +554,7 @@ fun PresetsWorkspace(
                             newName = ""
                         }
                     },
+                    shape = RoundedCornerShape(10.dp),
                     modifier = Modifier.heightIn(min = 48.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = palette.goldPrimary,
@@ -749,6 +756,11 @@ fun SettingsWorkspace(
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.goldPrimary,
             )
+            val chipColors = FilterChipDefaults.filterChipColors(
+                selectedContainerColor = palette.goldContainer,
+                selectedLabelColor = palette.goldBright,
+                selectedLeadingIconColor = palette.goldBright,
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -757,16 +769,19 @@ fun SettingsWorkspace(
                     selected = state.orientationMode == StudioOrientationMode.AUTO,
                     onClick = { onSelectOrientationMode(StudioOrientationMode.AUTO) },
                     label = { Text(tr(R.string.orient_auto)) },
+                    colors = chipColors,
                 )
                 FilterChip(
                     selected = state.orientationMode == StudioOrientationMode.LANDSCAPE_CONSOLE,
                     onClick = { onSelectOrientationMode(StudioOrientationMode.LANDSCAPE_CONSOLE) },
                     label = { Text(tr(R.string.orient_landscape)) },
+                    colors = chipColors,
                 )
                 FilterChip(
                     selected = state.orientationMode == StudioOrientationMode.PORTRAIT_DECK,
                     onClick = { onSelectOrientationMode(StudioOrientationMode.PORTRAIT_DECK) },
                     label = { Text(tr(R.string.orient_portrait)) },
+                    colors = chipColors,
                 )
             }
 
@@ -785,16 +800,19 @@ fun SettingsWorkspace(
                     selected = state.language == AppLanguage.SYSTEM,
                     onClick = { onSelectLanguage(AppLanguage.SYSTEM) },
                     label = { Text(tr(R.string.lang_system)) },
+                    colors = chipColors,
                 )
                 FilterChip(
                     selected = state.language == AppLanguage.ZH,
                     onClick = { onSelectLanguage(AppLanguage.ZH) },
                     label = { Text(tr(R.string.lang_zh)) },
+                    colors = chipColors,
                 )
                 FilterChip(
                     selected = state.language == AppLanguage.EN,
                     onClick = { onSelectLanguage(AppLanguage.EN) },
                     label = { Text(tr(R.string.lang_en)) },
+                    colors = chipColors,
                 )
             }
         }
@@ -995,8 +1013,10 @@ fun SoundscapeLayersBottomSheet(
     val palette = StudioTheme.colors
     val selectedIdx = scene.resolvedSelectedIndex()
 
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
+        sheetState = sheetState,
         containerColor = palette.surfaceRack,
     ) {
         Column(

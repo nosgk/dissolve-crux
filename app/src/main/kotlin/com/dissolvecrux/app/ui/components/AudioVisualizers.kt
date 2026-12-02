@@ -85,7 +85,7 @@ fun StereoLevelMeterCard(
         modifier = modifier
             .studioRackPanel(cornerRadius = 12.dp)
             .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.SpaceBetween,
     ) {
         // Header Row
         Row(

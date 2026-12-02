@@ -258,7 +258,7 @@ fun MasterTransportDock(
                         modifier = Modifier.size(16.dp),
                     )
                     Text(
-                        text = "${tr(R.string.dock_global_switch).replace("\n", " ")} · $orientBadge",
+                        text = "${tr(R.string.dock_global_switch)} · $orientBadge",
                         style = MaterialTheme.typography.labelSmall.tabularNums(),
                         fontSize = 10.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -275,7 +275,7 @@ fun MasterTransportDock(
                 .fillMaxWidth()
                 .background(palette.surfaceRack)
                 .border(1.dp, palette.borderHairline)
-                .padding(horizontal = 12.dp, vertical = 6.dp),
+                .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
