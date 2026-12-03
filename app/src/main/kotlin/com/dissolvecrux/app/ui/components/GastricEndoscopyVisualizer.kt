@@ -6,6 +6,9 @@ import android.graphics.RuntimeShader
 import android.graphics.Typeface
 import android.os.Build
 import androidx.annotation.RequiresApi
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -26,7 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -36,7 +39,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
@@ -49,9 +51,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalInspectionMode
@@ -63,6 +63,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.AudioBandEnergies
 import com.dissolvecrux.app.audio.AudioSpectrumAnalyzer
 import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.data.EndoscopyVisualizerMode
@@ -71,10 +72,11 @@ import com.dissolvecrux.app.ui.StudioTheme
 import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.Locale
 import kotlin.math.PI
-import kotlin.math.abs
+import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.floor
@@ -87,38 +89,31 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-private enum class GastricCameraView {
-    ENDOSCOPY_SCAN, // View 01: Medical Endoscopy Scan (mint-cyan HUD)
-    PROBE_VIEW,     // View 02: Probe View & Scan (amber-gold + cyan dual ribbon)
-    GASTRIC_FLUID,  // View 03: Gastric Fluid & Motion Monitor (golden fluid + dual gauges)
-}
-
-// Signature medical HUD color tokens
-private val HudMintBright = Color(0xFF8CFFDF)
-private val HudMint = Color(0xFF47F0BF)
-private val HudMintDim = Color(0xFF1D7A62)
-
-private val HudGoldBright = Color(0xFFFFE57F)
-private val HudGold = Color(0xFFF3C24A)
-private val HudGoldDim = Color(0xFF8A6519)
-
-private val HudCyanBright = Color(0xFF9DF2FF)
-private val HudCyan = Color(0xFF4BD2EA)
-private val HudBlue = Color(0xFF3E9BD6)
-
-private val ChassisDark = Color(0xFF06080B)
-private val ChassisOuter = Color(0xFF171B22)
-private val ChassisBevel = Color(0xFF3B4352)
-private val ChassisInner = Color(0xFF0B0E13)
+// Organic dark-flesh & restrained gastroscopy OSD color tokens (zero neon/cyberpunk tones)
+private val BezelVoid = Color(0xFF070405)
+private val BezelHeader = Color(0xFF140B0E)
+private val BezelHairline = Color(0xFF341C22)
+private val ChamberAccent = Color(0xFFD96A6C)
+private val ChamberAccentSoft = Color(0xFF8C2B32)
+private val AcidAccent = Color(0xFFE5B14B)
+private val AcidAccentDeep = Color(0xFFD97841)
+private val OsdWarmIvory = Color(0xFFF3E2DA)
+private val OsdWarmRose = Color(0xFFE7C7BC)
+private val OsdWarmAmber = Color(0xFFF6DFB2)
 
 /**
- * Upgraded Biological Gastric Endoscopy Three-View Audio Visualizer for the top of Reverb Space.
+ * Dual-View Biological Gastric Endoscopy Audio Visualizer ("二视图生物胃内窥引擎").
  *
- * Features all 3 endoscopic diagnostic feeds:
- * - View 01: Medical Endoscopy Scan (wet gastric lumen rugae + mint-cyan scanner reticle & EEG/audio trace)
- * - View 02: Probe View & Scan (illuminated cavity + 3D optical probe + amber radar & dual gold/cyan ribbon)
- * - View 03: Gastric Fluid & Motion Monitor (glass dome + sloshing amber gastric fluid + condensation droplets + dual rings & spectrum)
- * - Tri-View Mode: renders all 3 live endoscopic cameras simultaneously; tap any feed to focus full-width.
+ * View 1 —「胃体」(STOMACH_CHAMBER):
+ *   First-person hot, claustrophobic living gastric chamber with thick oiled/saliva-slick rugae folds,
+ *   viscoelastic smooth-muscle bass clenching, muffled heartbeat tremor, asymmetric mid/high peristalsis waves,
+ *   and low-intrusion corner OSD showing Clench/Pressure, Body Temp (37.5–39.5°C), BPM, and Compression Stage.
+ *
+ * View 2 —「胃液」(GASTRIC_FLUID):
+ *   Semi-submerged stomach fundus view framed by squeezing wet crimson stomach walls,
+ *   translucent boiling golden-amber viscous digestive acid with tapered mucus strands,
+ *   audio-driven rising/inflating/bursting viscous bubbles, drifting hot steam plumes,
+ *   breathing humid lens condensation fog + slow sliding edge droplets, and dynamic pH (1.1–2.2) OSD.
  */
 @Composable
 fun GastricEndoscopyVisualizer(
@@ -133,61 +128,114 @@ fun GastricEndoscopyVisualizer(
     isLandscape: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val palette = StudioTheme.colors
     val isPreview = LocalInspectionMode.current
 
-    // Smooth phase clock for peristalsis, radar sweeps, fluid waves & bubbles
-    var phaseSec by remember { mutableFloatStateOf(if (isPreview) 2.35f else 0.4f) }
-    LaunchedEffect(isPlaying, reducedMotion, isPreview) {
-        if (reducedMotion || isPreview) return@LaunchedEffect
+    // Smooth organic crossfade between View 1 (0f = 胃体) and View 2 (1f = 胃液)
+    val fluidBlend by animateFloatAsState(
+        targetValue = if (viewMode == EndoscopyVisualizerMode.GASTRIC_FLUID) 1f else 0f,
+        animationSpec = tween(durationMillis = if (reducedMotion) 180 else 520, easing = FastOutSlowInEasing),
+        label = "gastric_dual_view_blend",
+    )
+
+    // Pre-allocated spectrum scratch & shared viscoelastic smooth-muscle physics engine
+    val scratchBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
+    val physics = remember { GastricBioPhysicsEngine(isPreview = isPreview) }
+    val isLiveSignal = isPlaying || telemetry.peakL > 0.004f || telemetry.peakR > 0.004f
+    val bandEnergies = remember(telemetry, isLiveSignal) {
+        if (isLiveSignal) {
+            AudioSpectrumAnalyzer.computeBandEnergies(telemetry, scratchBands)
+        } else {
+            AudioBandEnergies.Silent
+        }
+    }
+
+    // Feed live targets into physics engine without recomposing the frame loop
+    physics.latestBands = bandEnergies
+    physics.latestReverbWet = reverbWet.coerceIn(0f, 1f)
+    physics.latestReverbTime = reverbTimeSec.coerceIn(0.1f, 5f)
+    physics.latestStereoWidth = stereoWidth.coerceIn(0f, 1f)
+    physics.latestIsPlaying = isLiveSignal
+    physics.reducedMotion = reducedMotion
+
+    // Frame tick state read only inside Canvas DrawScope (minimizes Compose recomposition overhead)
+    var frameTick by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(reducedMotion, isPreview) {
+        if (isPreview) return@LaunchedEffect
+        if (reducedMotion) {
+            while (true) {
+                delay(160L)
+                physics.step(0.05f)
+                frameTick += 1L
+            }
+        }
         var lastNs = 0L
         while (true) {
             withFrameNanos { nowNs ->
                 if (lastNs != 0L) {
-                    val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    val speed = if (isPlaying) 1.0f else 0.32f
-                    phaseSec = (phaseSec + dt * speed) % 10_000f
+                    val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                    physics.step(dt)
+                    frameTick = nowNs
                 }
                 lastNs = nowNs
             }
         }
     }
 
-    // Reusable spectrum & smoothed bands (zero per-frame heap churn)
-    val rawBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
-    val smoothBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
-    AudioSpectrumAnalyzer.extractBands(telemetry, rawBands)
-    val isLiveSignal = isPlaying || telemetry.peakL > 0.004f || telemetry.peakR > 0.004f
-    for (i in smoothBands.indices) {
-        val target = if (isLiveSignal) {
-            rawBands[i]
-        } else {
-            // Subtle calibrated idle bio-noise floor so the monitor feels alive when idle
-            val idleWave = 0.055f + 0.035f * sin(phaseSec * 1.9f + i * 0.65f)
-            idleWave.coerceIn(0.02f, 0.12f)
-        }
-        val prev = smoothBands[i]
-        val alpha = if (target > prev) 0.48f else 0.16f
-        smoothBands[i] = prev + (target - prev) * alpha
-    }
-
-    // Lazily pre-generate CPU procedural biological textures (used on API 26-32 & Compose Preview)
+    // Lazily pre-generate CPU procedural normal-mapped biological textures (API 26-32 & Preview)
     var textures by remember {
         mutableStateOf(
-            if (isPreview) EndoscopyTextureCache.getOrCreateSync() else EndoscopyTextureCache.peek(),
+            if (isPreview) OrganicMucosaTextureCache.getOrCreateSync() else OrganicMucosaTextureCache.peek(),
         )
     }
     LaunchedEffect(isPreview) {
         if (textures == null) {
             textures = withContext(Dispatchers.Default) {
-                EndoscopyTextureCache.getOrCreateSync()
+                OrganicMucosaTextureCache.getOrCreateSync()
             }
         }
     }
 
-    val liveEnergy = ((telemetry.rmsL + telemetry.rmsR) * 0.55f + max(telemetry.peakL, telemetry.peakR) * 0.45f)
-        .coerceIn(0f, 1.2f)
-    val stereoTilt = (telemetry.peakR - telemetry.peakL).coerceIn(-1f, 1f)
+    // Compile AGSL GPU RuntimeShaders on Android 13+ (API 33-35) at runtime
+    val chamberShader = remember(isPreview) {
+        if (!isPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { createGastricAgslHolder(AGSL_STOMACH_CHAMBER) }.getOrNull()
+        } else {
+            null
+        }
+    }
+    val fluidShader = remember(isPreview) {
+        if (!isPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            runCatching { createGastricAgslHolder(AGSL_GASTRIC_FLUID) }.getOrNull()
+        } else {
+            null
+        }
+    }
+
+    // Localized OSD strings resolved cleanly outside DrawScope
+    val osdStrings = GastricOsdStrings(
+        chamberTag = tr(R.string.endo_osd_chamber_tag),
+        clenchFmt = tr(R.string.endo_osd_clench_fmt),
+        stageWarmEmbrace = tr(R.string.endo_stage_warm_embrace),
+        stageGastricClasp = tr(R.string.endo_stage_gastric_clasp),
+        stageActiveChurn = tr(R.string.endo_stage_active_churn),
+        stageDeepCrush = tr(R.string.endo_stage_deep_crush),
+        acidActFmt = tr(R.string.endo_osd_acid_act_fmt),
+        submersionFmt = tr(R.string.endo_osd_submersion_fmt),
+        fluidSoak = tr(R.string.endo_fluid_stage_soak),
+        fluidSurge = tr(R.string.endo_fluid_stage_surge),
+        fluidBoil = tr(R.string.endo_fluid_stage_boil),
+        fluidDissolve = tr(R.string.endo_fluid_stage_dissolve),
+    )
+
+    // Reusable paths & shadowed gastroscopy OSD Paint
+    val pathA = remember { Path() }
+    val pathB = remember { Path() }
+    val osdPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            letterSpacing = 0.05f
+        }
+    }
 
     Column(
         modifier = modifier
@@ -195,14 +243,14 @@ fun GastricEndoscopyVisualizer(
             .clip(RoundedCornerShape(11.dp))
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(Color(0xFF101319), ChassisDark),
+                    colors = listOf(BezelHeader, BezelVoid),
                 ),
             )
-            .border(1.dp, ChassisBevel.copy(alpha = 0.72f), RoundedCornerShape(11.dp))
+            .border(1.dp, BezelHairline, RoundedCornerShape(11.dp))
             .padding(horizontal = 6.dp, vertical = 5.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        // Integrated Endoscopic Camera Switcher Bezel Bar
+        // Understated dark-organic endoscopic control strip (2 focused views: 胃体 | 胃液)
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -210,227 +258,124 @@ fun GastricEndoscopyVisualizer(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.weight(1f),
             ) {
-                val ledAlpha = if (isLiveSignal) {
-                    (0.65f + 0.35f * sin(phaseSec * 5.2f)).coerceIn(0.35f, 1f)
+                val dotColor = if (viewMode == EndoscopyVisualizerMode.STOMACH_CHAMBER) {
+                    ChamberAccent
                 } else {
-                    0.55f
+                    AcidAccent
                 }
                 Box(
                     modifier = Modifier
                         .size(6.dp)
                         .clip(CircleShape)
-                        .background(
-                            if (isLiveSignal) HudMint.copy(alpha = ledAlpha) else HudGold.copy(alpha = 0.65f),
-                        ),
+                        .background(dotColor.copy(alpha = if (isLiveSignal) 0.92f else 0.50f)),
                 )
                 Text(
                     text = tr(R.string.endo_monitor_title),
                     style = MaterialTheme.typography.labelSmall,
                     fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.textPrimary.copy(alpha = 0.92f),
+                    fontWeight = FontWeight.SemiBold,
+                    color = OsdWarmRose.copy(alpha = 0.88f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
 
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(BezelVoid.copy(alpha = 0.85f))
+                    .border(0.75.dp, BezelHairline, RoundedCornerShape(7.dp))
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                EndoscopyModeChip(
-                    label = tr(R.string.endo_view_tri),
-                    selected = viewMode == EndoscopyVisualizerMode.TRI_VIEW,
-                    accent = palette.goldBright,
-                    onClick = { onSelectViewMode(EndoscopyVisualizerMode.TRI_VIEW) },
+                OrganicViewTabPill(
+                    label = tr(R.string.endo_view_chamber),
+                    selected = viewMode == EndoscopyVisualizerMode.STOMACH_CHAMBER,
+                    accent = ChamberAccent,
+                    container = ChamberAccentSoft.copy(alpha = 0.42f),
+                    onClick = { onSelectViewMode(EndoscopyVisualizerMode.STOMACH_CHAMBER) },
                 )
-                EndoscopyModeChip(
-                    label = tr(R.string.endo_view_scan_short),
-                    selected = viewMode == EndoscopyVisualizerMode.ENDOSCOPY_SCAN,
-                    accent = HudMint,
-                    onClick = { onSelectViewMode(EndoscopyVisualizerMode.ENDOSCOPY_SCAN) },
-                )
-                EndoscopyModeChip(
-                    label = tr(R.string.endo_view_probe_short),
-                    selected = viewMode == EndoscopyVisualizerMode.PROBE_VIEW,
-                    accent = HudGoldBright,
-                    onClick = { onSelectViewMode(EndoscopyVisualizerMode.PROBE_VIEW) },
-                )
-                EndoscopyModeChip(
-                    label = tr(R.string.endo_view_fluid_short),
+                OrganicViewTabPill(
+                    label = tr(R.string.endo_view_fluid),
                     selected = viewMode == EndoscopyVisualizerMode.GASTRIC_FLUID,
-                    accent = HudCyan,
+                    accent = AcidAccent,
+                    container = Color(0xFF4A2E0B).copy(alpha = 0.55f),
                     onClick = { onSelectViewMode(EndoscopyVisualizerMode.GASTRIC_FLUID) },
                 )
             }
         }
 
-        // Viewport Canvas Area
-        when (viewMode) {
-            EndoscopyVisualizerMode.TRI_VIEW -> {
-                if (isLandscape) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        EndoscopyViewportCanvas(
-                            camera = GastricCameraView.ENDOSCOPY_SCAN,
-                            telemetry = telemetry,
-                            bands = smoothBands,
-                            liveEnergy = liveEnergy,
-                            stereoTilt = stereoTilt,
-                            reverbWet = reverbWet,
-                            reverbTimeSec = reverbTimeSec,
-                            stereoWidth = stereoWidth,
-                            isPlaying = isLiveSignal,
-                            phaseSec = phaseSec,
-                            compact = true,
-                            textures = textures,
-                            onClick = { onSelectViewMode(EndoscopyVisualizerMode.ENDOSCOPY_SCAN) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(112.dp),
-                        )
-                        EndoscopyViewportCanvas(
-                            camera = GastricCameraView.PROBE_VIEW,
-                            telemetry = telemetry,
-                            bands = smoothBands,
-                            liveEnergy = liveEnergy,
-                            stereoTilt = stereoTilt,
-                            reverbWet = reverbWet,
-                            reverbTimeSec = reverbTimeSec,
-                            stereoWidth = stereoWidth,
-                            isPlaying = isLiveSignal,
-                            phaseSec = phaseSec,
-                            compact = true,
-                            textures = textures,
-                            onClick = { onSelectViewMode(EndoscopyVisualizerMode.PROBE_VIEW) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(112.dp),
-                        )
-                        EndoscopyViewportCanvas(
-                            camera = GastricCameraView.GASTRIC_FLUID,
-                            telemetry = telemetry,
-                            bands = smoothBands,
-                            liveEnergy = liveEnergy,
-                            stereoTilt = stereoTilt,
-                            reverbWet = reverbWet,
-                            reverbTimeSec = reverbTimeSec,
-                            stereoWidth = stereoWidth,
-                            isPlaying = isLiveSignal,
-                            phaseSec = phaseSec,
-                            compact = true,
-                            textures = textures,
-                            onClick = { onSelectViewMode(EndoscopyVisualizerMode.GASTRIC_FLUID) },
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(112.dp),
-                        )
+        // Full-Width Claustrophobic Living Gastroscopy Viewport
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (isLandscape) 142.dp else 206.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(BezelVoid)
+                .border(0.85.dp, Color(0xFF281318), RoundedCornerShape(9.dp))
+                .clickable {
+                    val next = if (viewMode == EndoscopyVisualizerMode.STOMACH_CHAMBER) {
+                        EndoscopyVisualizerMode.GASTRIC_FLUID
+                    } else {
+                        EndoscopyVisualizerMode.STOMACH_CHAMBER
                     }
-                } else {
-                    // Portrait Tri-View: Widescreen Hero CAM 01 on top + Dual Widescreen CAM 02 / CAM 03 below
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        EndoscopyViewportCanvas(
-                            camera = GastricCameraView.ENDOSCOPY_SCAN,
-                            telemetry = telemetry,
-                            bands = smoothBands,
-                            liveEnergy = liveEnergy,
-                            stereoTilt = stereoTilt,
-                            reverbWet = reverbWet,
-                            reverbTimeSec = reverbTimeSec,
-                            stereoWidth = stereoWidth,
-                            isPlaying = isLiveSignal,
-                            phaseSec = phaseSec,
-                            compact = false,
-                            textures = textures,
-                            onClick = { onSelectViewMode(EndoscopyVisualizerMode.ENDOSCOPY_SCAN) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(116.dp),
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            EndoscopyViewportCanvas(
-                                camera = GastricCameraView.PROBE_VIEW,
-                                telemetry = telemetry,
-                                bands = smoothBands,
-                                liveEnergy = liveEnergy,
-                                stereoTilt = stereoTilt,
-                                reverbWet = reverbWet,
-                                reverbTimeSec = reverbTimeSec,
-                                stereoWidth = stereoWidth,
-                                isPlaying = isLiveSignal,
-                                phaseSec = phaseSec,
-                                compact = true,
-                                textures = textures,
-                                onClick = { onSelectViewMode(EndoscopyVisualizerMode.PROBE_VIEW) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(102.dp),
-                            )
-                            EndoscopyViewportCanvas(
-                                camera = GastricCameraView.GASTRIC_FLUID,
-                                telemetry = telemetry,
-                                bands = smoothBands,
-                                liveEnergy = liveEnergy,
-                                stereoTilt = stereoTilt,
-                                reverbWet = reverbWet,
-                                reverbTimeSec = reverbTimeSec,
-                                stereoWidth = stereoWidth,
-                                isPlaying = isLiveSignal,
-                                phaseSec = phaseSec,
-                                compact = true,
-                                textures = textures,
-                                onClick = { onSelectViewMode(EndoscopyVisualizerMode.GASTRIC_FLUID) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(102.dp),
-                            )
-                        }
-                    }
-                }
-            }
+                    onSelectViewMode(next)
+                },
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Subscribe DrawScope cleanly to animation frame tick
+                @Suppress("UNUSED_VARIABLE")
+                val tick = frameTick
 
-            EndoscopyVisualizerMode.ENDOSCOPY_SCAN,
-            EndoscopyVisualizerMode.PROBE_VIEW,
-            EndoscopyVisualizerMode.GASTRIC_FLUID,
-            -> {
-                val activeCam = when (viewMode) {
-                    EndoscopyVisualizerMode.ENDOSCOPY_SCAN -> GastricCameraView.ENDOSCOPY_SCAN
-                    EndoscopyVisualizerMode.PROBE_VIEW -> GastricCameraView.PROBE_VIEW
-                    else -> GastricCameraView.GASTRIC_FLUID
+                val w = size.width
+                val h = size.height
+                if (w <= 4f || h <= 4f) return@Canvas
+
+                val chamberAlpha = (1f - fluidBlend).coerceIn(0f, 1f)
+                val fluidAlpha = fluidBlend.coerceIn(0f, 1f)
+
+                // Render View 1 (「胃体」) whenever visible or crossfading
+                if (chamberAlpha > 0.01f) {
+                    drawWithLayerAlpha(chamberAlpha) {
+                        drawStomachChamberView(
+                            physics = physics,
+                            telemetry = telemetry,
+                            chamberShader = chamberShader,
+                            textures = textures,
+                            osdStrings = osdStrings,
+                            pathA = pathA,
+                            pathB = pathB,
+                            osdPaint = osdPaint,
+                        )
+                    }
                 }
-                val nextModeOnTap = when (viewMode) {
-                    EndoscopyVisualizerMode.ENDOSCOPY_SCAN -> EndoscopyVisualizerMode.PROBE_VIEW
-                    EndoscopyVisualizerMode.PROBE_VIEW -> EndoscopyVisualizerMode.GASTRIC_FLUID
-                    else -> EndoscopyVisualizerMode.TRI_VIEW
+
+                // Render View 2 (「胃液」) whenever visible or crossfading
+                if (fluidAlpha > 0.01f) {
+                    drawWithLayerAlpha(fluidAlpha) {
+                        drawGastricFluidView(
+                            physics = physics,
+                            fluidShader = fluidShader,
+                            textures = textures,
+                            osdStrings = osdStrings,
+                            pathA = pathA,
+                            pathB = pathB,
+                            osdPaint = osdPaint,
+                        )
+                    }
                 }
-                EndoscopyViewportCanvas(
-                    camera = activeCam,
-                    telemetry = telemetry,
-                    bands = smoothBands,
-                    liveEnergy = liveEnergy,
-                    stereoTilt = stereoTilt,
-                    reverbWet = reverbWet,
-                    reverbTimeSec = reverbTimeSec,
-                    stereoWidth = stereoWidth,
-                    isPlaying = isLiveSignal,
-                    phaseSec = phaseSec,
-                    compact = false,
-                    textures = textures,
-                    onClick = { onSelectViewMode(nextModeOnTap) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(if (isLandscape) 128.dp else 186.dp),
+
+                // Subtle rounded internal gastroscope rim shadow unifying the viewport bezel
+                drawRoundRect(
+                    color = Color(0x66040102),
+                    topLeft = Offset(0.5f, 0.5f),
+                    size = Size(w - 1f, h - 1f),
+                    cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                    style = Stroke(width = 1.5.dp.toPx()),
                 )
             }
         }
@@ -438,1776 +383,1362 @@ fun GastricEndoscopyVisualizer(
 }
 
 @Composable
-private fun EndoscopyModeChip(
+private fun OrganicViewTabPill(
     label: String,
     selected: Boolean,
     accent: Color,
+    container: Color,
     onClick: () -> Unit,
 ) {
     val palette = StudioTheme.colors
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) accent.copy(alpha = 0.18f) else palette.surfaceCard.copy(alpha = 0.72f))
+            .clip(RoundedCornerShape(5.dp))
+            .background(if (selected) container else Color.Transparent)
             .border(
-                width = if (selected) 1.dp else 0.75.dp,
-                color = if (selected) accent.copy(alpha = 0.85f) else palette.borderSubtle,
-                shape = RoundedCornerShape(6.dp),
+                width = if (selected) 0.85.dp else 0.dp,
+                color = if (selected) accent.copy(alpha = 0.72f) else Color.Transparent,
+                shape = RoundedCornerShape(5.dp),
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp, vertical = 2.dp),
+            .padding(horizontal = 10.dp, vertical = 3.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall.tabularNums(),
-            fontSize = 9.sp,
+            fontSize = 10.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) accent else palette.textSecondary,
+            color = if (selected) accent else palette.textSecondary.copy(alpha = 0.78f),
             maxLines = 1,
         )
     }
 }
 
-@Composable
-private fun EndoscopyViewportCanvas(
-    camera: GastricCameraView,
-    telemetry: AudioTelemetrySnapshot,
-    bands: FloatArray,
-    liveEnergy: Float,
-    stereoTilt: Float,
-    reverbWet: Float,
-    reverbTimeSec: Float,
-    stereoWidth: Float,
-    isPlaying: Boolean,
-    phaseSec: Float,
-    compact: Boolean,
-    textures: EndoscopyTextureBundle?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val isPreview = LocalInspectionMode.current
+private data class GastricOsdStrings(
+    val chamberTag: String,
+    val clenchFmt: String,
+    val stageWarmEmbrace: String,
+    val stageGastricClasp: String,
+    val stageActiveChurn: String,
+    val stageDeepCrush: String,
+    val acidActFmt: String,
+    val submersionFmt: String,
+    val fluidSoak: String,
+    val fluidSurge: String,
+    val fluidBoil: String,
+    val fluidDissolve: String,
+)
 
-    // Compile AGSL RuntimeShader lazily on Android 13+ (API 33+) at runtime
-    val agslHolder = remember(camera, isPreview) {
-        if (!isPreview && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            runCatching { createAgslShaderHolder(camera) }.getOrNull()
+private inline fun DrawScope.drawWithLayerAlpha(alpha: Float, block: DrawScope.() -> Unit) {
+    if (alpha >= 0.995f) {
+        block()
+        return
+    }
+    drawIntoCanvas { canvas ->
+        val native = canvas.nativeCanvas
+        val saveCount = native.saveLayerAlpha(
+            0f,
+            0f,
+            size.width,
+            size.height,
+            (alpha.coerceIn(0f, 1f) * 255f).roundToInt(),
+        )
+        block()
+        native.restoreToCount(saveCount)
+    }
+}
+
+// =============================================================================
+// VISCOELASTIC SMOOTH-MUSCLE & BOILING FLUID PHYSICS ENGINE (ZERO LINEAR JITTER)
+// =============================================================================
+
+private class OrganicSpring(initial: Float = 0f) {
+    var value: Float = initial
+    var velocity: Float = 0f
+
+    /**
+     * Damped spring with asymmetric organic viscosity:
+     * contracts decisively on muscle squeeze, relaxes slowly through viscous smooth-muscle resistance.
+     */
+    fun step(
+        target: Float,
+        dt: Float,
+        stiffnessIn: Float,
+        stiffnessOut: Float,
+        dampingRatio: Float,
+    ): Float {
+        val k = if (target >= value) stiffnessIn else stiffnessOut
+        val c = 2f * dampingRatio * sqrt(k)
+        val accel = k * (target - value) - c * velocity
+        velocity += accel * dt
+        value += velocity * dt
+        return value
+    }
+}
+
+private class ViscousBubble(
+    var xNorm: Float = 0.5f,
+    var yNorm: Float = 0.9f,
+    var radiusFrac: Float = 0.025f,
+    var riseSpeed: Float = 0.14f,
+    var wobblePhase: Float = 0f,
+    var state: Int = 0,      // 0 = rising, 1 = swelling dome on surface, 2 = bursting ripple
+    var stateProgress: Float = 0f,
+    var burstX: Float = 0.5f,
+    var burstY: Float = 0.55f,
+    var burstRadiusFrac: Float = 0.04f,
+)
+
+private class SteamPuff(
+    var xNorm: Float = 0.5f,
+    var yNorm: Float = 0.5f,
+    var vx: Float = 0f,
+    var vy: Float = -0.08f,
+    var radiusFrac: Float = 0.16f,
+    var age: Float = 0f,
+    var life: Float = 4f,
+    var peakAlpha: Float = 0.14f,
+)
+
+private class LensDroplet(
+    var xNorm: Float = 0.15f,
+    var yNorm: Float = 0.18f,
+    var homeYNorm: Float = 0.18f,
+    var radiusDp: Float = 3.6f,
+    var slipping: Boolean = false,
+    var slipVel: Float = 0f,
+    var trailTopYNorm: Float = 0.12f,
+    var cooldownSec: Float = 4f,
+)
+
+private class GastricBioPhysicsEngine(isPreview: Boolean) {
+    @Volatile var latestBands: AudioBandEnergies = AudioBandEnergies.Silent
+    @Volatile var latestReverbWet: Float = 0.35f
+    @Volatile var latestReverbTime: Float = 1.2f
+    @Volatile var latestStereoWidth: Float = 0.85f
+    @Volatile var latestIsPlaying: Boolean = isPreview
+    @Volatile var reducedMotion: Boolean = false
+
+    var timeSec: Float = if (isPreview) 2.4f else 0.5f
+
+    // Damped viscoelastic muscle & fluid springs
+    private val clenchSpring = OrganicSpring(if (isPreview) 0.64f else 0.18f)
+    private val tremorSpring = OrganicSpring(if (isPreview) 0.42f else 0.04f)
+    private val overallSpring = OrganicSpring(if (isPreview) 0.58f else 0.12f)
+    private val sloshTiltSpring = OrganicSpring(if (isPreview) 0.045f else 0.0f)
+    private val sloshSurgeSpring = OrganicSpring(if (isPreview) 0.55f else 0.14f)
+    private val acidActivitySpring = OrganicSpring(if (isPreview) 0.72f else 0.18f)
+    private val lensFogSpring = OrganicSpring(if (isPreview) 0.56f else 0.24f)
+    private val phSpring = OrganicSpring(if (isPreview) 1.35f else 1.85f)
+    private val tempSpring = OrganicSpring(if (isPreview) 38.6f else 37.8f)
+    private val bpmSpring = OrganicSpring(if (isPreview) 76f else 62f)
+
+    // 6 independent sectoral peristalsis & local spasm springs around the 360-degree gastric wall
+    private val sectorSprings = Array(6) { idx ->
+        OrganicSpring(if (isPreview) 0.35f + 0.18f * sin(idx * 1.1f) else 0.1f)
+    }
+    private val spasmSprings = Array(6) { OrganicSpring(0f) }
+
+    private var prevMidHigh: Float = 0f
+    private var prevLow: Float = 0f
+    private var rngState: Int = 0x5A17C3E9
+
+    // Public read-only smoothed telemetry values for rendering
+    val clench: Float get() = clenchSpring.value.coerceIn(0f, 1.15f)
+    val tremor: Float get() = tremorSpring.value.coerceIn(0f, 1f)
+    val overallSmoothed: Float get() = overallSpring.value.coerceIn(0f, 1f)
+    val sloshTilt: Float get() = sloshTiltSpring.value.coerceIn(-0.18f, 0.18f)
+    val sloshSurge: Float get() = sloshSurgeSpring.value.coerceIn(0f, 1.1f)
+    val acidActivity: Float get() = acidActivitySpring.value.coerceIn(0f, 1f)
+    val lensFog: Float get() = lensFogSpring.value.coerceIn(0.08f, 0.85f)
+    val dynamicPh: Float get() = phSpring.value.coerceIn(1.1f, 2.2f)
+    val bodyTempC: Float get() = tempSpring.value.coerceIn(37.5f, 39.5f)
+    val bpm: Int get() = bpmSpring.value.roundToInt().coerceIn(54, 118)
+    val submersionNorm: Float get() = (0.44f + latestReverbWet * 0.15f + clench * 0.08f).coerceIn(0.38f, 0.68f)
+
+    fun sectorWave(i: Int): Float = sectorSprings[i.coerceIn(0, 5)].value.coerceIn(-0.2f, 1.2f)
+    fun sectorSpasm(i: Int): Float = spasmSprings[i.coerceIn(0, 5)].value.coerceIn(0f, 1f)
+    val maxSpasm: Float
+        get() {
+            var m = 0f
+            for (s in spasmSprings) if (s.value > m) m = s.value
+            return m.coerceIn(0f, 1f)
+        }
+
+    // Hysteresis-stabilized Vore chamber & chemical stages (prevents rapid text flicker)
+    var chamberStageIndex: Int = if (isPreview) 3 else 0
+        private set
+    var fluidStageIndex: Int = if (isPreview) 2 else 0
+        private set
+    private var stageHoldTimer: Float = 0f
+
+    // Pre-allocated particle pools (zero GC allocation during animation)
+    val bubbles = Array(24) { i ->
+        ViscousBubble().also { b ->
+            val u = (i + 0.5f) / 24f
+            b.xNorm = (0.12f + u * 0.76f + (nextUnit() - 0.5f) * 0.08f).coerceIn(0.08f, 0.92f)
+            b.yNorm = if (isPreview && i % 4 == 0) 0.55f else 0.58f + nextUnit() * 0.36f
+            b.radiusFrac = 0.014f + nextUnit() * 0.036f
+            b.riseSpeed = 0.09f + nextUnit() * 0.12f
+            b.wobblePhase = nextUnit() * 6.283f
+            b.state = if (isPreview && i == 5) 2 else if (isPreview && i % 4 == 0) 1 else 0
+            b.stateProgress = if (isPreview && i == 5) 0.45f else nextUnit() * 0.65f
+            b.burstX = b.xNorm
+            b.burstY = 0.54f
+            b.burstRadiusFrac = 0.042f
+        }
+    }
+
+    val steamPuffs = Array(14) { i ->
+        SteamPuff().also { p ->
+            p.xNorm = 0.14f + (i / 13f) * 0.72f + (nextUnit() - 0.5f) * 0.08f
+            p.yNorm = 0.18f + nextUnit() * 0.34f
+            p.vx = (nextUnit() - 0.5f) * 0.025f
+            p.vy = -(0.045f + nextUnit() * 0.045f)
+            p.radiusFrac = 0.13f + nextUnit() * 0.12f
+            p.life = 3.2f + nextUnit() * 2.8f
+            p.age = nextUnit() * p.life
+            p.peakAlpha = 0.08f + nextUnit() * 0.07f
+        }
+    }
+
+    val lensDroplets = arrayOf(
+        LensDroplet(xNorm = 0.13f, yNorm = 0.24f, homeYNorm = 0.14f, radiusDp = 4.2f, slipping = isPreview, trailTopYNorm = 0.08f, cooldownSec = 3.5f),
+        LensDroplet(xNorm = 0.21f, yNorm = 0.15f, homeYNorm = 0.15f, radiusDp = 2.8f, cooldownSec = 7.2f),
+        LensDroplet(xNorm = 0.85f, yNorm = 0.21f, homeYNorm = 0.16f, radiusDp = 4.0f, cooldownSec = 5.4f),
+        LensDroplet(xNorm = 0.90f, yNorm = 0.34f, homeYNorm = 0.28f, radiusDp = 2.9f, cooldownSec = 9.1f),
+        LensDroplet(xNorm = 0.09f, yNorm = 0.41f, homeYNorm = 0.36f, radiusDp = 3.2f, cooldownSec = 6.8f),
+        LensDroplet(xNorm = 0.78f, yNorm = 0.13f, homeYNorm = 0.12f, radiusDp = 2.6f, cooldownSec = 11.0f),
+    )
+
+    private fun nextUnit(): Float {
+        var x = rngState
+        x = x xor (x shl 13)
+        x = x xor (x ushr 17)
+        x = x xor (x shl 5)
+        rngState = x
+        return ((x ushr 8) and 0x00FFFFFF).toFloat() / 16777216f
+    }
+
+    fun fluidSurfaceYNorm(xNorm: Float): Float {
+        val nx = (xNorm - 0.5f) * 2f
+        val baseSurface = 1f - submersionNorm
+        val waveAmp = 0.016f + sloshSurge * 0.042f
+        return baseSurface +
+            nx * sloshTilt +
+            sin(nx * 3.3f + timeSec * 1.65f) * waveAmp +
+            sin(nx * 7.4f - timeSec * 2.45f) * waveAmp * 0.32f
+    }
+
+    fun step(dt: Float) {
+        val active = latestIsPlaying
+        val b = latestBands
+        val wet = latestReverbWet
+        val speedMul = if (active) (0.85f + b.overallEnergy * 0.75f) else 0.42f
+        timeSec = (timeSec + dt * speedMul) % 10_000f
+
+        // 1. Calm resting bio-rhythm when paused vs vivid audio-driven dynamics when playing
+        val breathCycle = 0.5f + 0.5f * sin(timeSec * 0.85f)
+        val idlePulse = 0.08f + 0.07f * breathCycle
+
+        val targetOverall = if (active) b.overallEnergy else idlePulse
+        overallSpring.step(targetOverall, dt, stiffnessIn = 18f, stiffnessOut = 6f, dampingRatio = 0.92f)
+
+        // Low-frequency bass clench (hydraulic squeeze-in, slow viscous release!)
+        val lowDelta = (b.lowBass - prevLow).coerceAtLeast(0f)
+        prevLow = prevLow + (b.lowBass - prevLow) * (dt * 7f).coerceAtMost(1f)
+        val clenchTarget = if (active) {
+            (b.lowBass * 0.88f + wet * 0.20f + lowDelta * 0.65f).coerceIn(0.10f, 1.08f)
         } else {
-            null
+            0.14f + 0.09f * breathCycle
         }
-    }
+        clenchSpring.step(clenchTarget, dt, stiffnessIn = 26f, stiffnessOut = 5.5f, dampingRatio = 0.88f)
 
-    // Reusable paths & native Paint objects to keep 60fps drawing allocation-free
-    val pathA = remember { Path() }
-    val pathB = remember { Path() }
-    val clipCirclePath = remember { Path() }
-    val hudTextPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.06f
+        // Muffled heartbeat tremor ("闷雷心跳")
+        val tremorTarget = if (active) {
+            (lowDelta * 2.4f + b.lowBass * 0.45f).coerceIn(0f, 1f)
+        } else {
+            val hb = exp(-((timeSec * 1.05f) % 1f - 0.15f).pow(2) * 55f)
+            hb * 0.14f
         }
-    }
+        tremorSpring.step(tremorTarget, dt, stiffnessIn = 64f, stiffnessOut = 14f, dampingRatio = 0.78f)
 
-    Box(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(ChassisDark)
-            .clickable(onClick = onClick),
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val w = size.width
-            val h = size.height
-            if (w <= 4f || h <= 4f) return@Canvas
+        // 2. Mid/High asymmetric sectoral peristalsis waves + sudden volume-surge local spasms
+        val midHigh = (b.midPeristalsis * 0.62f + b.highBubble * 0.52f).coerceIn(0f, 1f)
+        val surgeImpulse = ((midHigh - prevMidHigh) * 2.6f).coerceIn(0f, 1f)
+        prevMidHigh = prevMidHigh + (midHigh - prevMidHigh) * (dt * 6f).coerceAtMost(1f)
 
-            val pad = if (compact) 2.5.dp.toPx() else 3.5.dp.toPx()
-            val innerRect = Rect(pad, pad, w - pad, h - pad)
-
-            // 1. Draw recessed dark screen interior clipped to chamfered monitor shape
-            buildChamferedFramePath(pathA, innerRect, bevel = if (compact) 6.dp.toPx() else 9.dp.toPx())
-            clipPath(pathA) {
-                drawRect(color = ChassisDark)
-
-                // 2. Biological Backdrop (Live AGSL GPU shader on API 33+, or Procedural Normal-Mapped Texture + Live Motion)
-                val usedGpuShader = if (agslHolder != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    drawAgslBackdrop(
-                        holder = agslHolder,
-                        phaseSec = phaseSec,
-                        energy = liveEnergy,
-                        tilt = stereoTilt,
-                        wet = reverbWet,
-                        room = (reverbTimeSec / 5f).coerceIn(0.1f, 1f),
-                        compact = compact,
-                    )
-                } else {
-                    false
-                }
-
-                if (!usedGpuShader) {
-                    drawProceduralBackdropFallback(
-                        camera = camera,
-                        textures = textures,
-                        phaseSec = phaseSec,
-                        energy = liveEnergy,
-                        reverbWet = reverbWet,
-                        compact = compact,
-                    )
-                }
-
-                // 3. Camera-Specific Dynamic Biological & HUD Layers
-                when (camera) {
-                    GastricCameraView.ENDOSCOPY_SCAN -> {
-                        drawEndoscopyScanDynamicAndHud(
-                            rect = innerRect,
-                            telemetry = telemetry,
-                            liveEnergy = liveEnergy,
-                            reverbWet = reverbWet,
-                            reverbTimeSec = reverbTimeSec,
-                            stereoWidth = stereoWidth,
-                            isPlaying = isPlaying,
-                            phaseSec = phaseSec,
-                            compact = compact,
-                            wavePath = pathB,
-                            clipPathCircle = clipCirclePath,
-                            textPaint = hudTextPaint,
-                        )
-                    }
-
-                    GastricCameraView.PROBE_VIEW -> {
-                        drawProbeViewDynamicAndHud(
-                            rect = innerRect,
-                            telemetry = telemetry,
-                            bands = bands,
-                            liveEnergy = liveEnergy,
-                            stereoTilt = stereoTilt,
-                            reverbTimeSec = reverbTimeSec,
-                            isPlaying = isPlaying,
-                            phaseSec = phaseSec,
-                            compact = compact,
-                            wavePath = pathB,
-                            auxPath = clipCirclePath,
-                            textPaint = hudTextPaint,
-                        )
-                    }
-
-                    GastricCameraView.GASTRIC_FLUID -> {
-                        drawGastricFluidDynamicAndHud(
-                            rect = innerRect,
-                            telemetry = telemetry,
-                            bands = bands,
-                            liveEnergy = liveEnergy,
-                            stereoTilt = stereoTilt,
-                            reverbWet = reverbWet,
-                            isPlaying = isPlaying,
-                            phaseSec = phaseSec,
-                            compact = compact,
-                            wavePath = pathB,
-                            clipPathCircle = clipCirclePath,
-                            textPaint = hudTextPaint,
-                        )
-                    }
-                }
-
-                // Subtle CRT / endoscopic optical scanlines & peripheral vignette
-                drawMedicalOpticsOverlay(innerRect, compact)
+        val spasmFocusSector = ((floor(timeSec * 1.3f).toInt() + (if (b.stereoTilt >= 0f) 1 else 4)) % 6 + 6) % 6
+        for (i in 0 until 6) {
+            val angle = i * (PI.toFloat() / 3f)
+            val stereoBias = (cos(angle) * b.stereoTilt * 0.28f)
+            val travelingWave = 0.5f + 0.5f * sin(timeSec * 1.45f - angle * 1.6f)
+            val secTarget = if (active) {
+                (midHigh * (0.45f + 0.65f * travelingWave) + stereoBias).coerceIn(0f, 1.15f)
+            } else {
+                0.08f + 0.10f * travelingWave
             }
+            sectorSprings[i].step(secTarget, dt, stiffnessIn = 22f, stiffnessOut = 6.5f, dampingRatio = 0.86f)
 
-            // 4. Chamfered Metallic Hardware Medical Monitor Bezel
-            drawMedicalHardwareBezel(
-                outerW = w,
-                outerH = h,
-                innerRect = innerRect,
-                bevel = if (compact) 6.dp.toPx() else 9.dp.toPx(),
-                accent = when (camera) {
-                    GastricCameraView.ENDOSCOPY_SCAN -> HudMint
-                    GastricCameraView.PROBE_VIEW -> HudGold
-                    GastricCameraView.GASTRIC_FLUID -> HudCyan
-                },
-                framePath = pathA,
-                compact = compact,
-            )
+            val localSpasmTarget = if (active && (i == spasmFocusSector || i == (spasmFocusSector + 1) % 6) && surgeImpulse > 0.16f) {
+                (surgeImpulse * 1.25f).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            spasmSprings[i].step(localSpasmTarget, dt, stiffnessIn = 52f, stiffnessOut = 7.5f, dampingRatio = 0.72f)
+        }
+
+        // 3. Viscous liquid slosh inertia (heavy slow momentum!)
+        val tiltTarget = if (active) {
+            (b.stereoTilt * 0.11f + sin(timeSec * 0.92f) * (0.025f + b.lowBass * 0.045f))
+        } else {
+            sin(timeSec * 0.65f) * 0.022f
+        }
+        sloshTiltSpring.step(tiltTarget, dt, stiffnessIn = 11f, stiffnessOut = 9f, dampingRatio = 0.68f)
+
+        val surgeTarget = if (active) {
+            (b.lowBass * 0.55f + b.midPeristalsis * 0.55f).coerceIn(0.12f, 1.05f)
+        } else {
+            0.14f + 0.06f * sin(timeSec * 0.7f)
+        }
+        sloshSurgeSpring.step(surgeTarget, dt, stiffnessIn = 14f, stiffnessOut = 5.5f, dampingRatio = 0.82f)
+
+        // 4. Boiling acid bubble activity (high + mid frequencies)
+        val acidTarget = if (active) {
+            (b.highBubble * 0.72f + b.midPeristalsis * 0.42f + wet * 0.14f).coerceIn(0.14f, 1f)
+        } else {
+            0.16f + 0.06f * breathCycle
+        }
+        acidActivitySpring.step(acidTarget, dt, stiffnessIn = 20f, stiffnessOut = 5.0f, dampingRatio = 0.90f)
+
+        // 5. Breathing humid lens condensation fog (slow organic heat cycle + audio warmth, safely capped)
+        val fogBreath = 0.5f + 0.5f * sin(timeSec * 0.54f + 0.8f)
+        val fogWave2 = 0.5f + 0.5f * sin(timeSec * 0.23f - 1.2f)
+        val fogTarget = (0.20f + fogBreath * 0.22f + fogWave2 * 0.14f + overallSmoothed * 0.22f + wet * 0.12f)
+            .coerceIn(0.14f, 0.82f)
+        lensFogSpring.step(fogTarget, dt, stiffnessIn = 2.8f, stiffnessOut = 1.6f, dampingRatio = 1.0f)
+
+        // 6. Vore physiological & chemical metrics (slow, organic thermal/chemical drift)
+        val targetPh = if (active) {
+            (2.05f - overallSmoothed * 0.62f - acidActivity * 0.28f - wet * 0.18f).coerceIn(1.1f, 2.2f)
+        } else {
+            (1.92f + 0.14f * sin(timeSec * 0.35f)).coerceIn(1.75f, 2.15f)
+        }
+        phSpring.step(targetPh, dt, stiffnessIn = 2.5f, stiffnessOut = 2.2f, dampingRatio = 1.0f)
+
+        val targetTemp = (37.65f + overallSmoothed * 1.15f + clench * 0.48f + 0.12f * sin(timeSec * 0.4f))
+            .coerceIn(37.5f, 39.5f)
+        tempSpring.step(targetTemp, dt, stiffnessIn = 1.8f, stiffnessOut = 1.4f, dampingRatio = 1.0f)
+
+        val targetBpm = (58f + clench * 32f + overallSmoothed * 18f).coerceIn(56f, 112f)
+        bpmSpring.step(targetBpm, dt, stiffnessIn = 3.2f, stiffnessOut = 2.0f, dampingRatio = 1.0f)
+
+        // Update compression & dissolution stage strings with 1.1s hysteresis so text never jitters
+        stageHoldTimer += dt
+        if (stageHoldTimer >= 1.1f) {
+            stageHoldTimer = 0f
+            chamberStageIndex = when {
+                !active && overallSmoothed < 0.18f -> 0
+                clench >= 0.62f || (clench >= 0.48f && maxSpasm > 0.35f) -> 3
+                midHigh >= 0.38f || overallSmoothed >= 0.42f -> 2
+                else -> 1
+            }
+            fluidStageIndex = when {
+                !active && acidActivity < 0.22f -> 0
+                dynamicPh <= 1.38f || (acidActivity >= 0.68f && overallSmoothed >= 0.55f) -> 3
+                acidActivity >= 0.46f -> 2
+                else -> 1
+            }
+        }
+
+        // 7. Advance Viscous Acid Bubble Pool
+        val bubbleRateMul = 0.45f + acidActivity * 2.15f
+        for (bub in bubbles) {
+            val surfY = fluidSurfaceYNorm(bub.xNorm)
+            when (bub.state) {
+                0 -> {
+                    // Rising sluggishly through thick syrupy digestive acid
+                    bub.yNorm -= bub.riseSpeed * bubbleRateMul * dt
+                    bub.wobblePhase += (2.4f + acidActivity * 2.2f) * dt
+                    bub.xNorm = (bub.xNorm + sin(bub.wobblePhase) * 0.018f * dt).coerceIn(0.06f, 0.94f)
+                    if (bub.yNorm <= surfY + 0.012f) {
+                        bub.yNorm = surfY + 0.008f
+                        bub.state = 1
+                        bub.stateProgress = 0f
+                    }
+                }
+                1 -> {
+                    // Swelling/inflating viscous dome perched right on the acid meniscus
+                    bub.yNorm = surfY + 0.006f
+                    bub.stateProgress += (0.95f + acidActivity * 1.45f) * dt
+                    if (bub.stateProgress >= 1f) {
+                        bub.state = 2
+                        bub.stateProgress = 0f
+                        bub.burstX = bub.xNorm
+                        bub.burstY = surfY
+                        bub.burstRadiusFrac = bub.radiusFrac * 1.45f
+                    }
+                }
+                else -> {
+                    // Bursting crater ripple & airborne micro-droplets -> respawn deep at stomach floor
+                    bub.stateProgress += (1.35f + acidActivity * 0.85f) * dt
+                    if (bub.stateProgress >= 1f) {
+                        bub.state = 0
+                        bub.stateProgress = 0f
+                        bub.xNorm = 0.08f + nextUnit() * 0.84f
+                        bub.yNorm = 0.96f + nextUnit() * 0.14f
+                        bub.radiusFrac = (0.012f + nextUnit() * 0.032f) * (0.85f + acidActivity * 0.42f)
+                        bub.riseSpeed = 0.08f + nextUnit() * 0.13f
+                        bub.wobblePhase = nextUnit() * 6.283f
+                    }
+                }
+            }
+        }
+
+        // 8. Advance Random Hot Steam Plumes rising off the boiling acid pool
+        val steamRateMul = 0.55f + overallSmoothed * 0.95f + acidActivity * 0.45f
+        for (p in steamPuffs) {
+            p.age += dt * steamRateMul
+            p.xNorm += (p.vx + sin(timeSec * 0.8f + p.yNorm * 6f) * 0.018f) * dt
+            p.yNorm += p.vy * steamRateMul * dt
+            p.radiusFrac += 0.016f * dt
+            if (p.age >= p.life || p.yNorm < -0.15f) {
+                p.xNorm = 0.10f + nextUnit() * 0.80f
+                p.yNorm = fluidSurfaceYNorm(p.xNorm) - 0.01f
+                p.vx = (nextUnit() - 0.5f) * 0.032f
+                p.vy = -(0.042f + nextUnit() * 0.052f)
+                p.radiusFrac = 0.10f + nextUnit() * 0.09f
+                p.life = 2.8f + nextUnit() * 2.6f
+                p.age = 0f
+                p.peakAlpha = (0.07f + nextUnit() * 0.08f) * (0.7f + lensFog * 0.55f)
+            }
+        }
+
+        // 9. Advance Slow Sliding Lens Condensation Droplets
+        for (d in lensDroplets) {
+            if (d.slipping) {
+                // Viscous gravity crawl with gentle stick-slip friction
+                d.slipVel = (d.slipVel + 0.045f * dt).coerceAtMost(0.085f)
+                d.yNorm += d.slipVel * dt
+                d.trailTopYNorm += d.slipVel * 0.35f * dt
+                if (d.yNorm > 0.72f) {
+                    d.slipping = false
+                    d.slipVel = 0f
+                    d.yNorm = d.homeYNorm
+                    d.trailTopYNorm = d.homeYNorm
+                    d.cooldownSec = 5.5f + nextUnit() * 8.0f
+                }
+            } else {
+                d.cooldownSec -= dt * (0.65f + lensFog * 0.95f)
+                if (d.cooldownSec <= 0f) {
+                    d.slipping = true
+                    d.slipVel = 0.014f
+                    d.trailTopYNorm = (d.yNorm - 0.04f).coerceAtLeast(0.04f)
+                }
+            }
         }
     }
 }
 
 // =============================================================================
-// VIEW 01: 医疗胃镜诊断 / Medical Endoscopy Scan (Mint-Cyan Diagnostic HUD)
+// VIEW 1 RENDERER: 「胃体」视图 (LIVING STOMACH CHAMBER × PERISTALTIC CLENCH)
 // =============================================================================
 
-private fun DrawScope.drawEndoscopyScanDynamicAndHud(
-    rect: Rect,
+private fun DrawScope.drawStomachChamberView(
+    physics: GastricBioPhysicsEngine,
     telemetry: AudioTelemetrySnapshot,
-    liveEnergy: Float,
-    reverbWet: Float,
-    reverbTimeSec: Float,
-    stereoWidth: Float,
-    isPlaying: Boolean,
-    phaseSec: Float,
-    compact: Boolean,
-    wavePath: Path,
-    clipPathCircle: Path,
-    textPaint: Paint,
+    chamberShader: GastricAgslHolder?,
+    textures: OrganicMucosaTextureBundle?,
+    osdStrings: GastricOsdStrings,
+    pathA: Path,
+    pathB: Path,
+    osdPaint: Paint,
 ) {
-    val cx = rect.center.x
-    val cy = rect.center.y
-    val minDim = min(rect.width, rect.height)
-    val hudRadius = minDim * if (compact) 0.38f else 0.39f
+    val w = size.width
+    val h = size.height
 
-    // Dynamic peristaltic light wave ring pulsing inward through gastric lumen
-    val peristalsisT = (phaseSec * 0.42f) % 1f
-    val waveR = hudRadius * (1.55f - peristalsisT * 1.15f)
-    val waveAlpha = sin(peristalsisT * PI.toFloat()).coerceIn(0f, 1f) * (0.09f + liveEnergy * 0.14f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(Color.Transparent, Color(0xFFFFB8B0).copy(alpha = waveAlpha), Color.Transparent),
-            center = Offset(cx, cy),
-            radius = (waveR * 1.18f).coerceAtLeast(1f),
-        ),
-        radius = waveR,
-        center = Offset(cx, cy),
-    )
+    // Subtle muffled heartbeat tremor micro-displacement ("闷雷心跳"; suppressed in reducedMotion)
+    val tremorPx = if (physics.reducedMotion) 0f else physics.tremor * 2.2.dp.toPx()
+    val shakeX = sin(physics.timeSec * 19f) * tremorPx * 0.55f
+    val shakeY = cos(physics.timeSec * 15.5f) * tremorPx * 0.55f
 
-    // Subtle dark optical scope edge vignette around left/right outside the circular mucosa
+    // 1. Living Wet Rugose Mucosa Layer (GPU AGSL on API 33+, or Procedural Normal-Mapped + Dynamic Folds on API 26-32)
+    val usedAgsl = if (chamberShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        drawChamberAgslShader(chamberShader, physics)
+    } else {
+        false
+    }
+
+    if (!usedAgsl) {
+        drawChamberProceduralFallback(
+            physics = physics,
+            textures = textures,
+            shakeX = shakeX,
+            shakeY = shakeY,
+            foldPath = pathA,
+        )
+    }
+
+    // 2. Live Organic Peristaltic Wall-Clench Pressure Overlay (subtle hydraulic inward darkening + wet rim shimmer)
+    val cx = w * 0.5f + shakeX
+    val cy = h * 0.5f + shakeY
+    val clenchTighten = (0.14f + physics.clench * 0.22f).coerceIn(0.10f, 0.42f)
     drawRect(
         brush = Brush.radialGradient(
-            0.0f to Color.Transparent,
-            0.62f to Color.Transparent,
-            0.90f to Color(0x9906080B),
-            1.0f to Color(0xEE040609),
+            0.00f to Color(0xFF060102).copy(alpha = 0.22f + physics.clench * 0.26f),
+            0.26f to Color.Transparent,
+            0.66f to Color(0xFF1A0408).copy(alpha = clenchTighten * 0.55f),
+            1.00f to Color(0xFF040102).copy(alpha = 0.68f + physics.clench * 0.22f),
             center = Offset(cx, cy),
-            radius = max(rect.width * 0.56f, rect.height * 0.72f),
+            radius = hypot(w, h) * 0.56f,
         ),
-        topLeft = rect.topLeft,
-        size = rect.size,
     )
 
-    // Clipped inner translucent diagnostic coordinate grid (Cartesian + subtle polar cross)
-    clipPathCircle.reset()
-    clipPathCircle.addOval(Rect(cx - hudRadius, cy - hudRadius, cx + hudRadius, cy + hudRadius))
-    clipPath(clipPathCircle) {
-        // Soft mint scanner interior wash
-        drawCircle(
+    // 3. Restrained Corner Endoscopy OSD (Physical & Chamber State ONLY — strictly NO pH!)
+    val padX = 9.dp.toPx()
+    val topY = 14.dp.toPx()
+    val botY = h - 9.dp.toPx()
+
+    // Top-left: soft breathing crimson indicator + chamber label + hot living temperature (37.5–39.5°C)
+    val recAlpha = (0.55f + 0.40f * sin(physics.timeSec * 3.2f) + physics.tremor * 0.2f).coerceIn(0.35f, 0.95f)
+    drawCircle(
+        color = ChamberAccent.copy(alpha = recAlpha),
+        radius = 2.8.dp.toPx(),
+        center = Offset(padX + 2.8.dp.toPx(), topY - 3.dp.toPx()),
+    )
+    val tempLabel = String.format(Locale.US, "%s · %.1f°C", osdStrings.chamberTag, physics.bodyTempC)
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = tempLabel,
+        x = padX + 9.dp.toPx(),
+        y = topY,
+        sizePx = 8.8.sp.toPx(),
+        color = OsdWarmIvory.copy(alpha = 0.84f),
+        bold = false,
+        align = Paint.Align.LEFT,
+    )
+
+    // Top-right: Peristalsis / Heartbeat BPM + tiny understated hairline pulse
+    val bpmText = "${physics.bpm} BPM"
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = bpmText,
+        x = w - padX,
+        y = topY,
+        sizePx = 8.8.sp.toPx(),
+        color = OsdWarmRose.copy(alpha = 0.82f),
+        bold = false,
+        align = Paint.Align.RIGHT,
+    )
+    drawMinimalCornerPulse(
+        startX = w - padX - 42.dp.toPx(),
+        width = 42.dp.toPx(),
+        centerY = topY + 8.dp.toPx(),
+        maxAmp = 4.dp.toPx(),
+        telemetry = telemetry,
+        isPlaying = physics.latestIsPlaying,
+        timeSec = physics.timeSec,
+        color = ChamberAccent.copy(alpha = 0.52f),
+        path = pathB,
+    )
+
+    // Bottom-left: Clench % & Intracavity Pressure (mmHg) + razor-thin pressure filament bar
+    val clenchPct = (physics.clench * 92f).roundToInt().coerceIn(8, 100)
+    val pressureMmHg = (16f + physics.clench * 46f + physics.maxSpasm * 14f).roundToInt()
+    val clenchText = String.format(Locale.getDefault(), osdStrings.clenchFmt, clenchPct, pressureMmHg)
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = clenchText,
+        x = padX,
+        y = botY - 6.dp.toPx(),
+        sizePx = 8.6.sp.toPx(),
+        color = OsdWarmIvory.copy(alpha = 0.85f),
+        bold = false,
+        align = Paint.Align.LEFT,
+    )
+    val barW = min(w * 0.28f, 96.dp.toPx())
+    val barH = 2.4.dp.toPx()
+    val barTop = botY - 2.dp.toPx()
+    drawRoundRect(
+        color = OsdWarmRose.copy(alpha = 0.18f),
+        topLeft = Offset(padX, barTop),
+        size = Size(barW, barH),
+        cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+    )
+    drawRoundRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(ChamberAccentSoft, ChamberAccent, OsdWarmRose),
+            startX = padX,
+            endX = padX + barW * (clenchPct / 100f),
+        ),
+        topLeft = Offset(padX, barTop),
+        size = Size((barW * (clenchPct / 100f)).coerceAtLeast(3.dp.toPx()), barH),
+        cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+    )
+
+    // Bottom-right: Compression phase indicator
+    val stageLabel = when (physics.chamberStageIndex) {
+        0 -> osdStrings.stageWarmEmbrace
+        1 -> osdStrings.stageGastricClasp
+        2 -> osdStrings.stageActiveChurn
+        else -> osdStrings.stageDeepCrush
+    }
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = stageLabel,
+        x = w - padX,
+        y = botY,
+        sizePx = 9.4.sp.toPx(),
+        color = OsdWarmIvory.copy(alpha = 0.88f),
+        bold = true,
+        align = Paint.Align.RIGHT,
+    )
+}
+
+private fun DrawScope.drawChamberProceduralFallback(
+    physics: GastricBioPhysicsEngine,
+    textures: OrganicMucosaTextureBundle?,
+    shakeX: Float,
+    shakeY: Float,
+    foldPath: Path,
+) {
+    val w = size.width
+    val h = size.height
+    if (textures != null) {
+        // Organic inward clench & smooth-muscle breathing scale (zooms slightly outward/inward smoothly)
+        val scale = 1.08f - physics.clench * 0.065f + sin(physics.timeSec * 1.15f) * 0.015f
+        val dw = (w * scale).roundToInt().coerceAtLeast(1)
+        val dh = (h * scale).roundToInt().coerceAtLeast(1)
+        val ox = ((w - dw) * 0.5f + shakeX).roundToInt()
+        val oy = ((h - dh) * 0.5f + shakeY).roundToInt()
+        drawImage(
+            image = textures.stomachChamber,
+            dstOffset = IntOffset(ox, oy),
+            dstSize = IntSize(dw, dh),
+            filterQuality = FilterQuality.Medium,
+        )
+    } else {
+        drawRect(
             brush = Brush.radialGradient(
-                colors = listOf(
-                    HudMint.copy(alpha = 0.04f + liveEnergy * 0.05f),
-                    HudMint.copy(alpha = 0.10f),
-                ),
-                center = Offset(cx, cy),
-                radius = hudRadius,
+                colors = listOf(Color(0xFF0A0204), Color(0xFF56121C), Color(0xFF1A0408)),
             ),
-            radius = hudRadius,
-            center = Offset(cx, cy),
         )
+    }
 
-        val gridSteps = if (compact) 6 else 8
-        val step = (hudRadius * 2f) / gridSteps
-        val gridAlpha = 0.24f
-        for (i in 1 until gridSteps) {
-            val offset = -hudRadius + i * step
-            val isAxis = i == gridSteps / 2
-            val alpha = if (isAxis) 0.42f else gridAlpha
-            val sw = if (isAxis) 0.9.dp.toPx() else 0.55.dp.toPx()
-            drawLine(
-                color = HudMint.copy(alpha = alpha),
-                start = Offset(cx + offset, cy - hudRadius),
-                end = Offset(cx + offset, cy + hudRadius),
-                strokeWidth = sw,
-            )
-            drawLine(
-                color = HudMint.copy(alpha = alpha),
-                start = Offset(cx - hudRadius, cy + offset),
-                end = Offset(cx + hudRadius, cy + offset),
-                strokeWidth = sw,
-            )
+    // Dynamic asymmetric live mucosal wall-fold cushions moving with the 6 sectoral smooth-muscle springs!
+    val cx = w * 0.5f + shakeX
+    val cy = h * 0.5f + shakeY
+    val rxBase = w * 0.44f * (1f - physics.clench * 0.14f)
+    val ryBase = h * 0.43f * (1f - physics.clench * 0.14f)
+    val pts = 48
+
+    for (layer in 0 until 2) {
+        val layerScale = if (layer == 0) 0.96f else 0.58f
+        val rx = rxBase * layerScale
+        val ry = ryBase * layerScale
+        foldPath.reset()
+        for (i in 0..pts) {
+            val idx = i % pts
+            val theta = (idx.toFloat() / pts) * 2f * PI.toFloat()
+            val secF = ((theta / (2f * PI.toFloat())) * 6f).coerceIn(0f, 5.999f)
+            val s0 = secF.toInt()
+            val s1 = (s0 + 1) % 6
+            val frac = secF - s0
+            val wave = physics.sectorWave(s0) * (1f - frac) + physics.sectorWave(s1) * frac
+            val spasm = physics.sectorSpasm(s0) * (1f - frac) + physics.sectorSpasm(s1) * frac
+            val organicLobe = sin(theta * 5f + physics.timeSec * 0.85f + layer * 1.4f) * 0.055f +
+                cos(theta * 3f - physics.timeSec * 0.6f) * 0.045f
+            val rFactor = (1f + organicLobe - wave * 0.11f - spasm * 0.10f).coerceIn(0.62f, 1.24f)
+            val px = cx + cos(theta) * rx * rFactor
+            val py = cy + sin(theta) * ry * rFactor
+            if (i == 0) foldPath.moveTo(px, py) else foldPath.lineTo(px, py)
         }
+        foldPath.close()
 
-        // Subtle sweeping ultrasonic scan arc
-        val sweepAngleDeg = (phaseSec * 44f) % 360f
-        rotate(degrees = sweepAngleDeg, pivot = Offset(cx, cy)) {
-            drawArc(
-                brush = Brush.sweepGradient(
-                    0.0f to Color.Transparent,
-                    0.78f to Color.Transparent,
-                    0.96f to HudMint.copy(alpha = 0.14f + liveEnergy * 0.14f),
-                    1.0f to HudMintBright.copy(alpha = 0.36f),
-                    center = Offset(cx, cy),
+        // Deep shadowed fold crease + glossy wet saliva highlight rim
+        drawPath(
+            path = foldPath,
+            color = Color(0xFF1F0409).copy(alpha = if (layer == 0) 0.36f else 0.44f),
+            style = Stroke(width = (if (layer == 0) 10.dp else 7.dp).toPx(), join = StrokeJoin.Round),
+        )
+        drawPath(
+            path = foldPath,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFFFDFD6).copy(alpha = 0.16f + physics.overallSmoothed * 0.16f),
+                    Color(0xFFB54045).copy(alpha = 0.12f),
+                    Color(0xFFFFE4DC).copy(alpha = 0.10f + physics.maxSpasm * 0.14f),
                 ),
-                startAngle = 0f,
-                sweepAngle = 360f,
-                useCenter = true,
-                topLeft = Offset(cx - hudRadius, cy - hudRadius),
-                size = Size(hudRadius * 2f, hudRadius * 2f),
-            )
-        }
+            ),
+            style = Stroke(width = (if (layer == 0) 2.2.dp else 1.5.dp).toPx(), join = StrokeJoin.Round),
+        )
+    }
+}
+
+// =============================================================================
+// VIEW 2 RENDERER: 「胃液」视图 (BOILING VISCOUS ACID × STEAM × LENS FOG × pH)
+// =============================================================================
+
+private fun DrawScope.drawGastricFluidView(
+    physics: GastricBioPhysicsEngine,
+    fluidShader: GastricAgslHolder?,
+    textures: OrganicMucosaTextureBundle?,
+    osdStrings: GastricOsdStrings,
+    pathA: Path,
+    pathB: Path,
+    osdPaint: Paint,
+) {
+    val w = size.width
+    val h = size.height
+
+    // 1. Living Overhanging Wet Gastric Wall + Translucent Swirling Acid Base (GPU AGSL on API 33+, or Procedural Fallback)
+    val usedAgsl = if (fluidShader != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        drawFluidAgslShader(fluidShader, physics)
+    } else {
+        false
     }
 
-    // Concentric double diagnostic rings + thick curved glowing brackets
-    val ringPulse = 1f + liveEnergy * 0.03f * (0.5f + stereoWidth * 0.5f)
-    val outerR = hudRadius * 1.07f * ringPulse
-    drawCircle(
-        color = HudMint.copy(alpha = 0.35f),
-        radius = outerR,
-        center = Offset(cx, cy),
-        style = Stroke(width = 0.85.dp.toPx()),
-    )
-    drawCircle(
-        color = HudMintBright.copy(alpha = 0.72f),
-        radius = hudRadius,
-        center = Offset(cx, cy),
-        style = Stroke(width = 1.25.dp.toPx()),
-    )
-
-    // Left & right thick curved caliper arcs (signature feature of Version 01!)
-    val arcR = hudRadius * 1.035f
-    val arcStrokeGlow = Stroke(width = if (compact) 3.5.dp.toPx() else 5.dp.toPx(), cap = StrokeCap.Round)
-    val arcStrokeCore = Stroke(width = if (compact) 1.6.dp.toPx() else 2.2.dp.toPx(), cap = StrokeCap.Round)
-    for (startDeg in floatArrayOf(132f, -48f)) {
-        drawArc(
-            color = HudMint.copy(alpha = 0.36f),
-            startAngle = startDeg,
-            sweepAngle = 96f,
-            useCenter = false,
-            topLeft = Offset(cx - arcR, cy - arcR),
-            size = Size(arcR * 2f, arcR * 2f),
-            style = arcStrokeGlow,
-        )
-        drawArc(
-            color = HudMintBright.copy(alpha = 0.92f),
-            startAngle = startDeg,
-            sweepAngle = 96f,
-            useCenter = false,
-            topLeft = Offset(cx - arcR, cy - arcR),
-            size = Size(arcR * 2f, arcR * 2f),
-            style = arcStrokeCore,
+    if (!usedAgsl) {
+        drawFluidProceduralFallback(
+            physics = physics,
+            textures = textures,
+            wavePath = pathA,
+            crestPath = pathB,
         )
     }
 
-    // 4 cardinal alignment micro-triangles (N, S, E, W)
-    val triSize = if (compact) 3.dp.toPx() else 4.2.dp.toPx()
-    val triDist = outerR + triSize * 0.8f
-    drawCardinalTriangle(Offset(cx, cy - triDist), triSize, 90f, HudMintBright, wavePath)
-    drawCardinalTriangle(Offset(cx, cy + triDist), triSize, -90f, HudMintBright, wavePath)
-    drawCardinalTriangle(Offset(cx - triDist, cy), triSize, 0f, HudMintBright, wavePath)
-    drawCardinalTriangle(Offset(cx + triDist, cy), triSize, 180f, HudMintBright, wavePath)
+    // 2. Tapered Organic Viscous Mucus Strands ("半透明拉丝质感") stretching from squeezing side folds to liquid meniscus
+    drawOrganicMucusStrands(physics = physics, path = pathA)
 
-    // Live Glowing Mint-Cyan Horizontal Acoustic Trace (piercing reticle center -> right margin!)
-    val traceStartX = cx - hudRadius * 0.32f
-    val traceEndX = rect.right - (if (compact) 8.dp.toPx() else 20.dp.toPx())
-    val traceW = (traceEndX - traceStartX).coerceAtLeast(10f)
-    val scopeL = telemetry.scopeL
-    val scopeR = telemetry.scopeR
-    val sampleCount = min(scopeL.size, scopeR.size)
-    val points = if (compact) 48 else 72
-    val maxAmp = rect.height * (if (compact) 0.27f else 0.29f) * (0.72f + reverbWet * 0.48f)
+    // 3. Audio-Driven Viscous Boiling Acid Bubbles (rising, inflating as domes on surface, bursting into ripples!)
+    drawViscousAcidBubbles(physics = physics)
 
+    // 4. Random Hot Steam Plumes rising off the boiling acid surface
+    drawHotSteamPlumes(physics = physics)
+
+    // 5. Dynamic Breathing Humid Lens Fog / Condensation Mask + Slow Sliding Edge Droplets
+    drawDynamicLensFogAndCondensation(physics = physics, usedAgslEdgeFog = usedAgsl)
+
+    // 6. Claustrophobic Dark Peripheral Vignette
+    drawRect(
+        brush = Brush.radialGradient(
+            0.00f to Color.Transparent,
+            0.62f to Color(0xFF140406).copy(alpha = 0.18f),
+            1.00f to Color(0xFF050102).copy(alpha = 0.78f),
+            center = Offset(w * 0.5f, h * 0.5f),
+            radius = hypot(w, h) * 0.56f,
+        ),
+    )
+
+    // 7. Crisp Chemical & Dissolution Corner OSD (ALWAYS rendered sharp ABOVE the lens fog!)
+    val padX = 9.dp.toPx()
+    val topY = 14.dp.toPx()
+    val botY = h - 9.dp.toPx()
+
+    // Top-left: Dynamic pH readout (1.1–2.2) with subtle acid-strength state indicator dot
+    val ph = physics.dynamicPh
+    val acidDotColor = if (ph <= 1.38f) AcidAccentDeep else AcidAccent
+    drawCircle(
+        color = acidDotColor.copy(alpha = 0.92f),
+        radius = 3.2.dp.toPx(),
+        center = Offset(padX + 3.2.dp.toPx(), topY - 3.5.dp.toPx()),
+    )
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = String.format(Locale.US, "pH %.1f", ph),
+        x = padX + 10.dp.toPx(),
+        y = topY + 0.5.dp.toPx(),
+        sizePx = 10.6.sp.toPx(),
+        color = OsdWarmAmber.copy(alpha = 0.94f),
+        bold = true,
+        align = Paint.Align.LEFT,
+    )
+
+    // Top-right: Acid boiling activity %
+    val acidActPct = (physics.acidActivity * 100f).roundToInt().coerceIn(5, 100)
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = String.format(Locale.getDefault(), osdStrings.acidActFmt, acidActPct),
+        x = w - padX,
+        y = topY,
+        sizePx = 8.6.sp.toPx(),
+        color = OsdWarmAmber.copy(alpha = 0.84f),
+        bold = false,
+        align = Paint.Align.RIGHT,
+    )
+
+    // Bottom-left: Submersion depth % + razor-thin translucent golden-amber bar
+    val subPct = (physics.submersionNorm * 100f).roundToInt().coerceIn(25, 85)
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = String.format(Locale.getDefault(), osdStrings.submersionFmt, subPct),
+        x = padX,
+        y = botY - 6.dp.toPx(),
+        sizePx = 8.6.sp.toPx(),
+        color = OsdWarmAmber.copy(alpha = 0.85f),
+        bold = false,
+        align = Paint.Align.LEFT,
+    )
+    val barW = min(w * 0.28f, 96.dp.toPx())
+    val barH = 2.4.dp.toPx()
+    val barTop = botY - 2.dp.toPx()
+    drawRoundRect(
+        color = OsdWarmAmber.copy(alpha = 0.18f),
+        topLeft = Offset(padX, barTop),
+        size = Size(barW, barH),
+        cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+    )
+    drawRoundRect(
+        brush = Brush.horizontalGradient(
+            colors = listOf(Color(0xFF9E5A14), AcidAccent, OsdWarmAmber),
+            startX = padX,
+            endX = padX + barW * (subPct / 100f),
+        ),
+        topLeft = Offset(padX, barTop),
+        size = Size((barW * (subPct / 100f)).coerceAtLeast(3.dp.toPx()), barH),
+        cornerRadius = CornerRadius(1.2.dp.toPx(), 1.2.dp.toPx()),
+    )
+
+    // Bottom-right: Chemical dissolution stage
+    val fluidStage = when (physics.fluidStageIndex) {
+        0 -> osdStrings.fluidSoak
+        1 -> osdStrings.fluidSurge
+        2 -> osdStrings.fluidBoil
+        else -> osdStrings.fluidDissolve
+    }
+    drawOsdTextShadowed(
+        paint = osdPaint,
+        text = fluidStage,
+        x = w - padX,
+        y = botY,
+        sizePx = 9.4.sp.toPx(),
+        color = OsdWarmAmber.copy(alpha = 0.90f),
+        bold = true,
+        align = Paint.Align.RIGHT,
+    )
+}
+
+private fun DrawScope.drawFluidProceduralFallback(
+    physics: GastricBioPhysicsEngine,
+    textures: OrganicMucosaTextureBundle?,
+    wavePath: Path,
+    crestPath: Path,
+) {
+    val w = size.width
+    val h = size.height
+
+    // 1. Living surrounding wet stomach wall squeezing gently inward around the acid pool
+    if (textures != null) {
+        val scale = 1.07f - physics.clench * 0.055f + sin(physics.timeSec * 0.95f) * 0.012f
+        val dw = (w * scale).roundToInt().coerceAtLeast(1)
+        val dh = (h * scale).roundToInt().coerceAtLeast(1)
+        val ox = ((w - dw) * 0.5f).roundToInt()
+        val oy = ((h - dh) * 0.35f).roundToInt()
+        drawImage(
+            image = textures.fluidSurroundingWall,
+            dstOffset = IntOffset(ox, oy),
+            dstSize = IntSize(dw, dh),
+            filterQuality = FilterQuality.Medium,
+        )
+    } else {
+        drawRect(
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFF420C14), Color(0xFF6B1D24), Color(0xFF21070A)),
+            ),
+        )
+    }
+
+    // 2. Back translucent amber acid wave (gives depth behind primary boiling surface)
+    val steps = 44
     wavePath.reset()
-    for (i in 0 until points) {
-        val u = i.toFloat() / (points - 1)
-        val x = traceStartX + u * traceW
-        // Envelope gently tucks in at extreme start/end and amplifies cleanly across reticle & right side
-        val env = sin(u * PI.toFloat()).pow(0.42f)
-        val sample = if (isPlaying && sampleCount >= 8) {
-            val idxF = u * (sampleCount - 1)
-            val i0 = idxF.toInt().coerceIn(0, sampleCount - 1)
-            val i1 = (i0 + 1).coerceAtMost(sampleCount - 1)
-            val frac = idxF - i0
-            val m0 = (scopeL[i0] + scopeR[i0]) * 0.5f
-            val m1 = (scopeL[i1] + scopeR[i1]) * 0.5f
-            (m0 + (m1 - m0) * frac) * 1.45f
-        } else {
-            // Calm resting bio-peristalsis heartbeat ECG-like ripple
-            val t = u * 9f - phaseSec * 2.4f
-            (sin(t * 2.1f) * 0.22f + sin(t * 5.7f) * 0.14f) * exp(-((u - 0.52f) * 3.2f).pow(2))
-        }
-        val y = cy - (sample * env * maxAmp).coerceIn(-rect.height * 0.40f, rect.height * 0.40f)
+    val backBase = (1f - physics.submersionNorm) * h - h * 0.025f
+    val waveAmpPx = h * (0.014f + physics.sloshSurge * 0.036f)
+    for (i in 0..steps) {
+        val u = i.toFloat() / steps
+        val x = u * w
+        val nx = (u - 0.5f) * 2f
+        val y = backBase +
+            nx * h * physics.sloshTilt * 0.62f +
+            sin(nx * 3.9f - physics.timeSec * 1.35f + 1.1f) * waveAmpPx * 0.78f +
+            cos(nx * 7.2f + physics.timeSec * 1.95f) * waveAmpPx * 0.25f
         if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
     }
-
-    // Horizontal baseline laser guide
-    drawLine(
-        brush = Brush.horizontalGradient(
-            colors = listOf(Color.Transparent, HudMint.copy(alpha = 0.5f), HudMint.copy(alpha = 0.25f)),
-            startX = traceStartX,
-            endX = traceEndX,
-        ),
-        start = Offset(traceStartX, cy),
-        end = Offset(traceEndX, cy),
-        strokeWidth = 0.75.dp.toPx(),
-    )
-    // Outer mint bloom glow
-    drawPath(
-        path = wavePath,
-        color = HudMint.copy(alpha = 0.34f),
-        style = Stroke(width = if (compact) 4.dp.toPx() else 5.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-    // Mid bright mint stroke
-    drawPath(
-        path = wavePath,
-        color = HudMint.copy(alpha = 0.85f),
-        style = Stroke(width = if (compact) 1.6.dp.toPx() else 2.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-    // White-mint razor hot core
-    drawPath(
-        path = wavePath,
-        color = Color(0xFFE6FFF7).copy(alpha = 0.92f),
-        style = Stroke(width = 0.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-
-    // Side Vertical Telemetry Bars & Medical Text Readouts
-    val lvlL = AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.peakL * 0.7f + telemetry.rmsL * 0.3f)
-    val lvlR = AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.peakR * 0.7f + telemetry.rmsR * 0.3f)
-    if (!compact) {
-        val barH = rect.height * 0.38f
-        drawVerticalTelemetryGauge(
-            x = rect.left + 11.dp.toPx(),
-            topY = cy - barH * 0.5f,
-            barW = 3.2.dp.toPx(),
-            barH = barH,
-            level = if (isPlaying) lvlL else 0.28f + 0.08f * sin(phaseSec * 1.4f),
-            accent = HudMint,
-            bright = HudMintBright,
-            ticksRight = true,
-        )
-        drawVerticalTelemetryGauge(
-            x = rect.right - 14.dp.toPx(),
-            topY = cy - barH * 0.5f,
-            barW = 2.6.dp.toPx(),
-            barH = barH,
-            level = if (isPlaying) lvlR else 0.24f + 0.08f * cos(phaseSec * 1.2f),
-            accent = HudMint.copy(alpha = 0.85f),
-            bright = HudMintBright,
-            ticksRight = false,
-        )
-
-        val phVal = (1.5f - liveEnergy * 0.12f).coerceIn(1.2f, 1.8f)
-        val presMmHg = (14f + liveEnergy * 18f + reverbWet * 6f).roundToInt()
-        drawHudText(textPaint, "CAMERA 01", rect.left + 9.dp.toPx(), rect.top + 13.dp.toPx(), 8.5.sp.toPx(), Color(0xFFD6F5EC))
-        drawHudText(
-            textPaint,
-            String.format(Locale.US, "pH %.1f", phVal),
-            rect.left + 9.dp.toPx(),
-            rect.top + 23.dp.toPx(),
-            8.sp.toPx(),
-            HudMint.copy(alpha = 0.88f),
-        )
-        drawHudText(
-            textPaint,
-            String.format(Locale.US, "pH %.1f", phVal),
-            rect.left + 9.dp.toPx(),
-            rect.bottom - 16.dp.toPx(),
-            7.8.sp.toPx(),
-            Color(0xFFAAD8CC),
-        )
-        drawHudText(
-            textPaint,
-            "PRES ${presMmHg}mmHg",
-            rect.left + 9.dp.toPx(),
-            rect.bottom - 6.dp.toPx(),
-            7.8.sp.toPx(),
-            HudMint.copy(alpha = 0.85f),
-        )
-
-        val rightTag = String.format(Locale.US, "RVB %.1fs", reverbTimeSec)
-        drawHudTextRight(textPaint, rightTag, rect.right - 9.dp.toPx(), rect.top + 13.dp.toPx(), 8.sp.toPx(), Color(0xFFCFE8E1))
-        val statusRight = if (isPlaying) "REC ●" else "STBY"
-        drawHudTextRight(
-            textPaint,
-            statusRight,
-            rect.right - 9.dp.toPx(),
-            rect.bottom - 7.dp.toPx(),
-            8.sp.toPx(),
-            if (isPlaying) HudMintBright else Color(0xFF8EA8A0),
-        )
-    } else {
-        drawHudText(textPaint, "CAM 01 · pH 1.5", rect.left + 6.dp.toPx(), rect.top + 11.dp.toPx(), 7.2.sp.toPx(), HudMintBright.copy(alpha = 0.9f))
-        drawHudTextRight(textPaint, "SCAN", rect.right - 6.dp.toPx(), rect.bottom - 5.dp.toPx(), 6.8.sp.toPx(), HudMint.copy(alpha = 0.78f))
-    }
-}
-
-// =============================================================================
-// VIEW 02: 微创探针视角 / Probe View & Scan (Amber-Gold & Ice-Cyan HUD)
-// =============================================================================
-
-private fun DrawScope.drawProbeViewDynamicAndHud(
-    rect: Rect,
-    telemetry: AudioTelemetrySnapshot,
-    bands: FloatArray,
-    liveEnergy: Float,
-    stereoTilt: Float,
-    reverbTimeSec: Float,
-    isPlaying: Boolean,
-    phaseSec: Float,
-    compact: Boolean,
-    wavePath: Path,
-    auxPath: Path,
-    textPaint: Paint,
-) {
-    val cx = rect.left + rect.width * (if (compact) 0.48f else 0.49f)
-    val cy = rect.center.y
-    val minDim = min(rect.width, rect.height)
-
-    // Subtle dark optical scope edge mask + faint starfield sensor dust on outer right field
-    drawRect(
-        brush = Brush.radialGradient(
-            0.0f to Color.Transparent,
-            0.48f to Color.Transparent,
-            0.84f to Color(0xCC06070A),
-            1.0f to Color(0xF5040508),
-            center = Offset(cx, cy),
-            radius = minDim * 0.96f,
-        ),
-        topLeft = rect.topLeft,
-        size = rect.size,
-    )
-
-    // Volumetric glowing warm-white LED spotlight beam radiating from probe tip into cavity
-    val tipJitterX = sin(phaseSec * 1.6f) * 1.5.dp.toPx() + stereoTilt * 2.5.dp.toPx()
-    val tipJitterY = cos(phaseSec * 1.3f) * 1.2.dp.toPx() - liveEnergy * 1.5.dp.toPx()
-    val tipPos = Offset(cx + tipJitterX, cy + tipJitterY)
-    val beamR = minDim * (0.48f + liveEnergy * 0.12f)
-    drawCircle(
-        brush = Brush.radialGradient(
-            0.0f to Color(0xFFFFF8F0).copy(alpha = 0.78f + liveEnergy * 0.14f),
-            0.22f to Color(0xFFFFCBA8).copy(alpha = 0.42f + liveEnergy * 0.10f),
-            0.55f to Color(0xFFD66A62).copy(alpha = 0.14f),
-            1.0f to Color.Transparent,
-            center = tipPos,
-            radius = beamR,
-        ),
-        radius = beamR,
-        center = tipPos,
-        blendMode = BlendMode.Screen,
-    )
-
-    // 3D Minimally Invasive Optical Probe entering from mid-left toward center focal point
-    drawOpticalEndoscopyProbe(
-        rect = rect,
-        tipPos = tipPos,
-        liveEnergy = liveEnergy,
-        compact = compact,
-        shaftPath = auxPath,
-    )
-
-    // Center Amber-Gold Circular Radar Reticle around Probe Tip
-    val reticleR = minDim * (if (compact) 0.34f else 0.35f)
-    val sweepDeg = (phaseSec * 52f) % 360f
-    rotate(degrees = sweepDeg, pivot = tipPos) {
-        drawArc(
-            brush = Brush.sweepGradient(
-                0.0f to Color.Transparent,
-                0.72f to Color.Transparent,
-                0.95f to HudGold.copy(alpha = 0.34f + liveEnergy * 0.18f),
-                1.0f to HudGoldBright.copy(alpha = 0.65f),
-                center = tipPos,
-            ),
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = true,
-            topLeft = Offset(tipPos.x - reticleR, tipPos.y - reticleR),
-            size = Size(reticleR * 2f, reticleR * 2f),
-        )
-    }
-
-    drawCircle(
-        color = HudGold.copy(alpha = 0.30f),
-        radius = reticleR * 1.07f,
-        center = tipPos,
-        style = Stroke(width = 0.75.dp.toPx()),
-    )
-    drawCircle(
-        color = HudGoldBright.copy(alpha = 0.84f),
-        radius = reticleR,
-        center = tipPos,
-        style = Stroke(width = 1.3.dp.toPx()),
-    )
-    drawCircle(
-        color = HudGold.copy(alpha = 0.45f),
-        radius = reticleR * 0.68f,
-        center = tipPos,
-        style = Stroke(width = 0.75.dp.toPx()),
-    )
-    // Perimeter degree calibration ticks on radar ring
-    val tickCount = 24
-    for (t in 0 until tickCount) {
-        val ang = (t.toFloat() / tickCount) * 2f * PI.toFloat()
-        val inner = reticleR * if (t % 6 == 0) 0.88f else 0.94f
-        drawLine(
-            color = HudGoldBright.copy(alpha = if (t % 6 == 0) 0.78f else 0.35f),
-            start = Offset(tipPos.x + cos(ang) * inner, tipPos.y + sin(ang) * inner),
-            end = Offset(tipPos.x + cos(ang) * reticleR, tipPos.y + sin(ang) * reticleR),
-            strokeWidth = if (t % 6 == 0) 1.1.dp.toPx() else 0.6.dp.toPx(),
-        )
-    }
-
-    // Dual-Layer High-Density Blue + Gold Acoustic Spectrum Ribbon extending from Probe Tip -> Right Edge!
-    val ribStartX = tipPos.x + reticleR * 0.14f
-    val ribEndX = rect.right - (if (compact) 5.dp.toPx() else 10.dp.toPx())
-    val ribW = (ribEndX - ribStartX).coerceAtLeast(10f)
-    val ribPoints = if (compact) 42 else 68
-    val maxRibH = rect.height * (if (compact) 0.34f else 0.35f)
-    val scopeL = telemetry.scopeL
-    val scopeR = telemetry.scopeR
-    val sampleN = min(scopeL.size, scopeR.size)
-
-    // Layer A (Back): Cool Ice-Blue / Cyan harmonic envelope spikes
-    drawSymmetricDualRibbon(
-        startX = ribStartX,
-        width = ribW,
-        centerY = cy,
-        maxHalfH = maxRibH,
-        pointCount = ribPoints,
-        path = wavePath,
-        fillBrush = Brush.verticalGradient(
-            colors = listOf(
-                HudCyan.copy(alpha = 0.65f),
-                HudBlue.copy(alpha = 0.28f),
-                HudCyan.copy(alpha = 0.65f),
-            ),
-            startY = cy - maxRibH,
-            endY = cy + maxRibH,
-        ),
-        strokeColor = HudCyanBright.copy(alpha = 0.86f),
-        strokeWidthPx = 0.9.dp.toPx(),
-        amplitudeAt = { u ->
-            val bandIdx = (u * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)
-            val bVal = bands[bandIdx]
-            val scopeVal = if (isPlaying && sampleN >= 8) {
-                val si = (u * (sampleN - 1)).toInt().coerceIn(0, sampleN - 1)
-                abs(scopeL[si] - scopeR[si]) * 0.7f + abs(scopeL[si] + scopeR[si]) * 0.45f
-            } else {
-                0.18f + 0.12f * abs(sin(u * 26f - phaseSec * 2.1f))
-            }
-            val spike = 0.52f + 0.48f * abs(sin(u * 42f + phaseSec * 3.8f))
-            ((bVal * 0.65f + scopeVal * 0.55f) * spike * sin(u * PI.toFloat()).pow(0.28f)).coerceIn(0.04f, 1f)
-        },
-    )
-
-    // Layer B (Front): Sharp Amber-Gold transient waveform spikes
-    drawSymmetricDualRibbon(
-        startX = ribStartX,
-        width = ribW,
-        centerY = cy,
-        maxHalfH = maxRibH * 0.82f,
-        pointCount = ribPoints,
-        path = wavePath,
-        fillBrush = Brush.verticalGradient(
-            colors = listOf(
-                HudGoldBright.copy(alpha = 0.85f),
-                HudGold.copy(alpha = 0.35f),
-                HudGoldBright.copy(alpha = 0.85f),
-            ),
-            startY = cy - maxRibH * 0.82f,
-            endY = cy + maxRibH * 0.82f,
-        ),
-        strokeColor = Color(0xFFFFF4C2).copy(alpha = 0.92f),
-        strokeWidthPx = 0.85.dp.toPx(),
-        amplitudeAt = { u ->
-            val bandIdx = ((1f - u) * (bands.size - 1)).toInt().coerceIn(0, bands.lastIndex)
-            val bVal = bands[bandIdx]
-            val scopeVal = if (isPlaying && sampleN >= 8) {
-                val si = (u * (sampleN - 1)).toInt().coerceIn(0, sampleN - 1)
-                abs(scopeL[si] + scopeR[si]) * 0.62f
-            } else {
-                0.14f + 0.14f * abs(cos(u * 34f + phaseSec * 2.6f))
-            }
-            val spike = 0.42f + 0.58f * abs(sin(u * 55f - phaseSec * 4.6f))
-            ((bVal * 0.55f + scopeVal * 0.65f) * spike * sin(u * PI.toFloat()).pow(0.32f)).coerceIn(0.03f, 0.95f)
-        },
-    )
-
-    // Center golden baseline laser
-    drawLine(
-        color = HudGoldBright.copy(alpha = 0.72f),
-        start = Offset(ribStartX, cy),
-        end = Offset(ribEndX, cy),
-        strokeWidth = 0.8.dp.toPx(),
-    )
-
-    if (!compact) {
-        // Left Telemetry Column: Top Mini Radar + Mid Vertical Gold Meter + Bottom Target Reticle
-        val dialR = (rect.height * 0.125f).coerceIn(12.dp.toPx(), 20.dp.toPx())
-        val leftColX = rect.left + dialR + 9.dp.toPx()
-        drawMiniRadarDial(
-            center = Offset(leftColX, rect.top + dialR + 8.dp.toPx()),
-            radius = dialR,
-            sweepDeg = (phaseSec * 70f) % 360f,
-            accent = HudGold,
-        )
-        val meterTop = rect.top + dialR * 2f + 16.dp.toPx()
-        val meterBottom = rect.bottom - dialR * 2f - 16.dp.toPx()
-        if (meterBottom > meterTop + 14.dp.toPx()) {
-            val lvl = AudioTelemetrySnapshot.normalizedMeterLevel(max(telemetry.peakL, telemetry.peakR))
-            drawVerticalTelemetryGauge(
-                x = rect.left + 11.dp.toPx(),
-                topY = meterTop,
-                barW = 3.2.dp.toPx(),
-                barH = meterBottom - meterTop,
-                level = if (isPlaying) lvl else 0.34f + 0.1f * sin(phaseSec * 1.5f),
-                accent = HudGold,
-                bright = HudGoldBright,
-                ticksRight = true,
-            )
-        }
-        drawMiniTargetDial(
-            center = Offset(leftColX, rect.bottom - dialR - 8.dp.toPx()),
-            radius = dialR,
-            dotOffsetNorm = Offset(stereoTilt * 0.55f, (liveEnergy - 0.35f).coerceIn(-0.5f, 0.5f)),
-            accent = HudGold,
-        )
-
-        // Top-Right Mini Dual-Tone Spectrogram Window
-        val miniW = (rect.width * 0.17f).coerceIn(50.dp.toPx(), 78.dp.toPx())
-        val miniH = (rect.height * 0.16f).coerceIn(18.dp.toPx(), 28.dp.toPx())
-        val miniRect = Rect(rect.right - miniW - 8.dp.toPx(), rect.top + 7.dp.toPx(), rect.right - 8.dp.toPx(), rect.top + 7.dp.toPx() + miniH)
-        drawRect(color = Color(0xAA080C12), topLeft = miniRect.topLeft, size = miniRect.size)
-        drawRect(color = HudCyan.copy(alpha = 0.42f), topLeft = miniRect.topLeft, size = miniRect.size, style = Stroke(0.75.dp.toPx()))
-        val miniCols = 14
-        val colStep = (miniRect.width - 4.dp.toPx()) / miniCols
-        for (c in 0 until miniCols) {
-            val b = bands[(c * bands.size / miniCols).coerceIn(0, bands.lastIndex)]
-            val bh = (miniRect.height - 4.dp.toPx()) * b.coerceIn(0.1f, 0.95f)
-            val bx = miniRect.left + 2.dp.toPx() + c * colStep
-            drawRect(
-                color = if (c % 2 == 0) HudCyan.copy(alpha = 0.78f) else HudGoldBright.copy(alpha = 0.82f),
-                topLeft = Offset(bx, miniRect.bottom - 2.dp.toPx() - bh),
-                size = Size((colStep * 0.66f).coerceAtLeast(1.2.dp.toPx()), bh),
-            )
-        }
-
-        // Bottom Scan Progress / Depth Bar
-        val progW = rect.width * 0.42f
-        val progH = 4.dp.toPx()
-        val progLeft = cx - progW * 0.42f
-        val progTop = rect.bottom - 10.dp.toPx()
-        drawRoundRect(
-            color = Color(0x661C222D),
-            topLeft = Offset(progLeft, progTop),
-            size = Size(progW, progH),
-            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-        )
-        val scanFill = ((0.38f + (reverbTimeSec / 5f) * 0.35f + liveEnergy * 0.25f)
-            .coerceIn(0.18f, 0.98f)) * progW
-        drawRoundRect(
-            brush = Brush.horizontalGradient(
-                colors = listOf(HudGoldDim, HudGold, HudGoldBright),
-                startX = progLeft,
-                endX = progLeft + scanFill,
-            ),
-            topLeft = Offset(progLeft, progTop),
-            size = Size(scanFill, progH),
-            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
-        )
-        drawHudText(
-            textPaint,
-            "PROBE 02",
-            progLeft + progW + 6.dp.toPx(),
-            progTop + progH,
-            7.2.sp.toPx(),
-            HudGoldBright.copy(alpha = 0.85f),
-        )
-    } else {
-        drawHudText(textPaint, "PROBE 02", rect.left + 6.dp.toPx(), rect.top + 11.dp.toPx(), 7.2.sp.toPx(), HudGoldBright.copy(alpha = 0.9f))
-    }
-}
-
-private fun DrawScope.drawOpticalEndoscopyProbe(
-    rect: Rect,
-    tipPos: Offset,
-    liveEnergy: Float,
-    compact: Boolean,
-    shaftPath: Path,
-) {
-    val startX = rect.left - 6.dp.toPx()
-    val startY = rect.top + rect.height * 0.56f
-    val dx = tipPos.x - startX
-    val dy = tipPos.y - startY
-    val len = hypot(dx, dy).coerceAtLeast(1f)
-    val nx = -dy / len
-    val ny = dx / len
-
-    val baseHalfW = rect.height * (if (compact) 0.088f else 0.085f)
-    val tipHalfW = rect.height * (if (compact) 0.032f else 0.028f)
-
-    // Tapered metallic shaft silhouette
-    shaftPath.reset()
-    shaftPath.moveTo(startX + nx * baseHalfW, startY + ny * baseHalfW)
-    shaftPath.lineTo(tipPos.x + nx * tipHalfW, tipPos.y + ny * tipHalfW)
-    shaftPath.lineTo(tipPos.x - nx * tipHalfW, tipPos.y - ny * tipHalfW)
-    shaftPath.lineTo(startX - nx * baseHalfW, startY - ny * baseHalfW)
-    shaftPath.close()
-
-    // Soft cast shadow under the probe onto the lower mucosa
-    drawLine(
-        color = Color(0x88040203),
-        start = Offset(startX - nx * baseHalfW * 0.9f, startY - ny * baseHalfW * 0.9f + 3.dp.toPx()),
-        end = Offset(tipPos.x, tipPos.y + tipHalfW * 1.4f),
-        strokeWidth = baseHalfW * 0.95f,
-        cap = StrokeCap.Round,
-    )
-
-    // Cylindrical brushed dark titanium shading across the probe diameter
-    val midX = (startX + tipPos.x) * 0.5f
-    val midY = (startY + tipPos.y) * 0.5f
-    val gradSpan = (baseHalfW + tipHalfW) * 0.55f
-    drawPath(
-        path = shaftPath,
-        brush = Brush.linearGradient(
-            0.00f to Color(0xFF141820),
-            0.22f to Color(0xFF3E4756),
-            0.34f to Color(0xFFD5DCE8), // crisp longitudinal metallic specular glint
-            0.46f to Color(0xFF282E38),
-            0.78f to Color(0xFF0A0D12),
-            1.00f to Color(0xFF4F2224), // warm bounced mucosal light on lower rim
-            start = Offset(midX + nx * gradSpan, midY + ny * gradSpan),
-            end = Offset(midX - nx * gradSpan, midY - ny * gradSpan),
-        ),
-    )
-
-    // Precision metallic collar band near tip
-    val collarT = 0.87f
-    val cX = startX + dx * collarT
-    val cY = startY + dy * collarT
-    val collarHalfW = baseHalfW + (tipHalfW - baseHalfW) * collarT
-    drawLine(
-        color = Color(0xFFBAC4D4).copy(alpha = 0.72f),
-        start = Offset(cX + nx * collarHalfW, cY + ny * collarHalfW),
-        end = Offset(cX - nx * collarHalfW, cY - ny * collarHalfW),
-        strokeWidth = 1.6.dp.toPx(),
-    )
-
-    // Glowing optical fiber LED emitter tip
-    drawCircle(
-        color = Color(0xFF1E242E),
-        radius = tipHalfW * 1.15f,
-        center = tipPos,
-    )
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                Color(0xFFFFFFFF),
-                Color(0xFFFFEAB5),
-                HudGold.copy(alpha = 0.35f + liveEnergy * 0.35f),
-                Color.Transparent,
-            ),
-            center = tipPos,
-            radius = tipHalfW * 2.4f,
-        ),
-        radius = tipHalfW * 2.4f,
-        center = tipPos,
-    )
-}
-
-// =============================================================================
-// VIEW 03: 胃液与蠕动监测 / Gastric Fluid & Motion Monitor (Golden Fluid + Dual HUD)
-// =============================================================================
-
-private fun DrawScope.drawGastricFluidDynamicAndHud(
-    rect: Rect,
-    telemetry: AudioTelemetrySnapshot,
-    bands: FloatArray,
-    liveEnergy: Float,
-    stereoTilt: Float,
-    reverbWet: Float,
-    isPlaying: Boolean,
-    phaseSec: Float,
-    compact: Boolean,
-    wavePath: Path,
-    clipPathCircle: Path,
-    textPaint: Paint,
-) {
-    val domeCx = rect.left + rect.width * (if (compact) 0.50f else 0.44f)
-    val domeCy = rect.center.y
-    val domeR = rect.height * (if (compact) 0.60f else 0.62f)
-
-    // Clip animated sloshing golden gastric fluid, bubbles & droplets inside spherical endoscope lens!
-    clipPathCircle.reset()
-    clipPathCircle.addOval(Rect(domeCx - domeR, domeCy - domeR, domeCx + domeR, domeCy + domeR))
-
-    clipPath(clipPathCircle) {
-        val baseFluidY = domeCy + domeR * (0.04f - reverbWet * 0.08f)
-        val tiltRad = stereoTilt * 0.16f + sin(phaseSec * 0.75f) * 0.045f
-        val waveAmp = domeR * (0.055f + liveEnergy * 0.095f)
-
-        // 1. Back translucent golden-amber fluid wave (depth layer)
-        wavePath.reset()
-        val fluidLeft = domeCx - domeR - 4f
-        val fluidRight = domeCx + domeR + 4f
-        val steps = 36
-        for (i in 0..steps) {
-            val u = i.toFloat() / steps
-            val x = fluidLeft + u * (fluidRight - fluidLeft)
-            val normX = (x - domeCx) / domeR
-            val y = baseFluidY - domeR * 0.04f +
-                normX * domeR * tiltRad * 0.65f +
-                sin(normX * 4.2f - phaseSec * 1.9f + 1.1f) * waveAmp * 0.78f +
-                cos(normX * 7.8f + phaseSec * 2.5f) * waveAmp * 0.25f
-            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-        }
-        wavePath.lineTo(fluidRight, domeCy + domeR + 4f)
-        wavePath.lineTo(fluidLeft, domeCy + domeR + 4f)
-        wavePath.close()
-        drawPath(
-            path = wavePath,
-            brush = Brush.verticalGradient(
-                colors = listOf(
-                    Color(0xB8C7851E),
-                    Color(0xCC7B3B10),
-                    Color(0xE8321107),
-                ),
-                startY = baseFluidY - waveAmp,
-                endY = domeCy + domeR,
-            ),
-        )
-
-        // 2. Front luminous golden-honey gastric fluid body + meniscus highlight curve
-        wavePath.reset()
-        val crestPoints = ArrayList<Offset>(steps + 1)
-        for (i in 0..steps) {
-            val u = i.toFloat() / steps
-            val x = fluidLeft + u * (fluidRight - fluidLeft)
-            val normX = (x - domeCx) / domeR
-            val y = baseFluidY +
-                normX * domeR * tiltRad +
-                sin(normX * 3.6f + phaseSec * 2.25f) * waveAmp +
-                sin(normX * 8.4f - phaseSec * 3.6f) * waveAmp * 0.30f
-            crestPoints.add(Offset(x, y))
-            if (i == 0) wavePath.moveTo(x, y) else wavePath.lineTo(x, y)
-        }
-        wavePath.lineTo(fluidRight, domeCy + domeR + 4f)
-        wavePath.lineTo(fluidLeft, domeCy + domeR + 4f)
-        wavePath.close()
-
-        drawPath(
-            path = wavePath,
-            brush = Brush.verticalGradient(
-                0.00f to Color(0xD8E8B844),
-                0.24f to Color(0xD4B87419),
-                0.62f to Color(0xE6743211),
-                1.00f to Color(0xF52A0D07),
-                startY = baseFluidY - waveAmp,
-                endY = domeCy + domeR,
-            ),
-        )
-
-        // Subsurface sunlit golden caustic pool inside the fluid center
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0x88FFE38F),
-                    Color(0x44D99626),
-                    Color.Transparent,
-                ),
-                center = Offset(domeCx - domeR * 0.15f, baseFluidY + domeR * 0.16f),
-                radius = domeR * 0.62f,
-            ),
-            radius = domeR * 0.62f,
-            center = Offset(domeCx - domeR * 0.15f, baseFluidY + domeR * 0.16f),
-            blendMode = BlendMode.Screen,
-        )
-
-        // Glowing golden-cream meniscus foam crest line
-        wavePath.reset()
-        crestPoints.forEachIndexed { idx, pt ->
-            if (idx == 0) wavePath.moveTo(pt.x, pt.y) else wavePath.lineTo(pt.x, pt.y)
-        }
-        drawPath(
-            path = wavePath,
-            color = Color(0xAAFFEBA6),
-            style = Stroke(width = if (compact) 2.2.dp.toPx() else 3.2.dp.toPx(), cap = StrokeCap.Round),
-        )
-        drawPath(
-            path = wavePath,
-            color = Color(0xEEFFF8DC),
-            style = Stroke(width = 0.9.dp.toPx(), cap = StrokeCap.Round),
-        )
-
-        // 3. Effervescent rising micro-bubbles inside the golden gastric fluid
-        val bubbleCount = if (compact) 10 else 15
-        for (b in 0 until bubbleCount) {
-            val seed = b * 1.732f + 0.41f
-            val bxNorm = sin(seed * 4.3f) * 0.72f + cos(phaseSec * 0.9f + seed) * 0.04f
-            val riseFrac = ((phaseSec * (0.22f + (b % 4) * 0.06f + liveEnergy * 0.18f) + seed * 0.37f) % 1f)
-            val bx = domeCx + bxNorm * domeR
-            val by = (domeCy + domeR * 0.85f) - riseFrac * (domeR * 0.82f)
-            if (by > baseFluidY - waveAmp * 0.4f) {
-                val br = (1.1f + (b % 4) * 0.75f).dp.toPx() * (if (compact) 0.75f else 1.0f)
-                drawCircle(
-                    color = Color(0x55FFF0B8),
-                    radius = br,
-                    center = Offset(bx, by),
-                    style = Stroke(width = 0.7.dp.toPx()),
-                )
-                drawCircle(
-                    color = Color(0xCCFFFFFF),
-                    radius = br * 0.32f,
-                    center = Offset(bx - br * 0.32f, by - br * 0.32f),
-                )
-            }
-        }
-
-        // 4. Curved spherical glass dome upper highlight & glossy rim sheen
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.0f to Color(0x99FFFDF9),
-                0.28f to Color(0x44EAE2DC),
-                0.62f to Color.Transparent,
-                center = Offset(domeCx - domeR * 0.42f, domeCy - domeR * 0.56f),
-                radius = domeR * 0.76f,
-            ),
-            radius = domeR * 0.76f,
-            center = Offset(domeCx - domeR * 0.42f, domeCy - domeR * 0.56f),
-        )
-
-        // 5. Realistic 3D Glass Condensation Droplets perched on the inner endoscope lens!
-        drawLensCondensationDroplets(
-            domeCx = domeCx,
-            domeCy = domeCy,
-            domeR = domeR,
-            compact = compact,
-        )
-
-        // Inner spherical glass rim shadow
-        drawCircle(
-            brush = Brush.radialGradient(
-                0.0f to Color.Transparent,
-                0.78f to Color.Transparent,
-                0.94f to Color(0x66060405),
-                1.0f to Color(0xCC040507),
-                center = Offset(domeCx, domeCy),
-                radius = domeR,
-            ),
-            radius = domeR,
-            center = Offset(domeCx, domeCy),
-        )
-    }
-
-    // Crisp outer glass bezel ring on the dome
-    drawCircle(
-        color = Color(0x44FFFFFF),
-        radius = domeR,
-        center = Offset(domeCx, domeCy),
-        style = Stroke(width = 0.9.dp.toPx()),
-    )
-
-    // --- MEDICAL HUD OVERLAY FOR VIEW 03 ---
-    val minDim = min(rect.width, rect.height)
-    val mainRingCenter = Offset(
-        x = if (compact) domeCx else domeCx + domeR * 0.14f,
-        y = domeCy + domeR * 0.02f,
-    )
-    val mainRingR = minDim * (if (compact) 0.27f else 0.25f)
-
-    // Center Organic Audio-Deformed Golden Ripple Halo + Yellow Waveform
-    val scopeL = telemetry.scopeL
-    val scopeR = telemetry.scopeR
-    val sampleN = min(scopeL.size, scopeR.size)
-    val ringPts = 64
-    wavePath.reset()
-    for (i in 0..ringPts) {
-        val idx = i % ringPts
-        val theta = (idx.toFloat() / ringPts) * 2f * PI.toFloat()
-        val s = if (isPlaying && sampleN >= 8) {
-            val si = (idx * sampleN / ringPts).coerceIn(0, sampleN - 1)
-            (scopeL[si] + scopeR[si]) * 0.5f
-        } else {
-            0.16f * sin(theta * 5f + phaseSec * 2.2f) + 0.08f * cos(theta * 3f - phaseSec * 1.4f)
-        }
-        val organicWarp = 1f + 0.09f * sin(theta * 4f + phaseSec * 1.8f) + s * (0.24f + liveEnergy * 0.15f)
-        val r = mainRingR * organicWarp
-        val px = mainRingCenter.x + cos(theta) * r
-        val py = mainRingCenter.y + sin(theta) * r
-        if (i == 0) wavePath.moveTo(px, py) else wavePath.lineTo(px, py)
-    }
+    wavePath.lineTo(w, h)
+    wavePath.lineTo(0f, h)
     wavePath.close()
     drawPath(
         path = wavePath,
-        color = HudGold.copy(alpha = 0.28f),
-        style = Stroke(width = if (compact) 4.dp.toPx() else 5.5.dp.toPx()),
+        brush = Brush.verticalGradient(
+            colors = listOf(
+                Color(0xA6C98722),
+                Color(0xBD783A10),
+                Color(0xDF2E0F07),
+            ),
+            startY = backBase - waveAmpPx,
+            endY = h,
+        ),
     )
+
+    // 3. Front thick syrupy translucent boiling acid pool + luminous meniscus
+    wavePath.reset()
+    crestPath.reset()
+    val frontBase = (1f - physics.submersionNorm) * h
+    for (i in 0..steps) {
+        val u = i.toFloat() / steps
+        val x = u * w
+        val y = physics.fluidSurfaceYNorm(u) * h
+        if (i == 0) {
+            wavePath.moveTo(x, y)
+            crestPath.moveTo(x, y)
+        } else {
+            wavePath.lineTo(x, y)
+            crestPath.lineTo(x, y)
+        }
+    }
+    wavePath.lineTo(w, h)
+    wavePath.lineTo(0f, h)
+    wavePath.close()
+
     drawPath(
         path = wavePath,
-        color = HudGoldBright.copy(alpha = 0.88f),
-        style = Stroke(width = 1.3.dp.toPx()),
+        brush = Brush.verticalGradient(
+            0.00f to Color(0xC9E4AF3C),
+            0.26f to Color(0xD6AE6918),
+            0.64f to Color(0xE863270D),
+            1.00f to Color(0xF5210805),
+            startY = frontBase - waveAmpPx,
+            endY = h,
+        ),
     )
-    // Thin inner concentric calibration circle + faint golden reticle ring
+
+    // Subsurface swirling warm golden caustic eddies inside the thick fluid
+    val swirlX1 = w * (0.36f + 0.12f * sin(physics.timeSec * 0.55f))
+    val swirlX2 = w * (0.64f + 0.10f * cos(physics.timeSec * 0.48f))
     drawCircle(
-        color = HudGold.copy(alpha = 0.34f),
-        radius = mainRingR * 1.24f,
-        center = mainRingCenter,
-        style = Stroke(width = 0.7.dp.toPx()),
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x52FFE08C), Color(0x22C8801C), Color.Transparent),
+            center = Offset(swirlX1, frontBase + h * 0.18f),
+            radius = w * 0.34f,
+        ),
+        radius = w * 0.34f,
+        center = Offset(swirlX1, frontBase + h * 0.18f),
+        blendMode = BlendMode.Screen,
     )
-    // Bright golden horizontal waveform inside center ring
-    drawHorizontalMiniWaveform(
-        startX = mainRingCenter.x - mainRingR * 0.82f,
-        width = mainRingR * 1.64f,
-        centerY = mainRingCenter.y,
-        maxAmp = mainRingR * 0.44f,
-        telemetry = telemetry,
-        isPlaying = isPlaying,
-        phaseSec = phaseSec,
-        phaseOffset = 0f,
-        glowColor = HudGold,
-        coreColor = Color(0xFFFFF6C9),
-        path = wavePath,
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0x3DFFD26E), Color.Transparent),
+            center = Offset(swirlX2, frontBase + h * 0.24f),
+            radius = w * 0.28f,
+        ),
+        radius = w * 0.28f,
+        center = Offset(swirlX2, frontBase + h * 0.24f),
+        blendMode = BlendMode.Screen,
     )
 
-    if (!compact) {
-        // Right Circular Dual-Ring AMPLITUDE Gauge (Cyan + Gold segmented ticks + live cyan waveform!)
-        val ampR = (minDim * 0.23f).coerceAtLeast(24.dp.toPx())
-        val ampCenter = Offset(rect.right - ampR - 22.dp.toPx(), domeCy + 2.dp.toPx())
-        drawAmplitudeGaugeRing(
-            center = ampCenter,
-            radius = ampR,
-            telemetry = telemetry,
-            liveEnergy = liveEnergy,
-            reverbWet = reverbWet,
-            isPlaying = isPlaying,
-            phaseSec = phaseSec,
-            path = wavePath,
-        )
-        drawHudTextCentered(
-            textPaint,
-            "AMPLITUDE",
-            ampCenter.x,
-            ampCenter.y - ampR - 5.dp.toPx(),
-            6.8.sp.toPx(),
-            HudCyanBright.copy(alpha = 0.86f),
+    // Luminous viscous golden-cream surface meniscus highlight
+    drawPath(
+        path = crestPath,
+        color = Color(0x88FFE69B),
+        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+    drawPath(
+        path = crestPath,
+        color = Color(0xCCFFF6D6),
+        style = Stroke(width = 1.0.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+    )
+}
+
+/**
+ * Draws seamlessly-fading tapered hourglass translucent viscous mucus/acid strands
+ * peeling off the overhanging squeezing lateral mucosa walls into the sloshing fluid meniscus.
+ */
+private fun DrawScope.drawOrganicMucusStrands(
+    physics: GastricBioPhysicsEngine,
+    path: Path,
+) {
+    val w = size.width
+    val h = size.height
+    val squeezeShift = physics.clench * 0.025f
+
+    // (anchorXNorm, anchorYNorm, dropXNorm, topWidthDp, midWidthDp, botWidthDp, swayPhase)
+    val strands = arrayOf(
+        floatArrayOf(0.08f + squeezeShift, 0.20f, 0.15f + squeezeShift, 5.4f, 1.1f, 4.4f, 0.0f),
+        floatArrayOf(0.16f + squeezeShift, 0.29f, 0.21f + squeezeShift, 3.8f, 0.8f, 3.2f, 1.7f),
+        floatArrayOf(0.91f - squeezeShift, 0.22f, 0.83f - squeezeShift, 5.2f, 1.0f, 4.2f, 3.1f),
+        floatArrayOf(0.82f - squeezeShift, 0.31f, 0.77f - squeezeShift, 3.6f, 0.8f, 3.0f, 4.5f),
+    )
+
+    for (s in strands) {
+        val x0 = s[0] * w
+        val y0 = s[1] * h
+        val x1 = s[2] * w
+        val y1 = (physics.fluidSurfaceYNorm(s[2]) * h + 2.dp.toPx()).coerceAtLeast(y0 + 14.dp.toPx())
+        val sway = sin(physics.timeSec * 1.4f + s[6]) * 3.dp.toPx() + physics.sloshTilt * 18.dp.toPx()
+        val mx = (x0 + x1) * 0.5f + sway
+        val my = (y0 + y1) * 0.5f + 5.dp.toPx()
+
+        val wTop = s[3].dp.toPx()
+        val wMid = s[4].dp.toPx()
+        val wBot = s[5].dp.toPx()
+
+        path.reset()
+        path.moveTo(x0 - wTop * 0.5f, y0)
+        path.quadraticTo(mx - wMid * 0.5f, my, x1 - wBot * 0.5f, y1)
+        path.lineTo(x1 + wBot * 0.5f, y1)
+        path.quadraticTo(mx + wMid * 0.5f, my, x0 + wTop * 0.5f, y0)
+        path.close()
+
+        // Smooth 4-stop alpha fade at upper attachment & soft melt into meniscus (zero abrupt edges!)
+        drawPath(
+            path = path,
+            brush = Brush.verticalGradient(
+                0.00f to Color(0x00D88878),
+                0.22f to Color(0x66D68B72),
+                0.76f to Color(0x88E5B85A),
+                1.00f to Color(0x44F0C86B),
+                startY = y0,
+                endY = y1,
+            ),
         )
 
-        // Top-Right LIQUID MOTION golden horizontal strip
-        val stripW = (rect.width * 0.22f).coerceIn(66.dp.toPx(), 106.dp.toPx())
-        val stripLeft = rect.right - stripW - 10.dp.toPx()
-        val stripY = rect.top + 19.dp.toPx()
-        drawHudText(textPaint, "LIQUID MOTION", stripLeft, rect.top + 11.dp.toPx(), 6.8.sp.toPx(), Color(0xFFD5DCE6))
-        drawHorizontalMiniWaveform(
-            startX = stripLeft,
-            width = stripW,
-            centerY = stripY,
-            maxAmp = 6.dp.toPx(),
-            telemetry = telemetry,
-            isPlaying = isPlaying,
-            phaseSec = phaseSec,
-            phaseOffset = 2.1f,
-            glowColor = HudGold,
-            coreColor = HudGoldBright,
-            path = wavePath,
+        // Glistening wet specular filament along the stretched strand
+        path.reset()
+        path.moveTo(x0, y0 + 4.dp.toPx())
+        path.quadraticTo(mx - wMid * 0.12f, my, x1, y1 - 2.dp.toPx())
+        drawPath(
+            path = path,
+            brush = Brush.verticalGradient(
+                0.00f to Color.Transparent,
+                0.35f to Color(0x80FFF4D4),
+                0.85f to Color(0x66FFF0C2),
+                1.00f to Color.Transparent,
+                startY = y0,
+                endY = y1,
+            ),
+            style = Stroke(width = 0.85.dp.toPx(), cap = StrokeCap.Round),
         )
-
-        // Bottom-Right 16-Bar Cyan Frequency Spectrum Histogram
-        val histW = (rect.width * 0.29f).coerceIn(82.dp.toPx(), 140.dp.toPx())
-        val histH = (rect.height * 0.16f).coerceIn(18.dp.toPx(), 30.dp.toPx())
-        val histLeft = rect.right - histW - 14.dp.toPx()
-        val histBottom = rect.bottom - 7.dp.toPx()
-        val barCount = 16
-        val gap = 1.6.dp.toPx()
-        val bw = ((histW - gap * (barCount - 1)) / barCount).coerceAtLeast(1.5.dp.toPx())
-        drawLine(
-            color = HudCyan.copy(alpha = 0.35f),
-            start = Offset(histLeft, histBottom),
-            end = Offset(histLeft + histW, histBottom),
-            strokeWidth = 0.75.dp.toPx(),
-        )
-        for (i in 0 until barCount) {
-            val bVal = bands[(i * bands.size / barCount).coerceIn(0, bands.lastIndex)]
-            val bh = (histH * bVal.coerceIn(0.10f, 1.0f)).coerceAtLeast(2.dp.toPx())
-            val bx = histLeft + i * (bw + gap)
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(HudCyanBright, HudCyan, HudBlue.copy(alpha = 0.55f)),
-                    startY = histBottom - bh,
-                    endY = histBottom,
-                ),
-                topLeft = Offset(bx, histBottom - bh),
-                size = Size(bw, bh),
-            )
-        }
-
-        // Left Telemetry Column (Mini Radar + Vertical Amber Bar + Bottom Target Dial)
-        val dialR = (rect.height * 0.125f).coerceIn(12.dp.toPx(), 20.dp.toPx())
-        val leftColX = rect.left + dialR + 9.dp.toPx()
-        drawMiniRadarDial(
-            center = Offset(leftColX, rect.top + dialR + 8.dp.toPx()),
-            radius = dialR,
-            sweepDeg = (phaseSec * 58f + 120f) % 360f,
-            accent = HudGold,
-        )
-        val meterTop = rect.top + dialR * 2f + 16.dp.toPx()
-        val meterBottom = rect.bottom - dialR * 2f - 16.dp.toPx()
-        if (meterBottom > meterTop + 14.dp.toPx()) {
-            drawVerticalTelemetryGauge(
-                x = rect.left + 11.dp.toPx(),
-                topY = meterTop,
-                barW = 3.2.dp.toPx(),
-                barH = meterBottom - meterTop,
-                level = if (isPlaying) AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.rmsL) else 0.42f,
-                accent = HudGold,
-                bright = HudGoldBright,
-                ticksRight = true,
-            )
-            // Far-right companion vertical gauge
-            drawVerticalTelemetryGauge(
-                x = rect.right - 9.dp.toPx(),
-                topY = meterTop,
-                barW = 2.4.dp.toPx(),
-                barH = meterBottom - meterTop,
-                level = if (isPlaying) AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.rmsR) else 0.36f,
-                accent = HudGold,
-                bright = HudGoldBright,
-                ticksRight = false,
-            )
-        }
-        drawMiniTargetDial(
-            center = Offset(leftColX, rect.bottom - dialR - 8.dp.toPx()),
-            radius = dialR,
-            dotOffsetNorm = Offset(stereoTilt * 0.5f, sin(phaseSec * 1.1f) * 0.25f),
-            accent = HudGold,
-        )
-    } else {
-        // Compact Tri-View Tile: show sleek mini cyan spectrum bars in bottom-right & tag
-        val histW = rect.width * 0.36f
-        val histH = rect.height * 0.17f
-        val histLeft = rect.right - histW - 6.dp.toPx()
-        val histBottom = rect.bottom - 5.dp.toPx()
-        val barCount = 10
-        val gap = 1.2.dp.toPx()
-        val bw = ((histW - gap * (barCount - 1)) / barCount).coerceAtLeast(1.2.dp.toPx())
-        for (i in 0 until barCount) {
-            val bVal = bands[(i * bands.size / barCount).coerceIn(0, bands.lastIndex)]
-            val bh = (histH * bVal.coerceIn(0.12f, 1.0f)).coerceAtLeast(1.5.dp.toPx())
-            drawRect(
-                color = HudCyan.copy(alpha = 0.85f),
-                topLeft = Offset(histLeft + i * (bw + gap), histBottom - bh),
-                size = Size(bw, bh),
-            )
-        }
-        drawHudText(textPaint, "FLUID 03", rect.left + 6.dp.toPx(), rect.top + 11.dp.toPx(), 7.2.sp.toPx(), HudCyanBright.copy(alpha = 0.9f))
     }
 }
 
-private fun DrawScope.drawLensCondensationDroplets(
-    domeCx: Float,
-    domeCy: Float,
-    domeR: Float,
-    compact: Boolean,
-) {
-    // Normalized (dx, dy, radiusFrac) droplets artfully distributed around the upper glass lens
-    val droplets = if (compact) {
-        arrayOf(
-            floatArrayOf(-0.46f, -0.44f, 0.068f),
-            floatArrayOf(-0.24f, -0.58f, 0.044f),
-            floatArrayOf(0.10f, -0.52f, 0.072f),
-            floatArrayOf(0.36f, -0.42f, 0.048f),
-            floatArrayOf(-0.62f, -0.14f, 0.052f),
-            floatArrayOf(-0.32f, -0.26f, 0.036f),
-            floatArrayOf(0.52f, -0.16f, 0.042f),
-        )
-    } else {
-        arrayOf(
-            floatArrayOf(-0.48f, -0.48f, 0.070f),
-            floatArrayOf(-0.26f, -0.60f, 0.046f),
-            floatArrayOf(-0.08f, -0.34f, 0.034f),
-            floatArrayOf(0.12f, -0.50f, 0.076f),
-            floatArrayOf(0.35f, -0.44f, 0.048f),
-            floatArrayOf(0.50f, -0.28f, 0.038f),
-            floatArrayOf(-0.64f, -0.16f, 0.056f),
-            floatArrayOf(-0.56f, 0.06f, 0.036f),
-            floatArrayOf(-0.34f, -0.24f, 0.042f),
-            floatArrayOf(0.24f, -0.66f, 0.032f),
-            floatArrayOf(-0.18f, -0.14f, 0.026f),
-            floatArrayOf(0.58f, -0.08f, 0.044f),
+private fun DrawScope.drawViscousAcidBubbles(physics: GastricBioPhysicsEngine) {
+    val w = size.width
+    val h = size.height
+    val minDim = min(w, h)
+
+    for (bub in physics.bubbles) {
+        when (bub.state) {
+            0, 1 -> {
+                val bx = bub.xNorm * w
+                val by = bub.yNorm * h
+                val inflate = if (bub.state == 1) (1f + bub.stateProgress * 0.45f) else 1f
+                val br = (bub.radiusFrac * minDim * inflate).coerceIn(2.dp.toPx(), 13.dp.toPx())
+                val domeSquash = if (bub.state == 1) 0.82f else 0.94f
+
+                // Soft dark amber depth shadow under swollen viscous bubble
+                drawOval(
+                    color = Color(0x4D2A0D04),
+                    topLeft = Offset(bx - br * 0.92f, by - br * domeSquash * 0.65f + br * 0.34f),
+                    size = Size(br * 1.84f, br * domeSquash * 1.50f),
+                )
+
+                // Translucent golden-ochre viscous dome body
+                drawOval(
+                    brush = Brush.radialGradient(
+                        0.00f to Color(0x6CFFF5C8),
+                        0.54f to Color(0x36D89526),
+                        0.86f to Color(0x786A2E0B),
+                        1.00f to Color(0xB8FFE69E),
+                        center = Offset(bx - br * 0.28f, by - br * 0.30f),
+                        radius = br * 1.05f,
+                    ),
+                    topLeft = Offset(bx - br, by - br * domeSquash),
+                    size = Size(br * 2f, br * 2f * domeSquash),
+                )
+
+                // Delicate wet rim highlight
+                drawOval(
+                    color = Color(0x8CFFEBA8),
+                    topLeft = Offset(bx - br, by - br * domeSquash),
+                    size = Size(br * 2f, br * 2f * domeSquash),
+                    style = Stroke(width = 0.75.dp.toPx()),
+                )
+
+                // Crisp specular pinpoint reflection
+                drawOval(
+                    color = Color(0xDCFFFDF0),
+                    topLeft = Offset(bx - br * 0.46f, by - br * domeSquash * 0.56f),
+                    size = Size(br * 0.40f, br * domeSquash * 0.28f),
+                )
+            }
+
+            else -> {
+                // Bursting viscous crater ripple + 2 tiny airborne acid micro-droplets
+                val p = bub.stateProgress.coerceIn(0f, 1f)
+                val cx = bub.burstX * w
+                val cy = bub.burstY * h
+                val maxR = bub.burstRadiusFrac * minDim * (1.2f + p * 1.6f)
+                val fade = (1f - p).pow(1.35f)
+
+                drawOval(
+                    color = Color(0xFFFFE59E).copy(alpha = 0.65f * fade),
+                    topLeft = Offset(cx - maxR, cy - maxR * 0.28f),
+                    size = Size(maxR * 2f, maxR * 0.56f),
+                    style = Stroke(width = (1.3.dp.toPx() * fade).coerceAtLeast(0.5f)),
+                )
+                drawOval(
+                    color = Color(0xFFFFD878).copy(alpha = 0.34f * fade),
+                    topLeft = Offset(cx - maxR * 1.45f, cy - maxR * 0.40f),
+                    size = Size(maxR * 2.90f, maxR * 0.80f),
+                    style = Stroke(width = 0.7.dp.toPx()),
+                )
+
+                // Parabolic airborne viscous micro-droplets snapping upward from burst
+                val arcH = sin(p * PI.toFloat()) * (10.dp.toPx() + bub.burstRadiusFrac * minDim * 0.7f)
+                val dropR = (1.6.dp.toPx() * (1f - p * 0.5f)).coerceAtLeast(0.7f)
+                drawCircle(
+                    color = Color(0xFFFFE7A3).copy(alpha = 0.82f * fade),
+                    radius = dropR,
+                    center = Offset(cx - maxR * 0.38f, cy - arcH),
+                )
+                drawCircle(
+                    color = Color(0xFFFFE08C).copy(alpha = 0.72f * fade),
+                    radius = dropR * 0.78f,
+                    center = Offset(cx + maxR * 0.42f, cy - arcH * 0.76f),
+                )
+            }
+        }
+    }
+}
+
+private fun DrawScope.drawHotSteamPlumes(physics: GastricBioPhysicsEngine) {
+    val w = size.width
+    val h = size.height
+    val minDim = min(w, h)
+    for (p in physics.steamPuffs) {
+        val lifeFrac = (p.age / p.life).coerceIn(0f, 1f)
+        // Smooth organic fade-in & lazy fade-out
+        val alphaEnv = sin(lifeFrac * PI.toFloat()).pow(0.85f)
+        val alpha = (p.peakAlpha * alphaEnv).coerceIn(0f, 0.18f)
+        if (alpha <= 0.004f) continue
+        val sx = p.xNorm * w
+        val sy = p.yNorm * h
+        val rx = p.radiusFrac * minDim * 1.35f
+        val ry = p.radiusFrac * minDim * 0.90f
+        drawOval(
+            brush = Brush.radialGradient(
+                0.00f to Color(0xFFF6E4D2).copy(alpha = alpha),
+                0.52f to Color(0xFFEBCFB6).copy(alpha = alpha * 0.45f),
+                1.00f to Color.Transparent,
+                center = Offset(sx, sy),
+                radius = rx.coerceAtLeast(1f),
+            ),
+            topLeft = Offset(sx - rx, sy - ry),
+            size = Size(rx * 2f, ry * 2f),
         )
     }
+}
 
-    for (d in droplets) {
-        val x = domeCx + d[0] * domeR
-        val y = domeCy + d[1] * domeR
-        val r = d[2] * domeR
-        // 1. Soft refractive contact shadow underneath droplet
-        drawCircle(
-            color = Color(0x66160A06),
-            radius = r * 1.12f,
-            center = Offset(x + r * 0.16f, y + r * 0.22f),
+/**
+ * Dynamic breathing humid lens fog / condensation veil + slow sliding edge condensation droplets.
+ * Opacity is carefully restrained so the boiling acid & OSD pH readout stay unmistakably clear.
+ */
+private fun DrawScope.drawDynamicLensFogAndCondensation(
+    physics: GastricBioPhysicsEngine,
+    usedAgslEdgeFog: Boolean,
+) {
+    val w = size.width
+    val h = size.height
+    val fog = physics.lensFog // 0.14..0.82
+
+    // 1. Breathing humid condensation fog veil hugging edges & corners (center kept crisp!)
+    val edgeAlpha = (fog * (if (usedAgslEdgeFog) 0.16f else 0.34f)).coerceIn(0.04f, 0.32f)
+    val centerHaze = (fog * 0.085f).coerceIn(0.01f, 0.08f)
+    drawRect(
+        brush = Brush.radialGradient(
+            0.00f to Color(0xFFF3DDD0).copy(alpha = centerHaze),
+            0.46f to Color(0xFFEBCBB8).copy(alpha = edgeAlpha * 0.38f),
+            0.82f to Color(0xFFDAB6A4).copy(alpha = edgeAlpha * 0.85f),
+            1.00f to Color(0xFFC29A8B).copy(alpha = edgeAlpha),
+            center = Offset(w * (0.50f + 0.05f * sin(physics.timeSec * 0.33f)), h * 0.52f),
+            radius = max(w, h) * 0.66f,
+        ),
+    )
+
+    // Localized slow-drifting warm condensation cloud pockets near upper corners
+    val pocketAlpha = (fog * 0.18f).coerceIn(0.02f, 0.16f)
+    val leftCloudR = w * 0.36f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFFF2D9C8).copy(alpha = pocketAlpha), Color.Transparent),
+            center = Offset(w * 0.12f, h * (0.14f + 0.04f * sin(physics.timeSec * 0.42f))),
+            radius = leftCloudR,
+        ),
+        radius = leftCloudR,
+        center = Offset(w * 0.12f, h * (0.14f + 0.04f * sin(physics.timeSec * 0.42f))),
+    )
+    val rightCloudR = w * 0.32f
+    drawCircle(
+        brush = Brush.radialGradient(
+            colors = listOf(Color(0xFFEED3BF).copy(alpha = pocketAlpha * 0.85f), Color.Transparent),
+            center = Offset(w * 0.88f, h * (0.18f + 0.04f * cos(physics.timeSec * 0.37f))),
+            radius = rightCloudR,
+        ),
+        radius = rightCloudR,
+        center = Offset(w * 0.88f, h * (0.18f + 0.04f * cos(physics.timeSec * 0.37f))),
+    )
+
+    // 2. Subtle glossy lens condensation droplets + slow moist drip streak when sliding
+    for (d in physics.lensDroplets) {
+        val dx = d.xNorm * w
+        val dy = d.yNorm * h
+        val r = d.radiusDp.dp.toPx()
+
+        if (d.slipping && dy > d.trailTopYNorm * h + 4f) {
+            val topY = d.trailTopYNorm * h
+            drawLine(
+                brush = Brush.verticalGradient(
+                    colors = listOf(Color.Transparent, Color(0x55FFF0E0)),
+                    startY = topY,
+                    endY = dy,
+                ),
+                start = Offset(dx, topY),
+                end = Offset(dx, dy),
+                strokeWidth = (r * 0.52f).coerceAtLeast(1.2.dp.toPx()),
+                cap = StrokeCap.Round,
+            )
+        }
+
+        // Contact shadow
+        drawOval(
+            color = Color(0x55160503),
+            topLeft = Offset(dx - r + 0.8.dp.toPx(), dy - r + 1.2.dp.toPx()),
+            size = Size(r * 2f, r * 2.15f),
         )
-        // 2. Translucent spherical water dome body with dark refractive edge
-        drawCircle(
+        // Translucent moist glass bead
+        drawOval(
             brush = Brush.radialGradient(
-                0.0f to Color(0x55FFF8F0),
-                0.55f to Color(0x44A86D58),
-                0.86f to Color(0xAA4A2418),
-                1.0f to Color(0xCCFFE5B8),
-                center = Offset(x - r * 0.22f, y - r * 0.22f),
+                0.00f to Color(0x58FFF8F0),
+                0.68f to Color(0x34B87860),
+                1.00f to Color(0x88FFE0B0),
+                center = Offset(dx - r * 0.25f, dy - r * 0.25f),
                 radius = r,
             ),
-            radius = r,
-            center = Offset(x, y),
+            topLeft = Offset(dx - r, dy - r),
+            size = Size(r * 2f, r * 2.12f),
         )
-        // 3. Inverted bottom-right warm caustic crescent
-        drawArc(
-            color = Color(0xBBFFE9BE),
-            startAngle = 15f,
-            sweepAngle = 78f,
-            useCenter = false,
-            topLeft = Offset(x - r * 0.78f, y - r * 0.78f),
-            size = Size(r * 1.56f, r * 1.56f),
-            style = Stroke(width = (r * 0.20f).coerceAtLeast(0.8f), cap = StrokeCap.Round),
-        )
-        // 4. Crisp top-left white glass specular dot
+        // Bright tiny specular dot
         drawCircle(
-            color = Color(0xEEFFFFFF),
-            radius = (r * 0.26f).coerceAtLeast(0.9f),
-            center = Offset(x - r * 0.34f, y - r * 0.34f),
+            color = Color(0xD8FFFFFF),
+            radius = (r * 0.24f).coerceAtLeast(0.8f),
+            center = Offset(dx - r * 0.34f, dy - r * 0.34f),
         )
     }
 }
 
-private fun DrawScope.drawAmplitudeGaugeRing(
-    center: Offset,
-    radius: Float,
-    telemetry: AudioTelemetrySnapshot,
-    liveEnergy: Float,
-    reverbWet: Float,
-    isPlaying: Boolean,
-    phaseSec: Float,
-    path: Path,
-) {
-    // Dark recessed circular disc
-    drawCircle(
-        color = Color(0xAA070B10),
-        radius = radius * 1.04f,
-        center = center,
-    )
-    // Segmented cyan radial tick perimeter
-    val ticks = 40
-    val activeTicks = ((0.28f + liveEnergy * 0.55f + reverbWet * 0.18f).coerceIn(0.18f, 1f) * ticks).toInt()
-    for (i in 0 until ticks) {
-        val ang = -PI.toFloat() * 0.5f + (i.toFloat() / ticks) * 2f * PI.toFloat()
-        val isLit = i < activeTicks
-        val innerR = radius * 0.80f
-        val outerR = radius * 0.96f
-        drawLine(
-            color = if (isLit) HudCyanBright.copy(alpha = 0.88f) else HudCyan.copy(alpha = 0.22f),
-            start = Offset(center.x + cos(ang) * innerR, center.y + sin(ang) * innerR),
-            end = Offset(center.x + cos(ang) * outerR, center.y + sin(ang) * outerR),
-            strokeWidth = 1.3.dp.toPx(),
-            cap = StrokeCap.Round,
-        )
-    }
-    // Outer golden diagnostic accent arcs
-    val outerArcR = radius * 1.06f
-    val rot = (phaseSec * 22f) % 360f
-    drawArc(
-        color = HudGoldBright.copy(alpha = 0.78f),
-        startAngle = rot,
-        sweepAngle = 72f,
-        useCenter = false,
-        topLeft = Offset(center.x - outerArcR, center.y - outerArcR),
-        size = Size(outerArcR * 2f, outerArcR * 2f),
-        style = Stroke(width = 1.6.dp.toPx(), cap = StrokeCap.Round),
-    )
-    drawArc(
-        color = HudCyan.copy(alpha = 0.65f),
-        startAngle = rot + 180f,
-        sweepAngle = 88f,
-        useCenter = false,
-        topLeft = Offset(center.x - outerArcR, center.y - outerArcR),
-        size = Size(outerArcR * 2f, outerArcR * 2f),
-        style = Stroke(width = 1.2.dp.toPx(), cap = StrokeCap.Round),
-    )
-    // Inner glowing cyan live waveform
-    drawHorizontalMiniWaveform(
-        startX = center.x - radius * 0.68f,
-        width = radius * 1.36f,
-        centerY = center.y,
-        maxAmp = radius * 0.38f,
-        telemetry = telemetry,
-        isPlaying = isPlaying,
-        phaseSec = phaseSec,
-        phaseOffset = 1.2f,
-        glowColor = HudCyan,
-        coreColor = HudCyanBright,
-        path = path,
-    )
-}
-
 // =============================================================================
-// SHARED MEDICAL HUD DRAWING PRIMITIVES
+// RESTRAINED CORNER OSD DRAWING HELPERS
 // =============================================================================
 
-private fun DrawScope.drawSymmetricDualRibbon(
-    startX: Float,
-    width: Float,
-    centerY: Float,
-    maxHalfH: Float,
-    pointCount: Int,
-    path: Path,
-    fillBrush: Brush,
-    strokeColor: Color,
-    strokeWidthPx: Float,
-    amplitudeAt: (Float) -> Float,
-) {
-    path.reset()
-    val amps = FloatArray(pointCount)
-    for (i in 0 until pointCount) {
-        val u = i.toFloat() / (pointCount - 1)
-        amps[i] = amplitudeAt(u) * maxHalfH
-        val x = startX + u * width
-        val y = centerY - amps[i]
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-    }
-    for (i in pointCount - 1 downTo 0) {
-        val u = i.toFloat() / (pointCount - 1)
-        val x = startX + u * width
-        val y = centerY + amps[i]
-        path.lineTo(x, y)
-    }
-    path.close()
-    drawPath(path = path, brush = fillBrush)
-    drawPath(path = path, color = strokeColor, style = Stroke(width = strokeWidthPx, join = StrokeJoin.Round))
-}
-
-private fun DrawScope.drawHorizontalMiniWaveform(
+private fun DrawScope.drawMinimalCornerPulse(
     startX: Float,
     width: Float,
     centerY: Float,
     maxAmp: Float,
     telemetry: AudioTelemetrySnapshot,
     isPlaying: Boolean,
-    phaseSec: Float,
-    phaseOffset: Float,
-    glowColor: Color,
-    coreColor: Color,
+    timeSec: Float,
+    color: Color,
     path: Path,
 ) {
     val scopeL = telemetry.scopeL
     val scopeR = telemetry.scopeR
     val sampleN = min(scopeL.size, scopeR.size)
-    val pts = 40
+    val pts = 24
     path.reset()
     for (i in 0 until pts) {
         val u = i.toFloat() / (pts - 1)
         val x = startX + u * width
-        val env = sin(u * PI.toFloat()).pow(0.55f)
+        val env = sin(u * PI.toFloat()).pow(0.6f)
         val v = if (isPlaying && sampleN >= 8) {
             val si = (u * (sampleN - 1)).toInt().coerceIn(0, sampleN - 1)
-            ((scopeL[si] + scopeR[si]) * 0.72f)
+            (scopeL[si] + scopeR[si]) * 0.65f
         } else {
-            sin(u * 18f - phaseSec * 3.1f + phaseOffset) * 0.42f *
-                cos(u * 6.5f + phaseSec * 1.4f)
+            sin(u * 12f - timeSec * 2.8f) * 0.32f
         }
         val y = centerY - (v * env * maxAmp).coerceIn(-maxAmp, maxAmp)
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     drawPath(
         path = path,
-        color = glowColor.copy(alpha = 0.42f),
-        style = Stroke(width = 3.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-    )
-    drawPath(
-        path = path,
-        color = coreColor.copy(alpha = 0.94f),
-        style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
+        color = color,
+        style = Stroke(width = 1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
     )
 }
 
-private fun DrawScope.drawMiniRadarDial(
-    center: Offset,
-    radius: Float,
-    sweepDeg: Float,
-    accent: Color,
-) {
-    drawCircle(color = Color(0x9907090D), radius = radius, center = center)
-    drawCircle(color = accent.copy(alpha = 0.42f), radius = radius, center = center, style = Stroke(0.8.dp.toPx()))
-    drawCircle(color = accent.copy(alpha = 0.22f), radius = radius * 0.56f, center = center, style = Stroke(0.6.dp.toPx()))
-    drawLine(
-        color = accent.copy(alpha = 0.22f),
-        start = Offset(center.x - radius, center.y),
-        end = Offset(center.x + radius, center.y),
-        strokeWidth = 0.5.dp.toPx(),
-    )
-    drawLine(
-        color = accent.copy(alpha = 0.22f),
-        start = Offset(center.x, center.y - radius),
-        end = Offset(center.x, center.y + radius),
-        strokeWidth = 0.5.dp.toPx(),
-    )
-    rotate(degrees = sweepDeg, pivot = center) {
-        drawArc(
-            brush = Brush.sweepGradient(
-                0.0f to Color.Transparent,
-                0.70f to Color.Transparent,
-                0.98f to accent.copy(alpha = 0.46f),
-                1.0f to accent.copy(alpha = 0.85f),
-                center = center,
-            ),
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = true,
-            topLeft = Offset(center.x - radius, center.y - radius),
-            size = Size(radius * 2f, radius * 2f),
-        )
-    }
-}
-
-private fun DrawScope.drawMiniTargetDial(
-    center: Offset,
-    radius: Float,
-    dotOffsetNorm: Offset,
-    accent: Color,
-) {
-    drawCircle(color = Color(0x9907090D), radius = radius, center = center)
-    drawCircle(color = accent.copy(alpha = 0.44f), radius = radius, center = center, style = Stroke(0.8.dp.toPx()))
-    drawCircle(color = accent.copy(alpha = 0.26f), radius = radius * 0.60f, center = center, style = Stroke(0.6.dp.toPx()))
-    drawLine(
-        color = accent.copy(alpha = 0.30f),
-        start = Offset(center.x - radius * 0.85f, center.y),
-        end = Offset(center.x + radius * 0.85f, center.y),
-        strokeWidth = 0.6.dp.toPx(),
-    )
-    drawLine(
-        color = accent.copy(alpha = 0.30f),
-        start = Offset(center.x, center.y - radius * 0.85f),
-        end = Offset(center.x, center.y + radius * 0.85f),
-        strokeWidth = 0.6.dp.toPx(),
-    )
-    val dotPos = Offset(
-        center.x + dotOffsetNorm.x.coerceIn(-0.7f, 0.7f) * radius,
-        center.y + dotOffsetNorm.y.coerceIn(-0.7f, 0.7f) * radius,
-    )
-    drawCircle(color = accent.copy(alpha = 0.92f), radius = 2.dp.toPx(), center = dotPos)
-}
-
-private fun DrawScope.drawVerticalTelemetryGauge(
+private fun DrawScope.drawOsdTextShadowed(
+    paint: Paint,
+    text: String,
     x: Float,
-    topY: Float,
-    barW: Float,
-    barH: Float,
-    level: Float,
-    accent: Color,
-    bright: Color,
-    ticksRight: Boolean,
-) {
-    val clamped = level.coerceIn(0.04f, 1f)
-    drawRoundRect(
-        color = Color(0x77161B24),
-        topLeft = Offset(x, topY),
-        size = Size(barW, barH),
-        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f),
-    )
-    val fillH = barH * clamped
-    drawRoundRect(
-        brush = Brush.verticalGradient(
-            colors = listOf(bright, accent, accent.copy(alpha = 0.42f)),
-            startY = topY + barH - fillH,
-            endY = topY + barH,
-        ),
-        topLeft = Offset(x, topY + barH - fillH),
-        size = Size(barW, fillH),
-        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f),
-    )
-    val tickX0 = if (ticksRight) x + barW + 2.dp.toPx() else x - 2.dp.toPx()
-    val dir = if (ticksRight) 1f else -1f
-    for (t in 0..6) {
-        val ty = topY + (t / 6f) * barH
-        val len = if (t % 3 == 0) 4.dp.toPx() else 2.2.dp.toPx()
-        drawLine(
-            color = accent.copy(alpha = if (t % 3 == 0) 0.62f else 0.30f),
-            start = Offset(tickX0, ty),
-            end = Offset(tickX0 + dir * len, ty),
-            strokeWidth = 0.7.dp.toPx(),
-        )
-    }
-}
-
-private fun DrawScope.drawCardinalTriangle(
-    tip: Offset,
+    y: Float,
     sizePx: Float,
-    angleDeg: Float,
     color: Color,
-    path: Path,
+    bold: Boolean,
+    align: Paint.Align,
 ) {
-    val rad = angleDeg * (PI.toFloat() / 180f)
-    val cosA = cos(rad)
-    val sinA = sin(rad)
-    val bx = tip.x - cosA * sizePx
-    val by = tip.y - sinA * sizePx
-    val px = -sinA * (sizePx * 0.65f)
-    val py = cosA * (sizePx * 0.65f)
-    path.reset()
-    path.moveTo(tip.x, tip.y)
-    path.lineTo(bx + px, by + py)
-    path.lineTo(bx - px, by - py)
-    path.close()
-    drawPath(path = path, color = color.copy(alpha = 0.88f))
-}
-
-private fun buildChamferedFramePath(path: Path, rect: Rect, bevel: Float) {
-    val b = bevel.coerceAtMost(min(rect.width, rect.height) * 0.24f)
-    path.reset()
-    path.moveTo(rect.left + b, rect.top)
-    path.lineTo(rect.right - b, rect.top)
-    path.lineTo(rect.right, rect.top + b)
-    path.lineTo(rect.right, rect.bottom - b)
-    path.lineTo(rect.right - b, rect.bottom)
-    path.lineTo(rect.left + b, rect.bottom)
-    path.lineTo(rect.left, rect.bottom - b)
-    path.lineTo(rect.left, rect.top + b)
-    path.close()
-}
-
-private fun DrawScope.drawMedicalOpticsOverlay(rect: Rect, compact: Boolean) {
-    // Ultra-subtle medical scanlines
-    val lineStep = if (compact) 4.5.dp.toPx() else 4.dp.toPx()
-    var y = rect.top
-    while (y < rect.bottom) {
-        drawLine(
-            color = Color(0x0D000000),
-            start = Offset(rect.left, y),
-            end = Offset(rect.right, y),
-            strokeWidth = 1f,
-        )
-        y += lineStep
-    }
-}
-
-private fun DrawScope.drawMedicalHardwareBezel(
-    outerW: Float,
-    outerH: Float,
-    innerRect: Rect,
-    bevel: Float,
-    accent: Color,
-    framePath: Path,
-    compact: Boolean,
-) {
-    // Recessed chamfered bezel outline
-    buildChamferedFramePath(framePath, innerRect, bevel)
-    drawPath(
-        path = framePath,
-        brush = Brush.verticalGradient(
-            colors = listOf(
-                ChassisBevel.copy(alpha = 0.92f),
-                ChassisOuter,
-                ChassisBevel.copy(alpha = 0.72f),
-            ),
-        ),
-        style = Stroke(width = if (compact) 1.5.dp.toPx() else 2.0.dp.toPx()),
-    )
-
-    // Subtle colored top/bottom accent notch rails
-    val railW = (innerRect.width * 0.22f).coerceAtLeast(18.dp.toPx())
-    val midX = outerW * 0.5f
-    drawLine(
-        color = accent.copy(alpha = 0.55f),
-        start = Offset(midX - railW * 0.5f, innerRect.top),
-        end = Offset(midX + railW * 0.5f, innerRect.top),
-        strokeWidth = 1.3.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
-    drawLine(
-        color = ChassisBevel.copy(alpha = 0.55f),
-        start = Offset(midX - railW * 0.38f, innerRect.bottom),
-        end = Offset(midX + railW * 0.38f, innerRect.bottom),
-        strokeWidth = 1.1.dp.toPx(),
-        cap = StrokeCap.Round,
-    )
-
-    // Subtle outer housing hairline
-    drawRoundRect(
-        color = ChassisInner,
-        topLeft = Offset(0.5f, 0.5f),
-        size = Size(outerW - 1f, outerH - 1f),
-        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx()),
-        style = Stroke(width = 1.dp.toPx()),
-    )
-}
-
-private fun DrawScope.drawHudText(
-    paint: Paint,
-    text: String,
-    x: Float,
-    y: Float,
-    textSizePx: Float,
-    color: Color,
-) {
-    paint.textSize = textSizePx
-    paint.color = color.toArgb()
-    paint.textAlign = Paint.Align.LEFT
+    paint.textSize = sizePx
+    paint.isFakeBoldText = bold
+    paint.textAlign = align
+    val off = 1.dp.toPx()
     drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawText(text, x, y, paint)
-    }
-}
-
-private fun DrawScope.drawHudTextRight(
-    paint: Paint,
-    text: String,
-    rightX: Float,
-    y: Float,
-    textSizePx: Float,
-    color: Color,
-) {
-    paint.textSize = textSizePx
-    paint.color = color.toArgb()
-    paint.textAlign = Paint.Align.RIGHT
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawText(text, rightX, y, paint)
-    }
-}
-
-private fun DrawScope.drawHudTextCentered(
-    paint: Paint,
-    text: String,
-    centerX: Float,
-    y: Float,
-    textSizePx: Float,
-    color: Color,
-) {
-    paint.textSize = textSizePx
-    paint.color = color.toArgb()
-    paint.textAlign = Paint.Align.CENTER
-    drawIntoCanvas { canvas ->
-        canvas.nativeCanvas.drawText(text, centerX, y, paint)
+        val native = canvas.nativeCanvas
+        paint.color = 0xCC060102.toInt()
+        native.drawText(text, x + off, y + off, paint)
+        paint.color = color.toArgb()
+        native.drawText(text, x, y, paint)
     }
 }
 
 // =============================================================================
-// ENGINE A: REAL-TIME GPU AGSL SHADERS (Android 13+ / API 33-35)
+// ENGINE A: REAL-TIME 60FPS GPU AGSL SHADERS (Android 13+ / API 33-35)
 // =============================================================================
 
-private class AgslShaderHolder(
+private class GastricAgslHolder(
     val shader: RuntimeShader,
     val paint: Paint,
 )
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun createAgslShaderHolder(camera: GastricCameraView): AgslShaderHolder {
-    val src = when (camera) {
-        GastricCameraView.ENDOSCOPY_SCAN -> AGSL_ENDOSCOPY_SCAN
-        GastricCameraView.PROBE_VIEW -> AGSL_PROBE_CAVITY
-        GastricCameraView.GASTRIC_FLUID -> AGSL_GASTRIC_CHAMBER
-    }
-    val shader = RuntimeShader(src)
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        this.shader = shader
-    }
-    return AgslShaderHolder(shader, paint)
+private fun createGastricAgslHolder(source: String): GastricAgslHolder {
+    val shader = RuntimeShader(source)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.shader = shader }
+    return GastricAgslHolder(shader, paint)
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
-private fun DrawScope.drawAgslBackdrop(
-    holder: AgslShaderHolder,
-    phaseSec: Float,
-    energy: Float,
-    tilt: Float,
-    wet: Float,
-    room: Float,
-    compact: Boolean,
+private fun DrawScope.drawChamberAgslShader(
+    holder: GastricAgslHolder,
+    physics: GastricBioPhysicsEngine,
 ): Boolean {
     return runCatching {
         holder.shader.setFloatUniform("uRes", size.width, size.height)
-        holder.shader.setFloatUniform("uTime", phaseSec)
-        holder.shader.setFloatUniform("uEnergy", energy)
-        holder.shader.setFloatUniform("uTilt", tilt)
-        holder.shader.setFloatUniform("uWet", wet)
-        holder.shader.setFloatUniform("uRoom", room)
-        holder.shader.setFloatUniform("uCompact", if (compact) 1.0f else 0.0f)
+        holder.shader.setFloatUniform("uTime", physics.timeSec)
+        holder.shader.setFloatUniform("uClench", physics.clench)
+        holder.shader.setFloatUniform("uTremor", if (physics.reducedMotion) 0f else physics.tremor)
+        holder.shader.setFloatUniform(
+            "uWaveA",
+            physics.sectorWave(0) + physics.sectorSpasm(0) * 1.15f,
+            physics.sectorWave(1) + physics.sectorSpasm(1) * 1.15f,
+            physics.sectorWave(2) + physics.sectorSpasm(2) * 1.15f,
+            physics.sectorWave(3) + physics.sectorSpasm(3) * 1.15f,
+        )
+        holder.shader.setFloatUniform(
+            "uWaveB",
+            physics.sectorWave(4) + physics.sectorSpasm(4) * 1.15f,
+            physics.sectorWave(5) + physics.sectorSpasm(5) * 1.15f,
+            physics.maxSpasm,
+            physics.latestReverbWet,
+        )
         drawIntoCanvas { canvas ->
             canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, holder.paint)
         }
@@ -2215,7 +1746,28 @@ private fun DrawScope.drawAgslBackdrop(
     }.getOrDefault(false)
 }
 
-private const val AGSL_NOISE_HELPERS = """
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private fun DrawScope.drawFluidAgslShader(
+    holder: GastricAgslHolder,
+    physics: GastricBioPhysicsEngine,
+): Boolean {
+    return runCatching {
+        holder.shader.setFloatUniform("uRes", size.width, size.height)
+        holder.shader.setFloatUniform("uTime", physics.timeSec)
+        holder.shader.setFloatUniform("uClench", physics.clench)
+        holder.shader.setFloatUniform("uSubmersion", physics.submersionNorm)
+        holder.shader.setFloatUniform("uTilt", physics.sloshTilt)
+        holder.shader.setFloatUniform("uSurge", physics.sloshSurge)
+        holder.shader.setFloatUniform("uFog", physics.lensFog)
+        holder.shader.setFloatUniform("uAcidAct", physics.acidActivity)
+        drawIntoCanvas { canvas ->
+            canvas.nativeCanvas.drawRect(0f, 0f, size.width, size.height, holder.paint)
+        }
+        true
+    }.getOrDefault(false)
+}
+
+private const val AGSL_ORGANIC_COMMON = """
 float hash21(float2 p) {
     p = fract(p * float2(123.34, 456.21));
     p += dot(p, p + 45.32);
@@ -2231,215 +1783,254 @@ float vnoise(float2 p) {
     float d = hash21(i + float2(1.0, 1.0));
     return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
-float fbm(float2 p) {
+float fbm3(float2 p) {
     float v = 0.0;
     float a = 0.5;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         v += a * vnoise(p);
         p = p * 2.02 + float2(13.7, 27.3);
         a *= 0.5;
     }
     return v;
 }
-float polarFbm(float cA, float sA, float z, float freqAng, float freqZ, float seed) {
-    float2 p1 = float2(cA * freqAng + seed + z * freqZ * 0.45, sA * freqAng + seed * 1.7 - z * freqZ * 0.35);
-    float2 p2 = float2(cA * freqAng * 1.3 - z * freqZ * 0.6 + seed * 2.3, sA * freqAng * 1.3 + z * freqZ * 0.7 + seed * 0.9);
-    return 0.55 * fbm(p1) + 0.45 * fbm(p2);
+float smoothPillowFbm(float2 p) {
+    float v = 0.0;
+    float a = 0.56;
+    for (int i = 0; i < 3; i++) {
+        float n = vnoise(p) * 2.0 - 1.0;
+        float sAbs = sqrt(n * n + 0.055);
+        float pillow = clamp(1.06 - sAbs, 0.0, 1.0);
+        pillow = pillow * pillow * (3.0 - 2.0 * pillow);
+        v += a * pillow;
+        p = p * 1.94 + float2(19.3, 7.9);
+        a *= 0.44;
+    }
+    return clamp(v, 0.0, 1.0);
+}
+float3 filmicTone(float3 c) {
+    c = max(c, float3(0.0));
+    return (c * (1.0 + c * 0.12)) / (1.0 + c * 0.58);
 }
 """
 
-private const val AGSL_ENDOSCOPY_SCAN = """
+private const val AGSL_STOMACH_CHAMBER = """
 uniform float2 uRes;
 uniform float uTime;
-uniform float uEnergy;
-uniform float uTilt;
-uniform float uWet;
-uniform float uRoom;
-uniform float uCompact;
-""" + AGSL_NOISE_HELPERS + """
-float mucosaHeight(float2 p, float t, float e) {
-    float2 w = float2(
-        fbm(p * 2.1 + float2(3.2, 1.7)) - 0.5,
-        fbm(p * 2.1 + float2(8.4, 6.1)) - 0.5
-    ) * 0.22;
-    float2 q = p + w;
-    float r = max(length(q), 0.001);
+uniform float uClench;
+uniform float uTremor;
+uniform float4 uWaveA;
+uniform float4 uWaveB;
+""" + AGSL_ORGANIC_COMMON + """
+float sectorDisplace(float ang) {
+    float w = 0.0;
+    w += uWaveA.x * max(0.0, cos(ang - 0.0));
+    w += uWaveA.y * max(0.0, cos(ang - 1.0472));
+    w += uWaveA.z * max(0.0, cos(ang - 2.0944));
+    w += uWaveA.w * max(0.0, cos(ang - 3.1416));
+    w += uWaveB.x * max(0.0, cos(ang - 4.1888));
+    w += uWaveB.y * max(0.0, cos(ang - 5.2360));
+    return w * 0.095;
+}
+float rugaeHeight(float2 p) {
+    float2 warp = float2(
+        fbm3(p * 1.65 + float2(2.3, 1.1)) - 0.5,
+        fbm3(p * 1.65 + float2(7.8, 5.4)) - 0.5
+    ) * 0.36;
+    float2 q = p + warp;
+    float r = max(length(q), 0.002);
     float cA = q.x / r;
     float sA = q.y / r;
-    float logZ = -log(r + 0.085);
-    float ringWarp = (polarFbm(cA, sA, logZ, 2.2, 1.1, 2.4) - 0.5) * 2.1;
-    float ringPhase = logZ * (11.6 + uRoom * 1.4) - t * (1.35 + e * 0.85) + ringWarp;
-    float rings = pow(clamp(0.5 + 0.5 * sin(ringPhase), 0.0, 1.0), 0.58);
-    float lobes = fbm(q * 4.4 + float2(5.1, 2.8));
-    float microFold = fbm(q * 9.5 + float2(-1.3, 4.2));
-    float outerW = smoothstep(0.25, 0.95, r);
-    return rings * (0.64 - 0.14 * outerW) + lobes * (0.28 + 0.20 * outerW) + microFold * 0.08;
+    float ang = atan(sA, cA);
+    float asym = sectorDisplace(ang) + 0.045 * sin(ang * 3.0 + uTime * 1.05) + 0.03 * cos(ang * 5.0 - uTime * 1.45);
+    float rEff = max(0.002, r * (1.0 - uClench * 0.18 - uWaveB.z * 0.07 + asym));
+    float logZ = -log(rEff + 0.095);
+    float foldWarp = (fbm3(float2(cA * 2.0 + logZ * 0.52 + 3.1, sA * 2.0 - logZ * 0.40 + 1.9)) - 0.5) * 2.5;
+    float nested = pow(clamp(0.5 + 0.5 * sin(logZ * 10.2 - uTime * 1.05 + foldWarp), 0.0001, 1.0), 0.56);
+    float pillows = smoothPillowFbm(q * 2.55 + float2(4.1, 2.7));
+    float fine = fbm3(q * 7.2 + float2(-1.5, 6.2));
+    float outerM = smoothstep(0.24, 0.94, r);
+    return nested * (0.60 - 0.16 * outerM) + pillows * (0.30 + 0.24 * outerM) + fine * 0.10;
 }
 half4 main(float2 fragCoord) {
-    float2 uv = (fragCoord - 0.5 * uRes) / max(uRes.y, 1.0);
-    float breathe = 1.0 - 0.028 * sin(uTime * 1.4) - uEnergy * 0.045;
-    float2 p = float2(uv.x * 1.48, uv.y * 1.62) * breathe + float2(uTilt * 0.035, 0.0);
-    float r = length(p);
-
-    float eps = 0.016;
-    float hC = mucosaHeight(p, uTime, uEnergy);
-    float hX = mucosaHeight(p + float2(eps, 0.0), uTime, uEnergy);
-    float hY = mucosaHeight(p + float2(0.0, eps), uTime, uEnergy);
-    float2 grad = float2(hX - hC, hY - hC) / eps;
-
-    float3 n = normalize(float3(-grad.x * 0.16 - p.x * 0.28, -grad.y * 0.16 - p.y * 0.28, 0.85));
-    float3 l = normalize(float3(-p.x * 0.35 - 0.18, -p.y * 0.35 - 0.22, 1.0));
-    float3 hVec = normalize(l + float3(0.0, 0.0, 1.0));
-
-    float diff = clamp(dot(n, l), 0.0, 1.0);
-    float ndh = max(dot(n, hVec), 0.0);
-    float specSharp = pow(ndh, 52.0) * (0.72 + uWet * 0.25) * smoothstep(0.45, 0.82, hC);
-    float specMoist = pow(ndh, 14.0) * 0.16;
-
-    float depthLight = 0.16 + 0.88 * smoothstep(0.04, 0.72, r);
-    float3 darkVal = float3(0.22, 0.06, 0.07);
-    float3 midWall = float3(0.64, 0.26, 0.25);
-    float3 ridgePink = float3(0.84, 0.48, 0.45);
-
-    float3 baseCol = mix(darkVal, midWall, smoothstep(0.16, 0.62, hC));
-    baseCol = mix(baseCol, ridgePink, smoothstep(0.62, 0.96, hC));
-    float mottle = fbm(p * 6.5 + float2(1.1, 7.3));
-    baseCol.r *= (0.90 + 0.18 * mottle);
-    baseCol.g *= (0.86 + 0.20 * mottle);
-
-    float ao = 0.42 + 0.58 * smoothstep(0.15, 0.75, hC);
-    float3 col = baseCol * (0.30 + 0.78 * diff) * depthLight * ao;
-    float specMask = smoothstep(0.14, 0.58, r);
-    col += float3(1.0, 0.92, 0.90) * (specSharp + specMoist) * specMask;
-
-    float scopeMask = 1.0 - smoothstep(0.96, 1.16, length(float2(p.x * 0.82, p.y * 0.98)));
-    col = mix(float3(0.024, 0.030, 0.042), col, scopeMask);
-    return half4(clamp(col, 0.0, 1.0), 1.0);
-}
-"""
-
-private const val AGSL_PROBE_CAVITY = """
-uniform float2 uRes;
-uniform float uTime;
-uniform float uEnergy;
-uniform float uTilt;
-uniform float uWet;
-uniform float uRoom;
-uniform float uCompact;
-""" + AGSL_NOISE_HELPERS + """
-float cavityHeight(float2 p, float t) {
-    float2 w = float2(
-        fbm(p * 2.4 + float2(4.1, 2.3)) - 0.5,
-        fbm(p * 2.4 + float2(9.2, 5.7)) - 0.5
-    ) * 0.16;
-    float2 q = p + w;
-    float r = max(length(q), 0.001);
-    float cA = q.x / r;
-    float sA = q.y / r;
-    float logZ = -log(r + 0.08);
-    float rings = sin(logZ * 9.0 - t * 1.1 + polarFbm(cA, sA, logZ, 2.4, 1.0, 3.7) * 2.2) * 0.5 + 0.5;
-    float bumps = fbm(q * 6.2 + float2(1.7, 8.3));
-    return rings * 0.42 + bumps * 0.44 + vnoise(q * 16.0) * 0.14;
-}
-half4 main(float2 fragCoord) {
-    float2 uv = (fragCoord - float2(uRes.x * 0.48, uRes.y * 0.5)) / max(uRes.y, 1.0);
-    float2 p = float2(uv.x * 1.62, uv.y * 1.72);
+    float2 uv = fragCoord / max(uRes, float2(1.0));
+    float2 tremorOff = float2(sin(uTime * 19.0), cos(uTime * 15.5)) * (uTremor * 0.012);
+    float2 p = float2(
+        ((fragCoord.x - uRes.x * 0.5) / max(uRes.y, 1.0)) * 1.44,
+        ((fragCoord.y - uRes.y * 0.5) / max(uRes.y, 1.0)) * 1.68
+    ) + tremorOff;
     float r = length(p);
 
     float eps = 0.018;
-    float hC = cavityHeight(p, uTime);
-    float hX = cavityHeight(p + float2(eps, 0.0), uTime);
-    float hY = cavityHeight(p + float2(0.0, eps), uTime);
-    float2 grad = float2(hX - hC, hY - hC) / eps;
+    float hC = rugaeHeight(p);
+    float gx = (rugaeHeight(p + float2(eps, 0.0)) - hC) / eps;
+    float gy = (rugaeHeight(p + float2(0.0, eps)) - hC) / eps;
 
-    float3 n = normalize(float3(-grad.x * 0.22 - p.x * 0.32, -grad.y * 0.22 - p.y * 0.32, 0.80));
-    float3 l = normalize(float3(-p.x * 0.52, -p.y * 0.52, 0.92));
-    float3 hVec = normalize(l + float3(0.0, 0.0, 1.0));
+    float3 n = normalize(float3(-gx * 0.22 - p.x * 0.34, -gy * 0.22 - p.y * 0.34, 0.80));
+    float3 l1 = normalize(float3(-p.x * 0.36 - 0.16, -p.y * 0.36 - 0.22, 1.0));
+    float3 l2 = normalize(float3(-p.x * 0.26 + 0.26, -p.y * 0.26 + 0.18, 0.92));
+    float3 h1 = normalize(l1 + float3(0.0, 0.0, 1.0));
+    float3 h2 = normalize(l2 + float3(0.0, 0.0, 1.0));
 
-    float diff = clamp(dot(n, l), 0.0, 1.0);
-    float glint = pow(max(dot(n, hVec), 0.0), 58.0) * (1.25 + uEnergy * 0.35) * smoothstep(0.45, 0.80, hC);
+    float diff = clamp(dot(n, l1), 0.0, 1.0);
+    float ndh1 = max(dot(n, h1), 0.0001);
+    float ndh2 = max(dot(n, h2), 0.0001);
 
-    float spot = exp(-r * (2.45 - uEnergy * 0.32));
-    float3 wallDark = float3(0.14, 0.035, 0.045);
-    float3 wallMid = float3(0.56, 0.17, 0.18);
-    float3 wallHot = float3(0.98, 0.78, 0.72);
+    float ridgeM = smoothstep(0.46, 0.86, hC);
+    float wetMul = 0.92 + uWaveB.w * 0.24;
+    float specOil = (pow(ndh1, 64.0) * 0.88 + pow(ndh2, 48.0) * 0.38) * ridgeM * wetMul;
+    float specWet = (pow(ndh1, 16.0) * 0.18 + pow(ndh2, 12.0) * 0.08) * wetMul;
 
-    float3 col = mix(wallDark, wallMid, smoothstep(0.18, 0.86, hC) * (0.30 + 0.70 * diff));
-    col = mix(col, wallHot, clamp(spot * 1.15, 0.0, 1.0));
-    col += float3(1.0, 0.94, 0.90) * glint * (0.32 + 0.68 * smoothstep(1.0, 0.16, r));
+    float coreDark = smoothstep(0.08, 0.66, r);
+    float ao = 0.32 + 0.68 * smoothstep(0.18, 0.80, hC);
+    float mottle = fbm3(p * 4.5 + float2(1.9, 8.1));
 
-    float aperture = 1.0 - smoothstep(0.92, 1.15, length(float2(p.x * 0.86, p.y * 0.98)));
-    float dust = step(0.993, hash21(floor(fragCoord * 0.65))) * 0.24;
-    float3 bg = float3(0.02, 0.025, 0.034) + float3(dust);
-    col = mix(bg, col, aperture);
+    float3 creviceCol = float3(0.21, 0.035, 0.068);
+    float3 midCol = float3(0.68, 0.20, 0.22);
+    float3 crestCol = float3(0.88, 0.44, 0.43);
+    float3 baseCol = mix(creviceCol, midCol, smoothstep(0.18, 0.64, hC));
+    baseCol = mix(baseCol, crestCol, smoothstep(0.62, 0.96, hC));
+    baseCol.r *= (0.86 + 0.24 * mottle);
+    baseCol.g *= (0.80 + 0.24 * mottle);
+    baseCol.b *= (0.94 + 0.16 * (1.0 - mottle));
+
+    float sss = (1.0 - diff) * 0.22 * coreDark;
+    float lit = (0.24 + 0.86 * diff) * (0.08 + 0.95 * coreDark) * ao;
+    float specVis = smoothstep(0.16, 0.56, r);
+
+    float3 col = baseCol * lit + float3(0.52, 0.11, 0.15) * sss;
+    col += (float3(1.0, 0.91, 0.89) * specOil + float3(1.0, 0.82, 0.78) * specWet) * specVis;
+
+    float2 sn = (uv - 0.5) * 2.0;
+    float vig = 1.0 - smoothstep(0.54, 1.30, length(float2(sn.x * 0.88, sn.y * 0.96))) * (0.82 + uClench * 0.10);
+    col = filmicTone(col * vig);
     return half4(clamp(col, 0.0, 1.0), 1.0);
 }
 """
 
-private const val AGSL_GASTRIC_CHAMBER = """
+private const val AGSL_GASTRIC_FLUID = """
 uniform float2 uRes;
 uniform float uTime;
-uniform float uEnergy;
+uniform float uClench;
+uniform float uSubmersion;
 uniform float uTilt;
-uniform float uWet;
-uniform float uRoom;
-uniform float uCompact;
-""" + AGSL_NOISE_HELPERS + """
+uniform float uSurge;
+uniform float uFog;
+uniform float uAcidAct;
+""" + AGSL_ORGANIC_COMMON + """
+float wallHeight(float2 p) {
+    float2 warp = float2(
+        fbm3(p * 1.65 + float2(2.3, 1.1)) - 0.5,
+        fbm3(p * 1.65 + float2(7.8, 5.4)) - 0.5
+    ) * 0.34;
+    float2 q = p + warp;
+    float r = max(length(q), 0.002);
+    float cA = q.x / r;
+    float sA = q.y / r;
+    float ang = atan(sA, cA);
+    float wallWave = 0.045 * (0.4 + uSurge) * sin(ang * 3.0 + uTime * 1.25);
+    float rEff = max(0.002, r * (1.0 - uClench * 0.14 + wallWave));
+    float logZ = -log(rEff + 0.095);
+    float foldWarp = (fbm3(float2(cA * 2.0 + logZ * 0.50 + 3.1, sA * 2.0 - logZ * 0.38 + 1.9)) - 0.5) * 2.4;
+    float nested = pow(clamp(0.5 + 0.5 * sin(logZ * 9.8 - uTime * 0.75 + foldWarp), 0.0001, 1.0), 0.56);
+    float pillows = smoothPillowFbm(q * 2.55 + float2(4.1, 2.7));
+    float outerM = smoothstep(0.24, 0.94, r);
+    return nested * (0.60 - 0.16 * outerM) + pillows * (0.30 + 0.24 * outerM) + fbm3(q * 7.2) * 0.10;
+}
 half4 main(float2 fragCoord) {
-    float cx = mix(0.44, 0.50, uCompact);
-    float radScale = mix(0.62, 0.60, uCompact);
-    float2 d = (fragCoord - float2(uRes.x * cx, uRes.y * 0.50)) / max(uRes.y * radScale, 1.0);
-    float r = length(d);
+    float2 uv = fragCoord / max(uRes, float2(1.0));
+    float2 p = float2(
+        ((fragCoord.x - uRes.x * 0.5) / max(uRes.y, 1.0)) * 1.46,
+        ((fragCoord.y - uRes.y * 0.40) / max(uRes.y, 1.0)) * 1.65
+    );
+    float nxSpan = (uv.x - 0.5) * 2.0;
+    float waveAmp = 0.016 + uSurge * 0.042;
+    float surfY = (1.0 - uSubmersion) + nxSpan * uTilt
+        + sin(nxSpan * 3.3 + uTime * 1.65) * waveAmp
+        + sin(nxSpan * 7.4 - uTime * 2.45) * waveAmp * 0.32;
+    float backSurfY = (1.0 - uSubmersion) - 0.028 + nxSpan * uTilt * 0.62
+        + sin(nxSpan * 3.9 - uTime * 1.35 + 1.1) * waveAmp * 0.78;
 
-    float3 bg = float3(0.024, 0.030, 0.042);
-    if (r > 1.03) {
-        return half4(bg, 1.0);
+    float subDepth = max(0.0, uv.y - surfY);
+    float2 refr = subDepth > 0.0
+        ? float2(fbm3(p * 4.2 + float2(uTime * 0.38, 0.0)) - 0.5, fbm3(p * 4.2 + float2(5.0, -uTime * 0.45)) - 0.5) * 0.13
+        : float2(0.0);
+
+    float2 wp = (p + refr) * 0.94 + float2(0.0, 0.14);
+    float r = length(p);
+    float eps = 0.018;
+    float hC = wallHeight(wp);
+    float gx = (wallHeight(wp + float2(eps, 0.0)) - hC) / eps;
+    float gy = (wallHeight(wp + float2(0.0, eps)) - hC) / eps;
+
+    float3 n = normalize(float3(-gx * 0.21 - p.x * 0.32, -gy * 0.21 - p.y * 0.28, 0.80));
+    float3 l = normalize(float3(-p.x * 0.34 - 0.12, -p.y * 0.34 - 0.24, 1.0));
+    float3 hv = normalize(l + float3(0.0, 0.0, 1.0));
+    float diff = clamp(dot(n, l), 0.0, 1.0);
+    float ndh = max(dot(n, hv), 0.0001);
+    float spec = (pow(ndh, 58.0) * 0.86 + pow(ndh, 14.0) * 0.18) * smoothstep(0.44, 0.85, hC);
+
+    float tMid = smoothstep(0.18, 0.65, hC);
+    float3 col = mix(float3(0.21, 0.038, 0.068), float3(0.64, 0.19, 0.21), tMid);
+    col = mix(col, float3(0.84, 0.41, 0.41), smoothstep(0.62, 0.96, hC));
+    float lit = (0.26 + 0.82 * diff) * (0.20 + 0.84 * smoothstep(0.06, 0.70, r)) * (0.38 + 0.62 * tMid);
+    float bounce = smoothstep(0.18, 0.68, uv.y) * (0.14 + uAcidAct * 0.08);
+    col = col * lit + float3(0.85, 0.52, 0.14) * bounce + float3(0.98, 0.88, 0.80) * spec;
+
+    if (uv.y > backSurfY && uv.y <= surfY) {
+        float backT = smoothstep(backSurfY, backSurfY + 0.04, uv.y) * 0.62;
+        col = mix(col, float3(0.68, 0.42, 0.10), backT);
     }
 
-    float2 wallUv = d * 1.65 + float2(sin(uTime * 0.35) * 0.05, cos(uTime * 0.28) * 0.04);
-    float fold1 = fbm(wallUv * 2.1 + float2(1.4, 2.7));
-    float fold2 = fbm(wallUv * 3.9 + float2(5.2 - uTime * 0.06, -2.1));
-    float3 darkPink = float3(0.32, 0.11, 0.14);
-    float3 softPink = float3(0.82, 0.48, 0.50);
-    float3 paleGlass = float3(0.96, 0.93, 0.91);
+    if (uv.y > surfY) {
+        float depthFrac = clamp(subDepth / max(0.08, 1.0 - surfY), 0.0, 1.0);
+        float swirl1 = fbm3(float2(uv.x * 5.2 + uTime * 0.22, uv.y * 6.5 - uTime * 0.35));
+        float swirl2 = fbm3(float2(uv.x * 10.5 - uTime * 0.38 + swirl1 * 1.4, uv.y * 8.5 + uTime * 0.28));
+        float caustic = smoothstep(0.45, 0.78, swirl2) * (1.0 - depthFrac * 0.72) * (0.85 + uAcidAct * 0.40);
 
-    float3 col = mix(darkPink, softPink, smoothstep(0.20, 0.80, fold1 * 0.68 + fold2 * 0.32));
+        float3 acidCol = mix(float3(0.88, 0.62, 0.15), float3(0.18, 0.05, 0.02), pow(max(depthFrac, 0.0001), 0.85));
+        acidCol += float3(0.42, 0.34, 0.10) * caustic + float3(0.18, 0.14, 0.04) * (swirl1 - 0.5);
 
-    float glassSpec = exp(-length(float2((d.x + 0.36) * 0.95, (d.y + 0.56) * 1.15)) * 2.05);
-    float rimShine = smoothstep(0.76, 0.95, r) * smoothstep(0.25, -0.75, d.y) * 0.45;
-    col = mix(col, paleGlass, clamp(glassSpec * 0.88 + rimShine, 0.0, 0.90));
-    col *= (1.0 - smoothstep(0.72, 1.02, r) * 0.60);
+        float opacity = 0.66 + 0.32 * smoothstep(0.0, 0.68, depthFrac);
+        col = mix(col, acidCol, opacity);
 
-    float mask = 1.0 - smoothstep(0.97, 1.02, r);
-    col = mix(bg, col, mask);
+        float meniscus = exp(-subDepth * 62.0);
+        col += float3(0.58, 0.46, 0.18) * meniscus;
+    }
+
+    // Breathing organic humid condensation edge fog (keeps center clear)
+    float2 sn = (uv - 0.5) * 2.0;
+    float fogNoise = fbm3(uv * 3.2 + float2(uTime * 0.06, -uTime * 0.08));
+    float edgeRad = length(float2(sn.x * 0.86, sn.y * 0.94));
+    float fogAmt = smoothstep(0.44, 1.18, edgeRad + (fogNoise - 0.5) * 0.28) * (uFog * 0.42);
+    col = mix(col, float3(0.86, 0.72, 0.62), clamp(fogAmt, 0.0, 0.32));
+
+    col = filmicTone(col);
     return half4(clamp(col, 0.0, 1.0), 1.0);
 }
 """
 
 // =============================================================================
-// ENGINE B: PROCEDURAL NORMAL-MAPPED BIOLOGICAL TEXTURE CACHE (API 26-32 & PREVIEW)
+// ENGINE B: PROCEDURAL NORMAL-MAPPED ORGANIC TEXTURE CACHE (API 26-32 & PREVIEW)
 // =============================================================================
 
-private class EndoscopyTextureBundle(
-    val endoscopyScan: ImageBitmap,
-    val probeCavity: ImageBitmap,
-    val gastricChamber: ImageBitmap,
+private class OrganicMucosaTextureBundle(
+    val stomachChamber: ImageBitmap,
+    val fluidSurroundingWall: ImageBitmap,
 )
 
-private object EndoscopyTextureCache {
+private object OrganicMucosaTextureCache {
     @Volatile
-    private var cached: EndoscopyTextureBundle? = null
+    private var cached: OrganicMucosaTextureBundle? = null
 
-    fun peek(): EndoscopyTextureBundle? = cached
+    fun peek(): OrganicMucosaTextureBundle? = cached
 
-    fun getOrCreateSync(): EndoscopyTextureBundle {
+    fun getOrCreateSync(): OrganicMucosaTextureBundle {
         cached?.let { return it }
         synchronized(this) {
             cached?.let { return it }
-            val bundle = EndoscopyTextureBundle(
-                endoscopyScan = generateEndoscopyScanTexture(256, 144),
-                probeCavity = generateProbeCavityTexture(256, 144),
-                gastricChamber = generateGastricChamberTexture(224, 224),
+            val bundle = OrganicMucosaTextureBundle(
+                stomachChamber = generateOrganicWallTexture(300, 168, forFluidBg = false),
+                fluidSurroundingWall = generateOrganicWallTexture(300, 168, forFluidBg = true),
             )
             cached = bundle
             return bundle
@@ -2467,12 +2058,12 @@ private object EndoscopyTextureCache {
         return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy
     }
 
-    private fun fbm(x0: Float, y0: Float): Float {
+    private fun fbm3(x0: Float, y0: Float): Float {
         var x = x0
         var y = y0
         var v = 0f
         var amp = 0.5f
-        for (i in 0 until 4) {
+        for (i in 0 until 3) {
             v += amp * vnoise(x, y)
             x = x * 2.02f + 13.7f
             y = y * 2.02f + 27.3f
@@ -2481,12 +2072,22 @@ private object EndoscopyTextureCache {
         return v
     }
 
-    private fun polarFbm(cA: Float, sA: Float, z: Float, freqAng: Float, freqZ: Float, seed: Float): Float {
-        val x1 = cA * freqAng + seed + z * freqZ * 0.45f
-        val y1 = sA * freqAng + seed * 1.7f - z * freqZ * 0.35f
-        val x2 = cA * freqAng * 1.3f - z * freqZ * 0.6f + seed * 2.3f
-        val y2 = sA * freqAng * 1.3f + z * freqZ * 0.7f + seed * 0.9f
-        return 0.55f * fbm(x1, y1) + 0.45f * fbm(x2, y2)
+    private fun smoothPillowFbm(x0: Float, y0: Float): Float {
+        var x = x0
+        var y = y0
+        var v = 0f
+        var amp = 0.56f
+        for (i in 0 until 3) {
+            val n = vnoise(x, y) * 2f - 1f
+            val sAbs = sqrt(n * n + 0.055f)
+            var pillow = (1.06f - sAbs).coerceIn(0f, 1f)
+            pillow = pillow * pillow * (3f - 2f * pillow)
+            v += amp * pillow
+            x = x * 1.94f + 19.3f
+            y = y * 1.94f + 7.9f
+            amp *= 0.44f
+        }
+        return v.coerceIn(0f, 1f)
     }
 
     private fun smoothstep(edge0: Float, edge1: Float, x: Float): Float {
@@ -2494,218 +2095,130 @@ private object EndoscopyTextureCache {
         return t * t * (3f - 2f * t)
     }
 
-    private fun packRgb(r: Float, g: Float, b: Float): Int {
-        val ri = (r.coerceIn(0f, 1f) * 255f).roundToInt()
-        val gi = (g.coerceIn(0f, 1f) * 255f).roundToInt()
-        val bi = (b.coerceIn(0f, 1f) * 255f).roundToInt()
+    private fun filmicTone(x: Float): Float {
+        val c = x.coerceAtLeast(0f)
+        return (c * (1f + c * 0.12f)) / (1f + c * 0.58f)
+    }
+
+    private fun packFilmic(r: Float, g: Float, b: Float): Int {
+        val ri = (filmicTone(r).coerceIn(0f, 1f) * 255f).roundToInt()
+        val gi = (filmicTone(g).coerceIn(0f, 1f) * 255f).roundToInt()
+        val bi = (filmicTone(b).coerceIn(0f, 1f) * 255f).roundToInt()
         return (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
     }
 
-    private fun mucosaHeight(px: Float, py: Float): Float {
-        val wX = (fbm(px * 2.1f + 3.2f, py * 2.1f + 1.7f) - 0.5f) * 0.22f
-        val wY = (fbm(px * 2.1f + 8.4f, py * 2.1f + 6.1f) - 0.5f) * 0.22f
+    private fun rugaeHeight(px: Float, py: Float, clench: Float): Float {
+        val wX = (fbm3(px * 1.65f + 2.3f, py * 1.65f + 1.1f) - 0.5f) * 0.36f
+        val wY = (fbm3(px * 1.65f + 7.8f, py * 1.65f + 5.4f) - 0.5f) * 0.36f
         val qx = px + wX
         val qy = py + wY
-        val r = hypot(qx, qy).coerceAtLeast(0.001f)
+        val r = hypot(qx, qy).coerceAtLeast(0.002f)
         val cA = qx / r
         val sA = qy / r
-        val logZ = -ln(r + 0.085f)
-        val ringWarp = (polarFbm(cA, sA, logZ, 2.2f, 1.1f, 2.4f) - 0.5f) * 2.1f
-        val rings = (0.5f + 0.5f * sin(logZ * 12.0f + ringWarp)).coerceIn(0f, 1f).pow(0.58f)
-        val lobes = fbm(qx * 4.4f + 5.1f, qy * 4.4f + 2.8f)
-        val microFold = fbm(qx * 9.5f - 1.3f, qy * 9.5f + 4.2f)
-        val outerW = smoothstep(0.25f, 0.95f, r)
-        return rings * (0.64f - 0.14f * outerW) + lobes * (0.28f + 0.20f * outerW) + microFold * 0.08f
+        val ang = atan2(sA, cA)
+        val asym = 0.065f * sin(ang * 3f + 1.1f) + 0.04f * cos(ang * 5f - 1.6f)
+        val rEff = (r * (1f - clench * 0.15f + asym)).coerceAtLeast(0.002f)
+        val logZ = -ln(rEff + 0.095f)
+        val foldWarp = (fbm3(cA * 2.0f + logZ * 0.52f + 3.1f, sA * 2.0f - logZ * 0.40f + 1.9f) - 0.5f) * 2.5f
+        val nested = (0.5f + 0.5f * sin(logZ * 10.2f - 1.1f + foldWarp)).coerceIn(0f, 1f).pow(0.56f)
+        val pillows = smoothPillowFbm(qx * 2.55f + 4.1f, qy * 2.55f + 2.7f)
+        val fine = fbm3(qx * 7.2f - 1.5f, qy * 7.2f + 6.2f)
+        val outerM = smoothstep(0.24f, 0.94f, r)
+        return nested * (0.60f - 0.16f * outerM) + pillows * (0.30f + 0.24f * outerM) + fine * 0.10f
     }
 
-    private fun generateEndoscopyScanTexture(w: Int, h: Int): ImageBitmap {
-        val pixels = IntArray(w * h)
-        val invH = 1f / h.toFloat()
-        val eps = 0.016f
-        for (y in 0 until h) {
-            val py = ((y - h * 0.5f) * invH) * 1.62f
-            val row = y * w
-            for (x in 0 until w) {
-                val px = ((x - w * 0.5f) * invH) * 1.48f
-                val r = hypot(px, py)
-                val hC = mucosaHeight(px, py)
-                val gx = (mucosaHeight(px + eps, py) - hC) / eps
-                val gy = (mucosaHeight(px, py + eps) - hC) / eps
-
-                var nx = -gx * 0.16f - px * 0.28f
-                var ny = -gy * 0.16f - py * 0.28f
-                var nz = 0.85f
-                val nLen = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-4f)
-                nx /= nLen; ny /= nLen; nz /= nLen
-
-                var lx = -px * 0.35f - 0.18f
-                var ly = -py * 0.35f - 0.22f
-                var lz = 1.0f
-                val lLen = sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(1e-4f)
-                lx /= lLen; ly /= lLen; lz /= lLen
-
-                var hx = lx
-                var hy = ly
-                var hz = lz + 1.0f
-                val hLen = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-4f)
-                hx /= hLen; hy /= hLen; hz /= hLen
-
-                val diff = (nx * lx + ny * ly + nz * lz).coerceIn(0f, 1f)
-                val ndh = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
-                val specSharp = ndh.pow(52f) * 0.72f * smoothstep(0.45f, 0.82f, hC)
-                val specMoist = ndh.pow(14f) * 0.16f
-                val depthLight = 0.16f + 0.88f * smoothstep(0.04f, 0.72f, r)
-
-                val tMid = smoothstep(0.16f, 0.62f, hC)
-                val tRidge = smoothstep(0.62f, 0.96f, hC)
-                var cr = 0.22f + (0.64f - 0.22f) * tMid
-                var cg = 0.06f + (0.26f - 0.06f) * tMid
-                var cb = 0.07f + (0.25f - 0.07f) * tMid
-                cr += (0.84f - cr) * tRidge
-                cg += (0.48f - cg) * tRidge
-                cb += (0.45f - cb) * tRidge
-
-                val mottle = fbm(px * 6.5f + 1.1f, py * 6.5f + 7.3f)
-                cr *= (0.90f + 0.18f * mottle)
-                cg *= (0.86f + 0.20f * mottle)
-
-                val ao = 0.42f + 0.58f * smoothstep(0.15f, 0.75f, hC)
-                val lit = (0.30f + 0.78f * diff) * depthLight * ao
-                val specMask = smoothstep(0.14f, 0.58f, r)
-                cr = cr * lit + (specSharp + specMoist) * specMask
-                cg = cg * lit + (specSharp * 0.92f + specMoist * 0.88f) * specMask
-                cb = cb * lit + (specSharp * 0.90f + specMoist * 0.86f) * specMask
-
-                val scopeMask = 1f - smoothstep(0.96f, 1.16f, hypot(px * 0.82f, py * 0.98f))
-                cr = 0.024f + (cr - 0.024f) * scopeMask
-                cg = 0.030f + (cg - 0.030f) * scopeMask
-                cb = 0.042f + (cb - 0.042f) * scopeMask
-                pixels[row + x] = packRgb(cr, cg, cb)
-            }
-        }
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-        return bmp.asImageBitmap()
-    }
-
-    private fun cavityHeight(px: Float, py: Float): Float {
-        val wX = (fbm(px * 2.4f + 4.1f, py * 2.4f + 2.3f) - 0.5f) * 0.16f
-        val wY = (fbm(px * 2.4f + 9.2f, py * 2.4f + 5.7f) - 0.5f) * 0.16f
-        val qx = px + wX
-        val qy = py + wY
-        val r = hypot(qx, qy).coerceAtLeast(0.001f)
-        val cA = qx / r
-        val sA = qy / r
-        val logZ = -ln(r + 0.08f)
-        val rings = sin(logZ * 9.0f + polarFbm(cA, sA, logZ, 2.4f, 1.0f, 3.7f) * 2.2f) * 0.5f + 0.5f
-        val bumps = fbm(qx * 6.2f + 1.7f, qy * 6.2f + 8.3f)
-        return rings * 0.42f + bumps * 0.44f + vnoise(qx * 16f, qy * 16f) * 0.14f
-    }
-
-    private fun generateProbeCavityTexture(w: Int, h: Int): ImageBitmap {
+    private fun generateOrganicWallTexture(w: Int, h: Int, forFluidBg: Boolean): ImageBitmap {
         val pixels = IntArray(w * h)
         val invH = 1f / h.toFloat()
         val eps = 0.018f
+        val centerYFrac = if (forFluidBg) 0.40f else 0.50f
+        val clenchBias = if (forFluidBg) 0.36f else 0.52f
+
         for (y in 0 until h) {
-            val py = ((y - h * 0.5f) * invH) * 1.72f
+            val uvY = y * invH
+            val py = ((y - h * centerYFrac) * invH) * 1.66f
             val row = y * w
             for (x in 0 until w) {
-                val px = ((x - w * 0.48f) * invH) * 1.62f
+                val px = ((x - w * 0.5f) * invH) * 1.44f
                 val r = hypot(px, py)
-                val hC = cavityHeight(px, py)
-                val gx = (cavityHeight(px + eps, py) - hC) / eps
-                val gy = (cavityHeight(px, py + eps) - hC) / eps
+                val sx = if (forFluidBg) px * 0.94f else px
+                val sy = if (forFluidBg) py * 0.94f + 0.14f else py
 
-                var nx = -gx * 0.22f - px * 0.32f
+                val hC = rugaeHeight(sx, sy, clenchBias)
+                val gx = (rugaeHeight(sx + eps, sy, clenchBias) - hC) / eps
+                val gy = (rugaeHeight(sx, sy + eps, clenchBias) - hC) / eps
+
+                var nx = -gx * 0.22f - px * 0.34f
                 var ny = -gy * 0.22f - py * 0.32f
                 var nz = 0.80f
-                val nLen = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-4f)
-                nx /= nLen; ny /= nLen; nz /= nLen
+                val nl = sqrt(nx * nx + ny * ny + nz * nz).coerceAtLeast(1e-4f)
+                nx /= nl; ny /= nl; nz /= nl
 
-                var lx = -px * 0.52f
-                var ly = -py * 0.52f
-                var lz = 0.92f
-                val lLen = sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(1e-4f)
-                lx /= lLen; ly /= lLen; lz /= lLen
+                var lx = -px * 0.36f - 0.16f
+                var ly = -py * 0.36f - 0.22f
+                var lz = 1.0f
+                val ll = sqrt(lx * lx + ly * ly + lz * lz).coerceAtLeast(1e-4f)
+                lx /= ll; ly /= ll; lz /= ll
+
+                var l2x = -px * 0.26f + 0.26f
+                var l2y = -py * 0.26f + 0.18f
+                var l2z = 0.92f
+                val l2l = sqrt(l2x * l2x + l2y * l2y + l2z * l2z).coerceAtLeast(1e-4f)
+                l2x /= l2l; l2y /= l2l; l2z /= l2l
 
                 var hx = lx
                 var hy = ly
-                var hz = lz + 1.0f
-                val hLen = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-4f)
-                hx /= hLen; hy /= hLen; hz /= hLen
+                var hz = lz + 1f
+                val hl = sqrt(hx * hx + hy * hy + hz * hz).coerceAtLeast(1e-4f)
+                hx /= hl; hy /= hl; hz /= hl
+
+                var h2x = l2x
+                var h2y = l2y
+                var h2z = l2z + 1f
+                val h2l = sqrt(h2x * h2x + h2y * h2y + h2z * h2z).coerceAtLeast(1e-4f)
+                h2x /= h2l; h2y /= h2l; h2z /= h2l
 
                 val diff = (nx * lx + ny * ly + nz * lz).coerceIn(0f, 1f)
-                val ndh = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
-                val glint = ndh.pow(58f) * 1.25f * smoothstep(0.45f, 0.80f, hC)
-                val spot = exp(-r * 2.45f).coerceIn(0f, 1f)
+                val ndh1 = (nx * hx + ny * hy + nz * hz).coerceIn(0f, 1f)
+                val ndh2 = (nx * h2x + ny * h2y + nz * h2z).coerceIn(0f, 1f)
 
-                val tWall = smoothstep(0.18f, 0.86f, hC) * (0.30f + 0.70f * diff)
-                var cr = 0.14f + (0.56f - 0.14f) * tWall
-                var cg = 0.035f + (0.17f - 0.035f) * tWall
-                var cb = 0.045f + (0.18f - 0.045f) * tWall
+                val ridgeM = smoothstep(0.46f, 0.86f, hC)
+                val specOil = (ndh1.pow(64f) * 0.88f + ndh2.pow(48f) * 0.38f) * ridgeM
+                val specWet = ndh1.pow(16f) * 0.18f + ndh2.pow(12f) * 0.08f
 
-                val spotT = (spot * 1.15f).coerceIn(0f, 1f)
-                cr += (0.98f - cr) * spotT
-                cg += (0.78f - cg) * spotT
-                cb += (0.72f - cb) * spotT
+                val coreDark = smoothstep(0.08f, 0.66f, r)
+                val ao = 0.32f + 0.68f * smoothstep(0.18f, 0.80f, hC)
+                val mottle = fbm3(px * 4.5f + 1.9f, py * 4.5f + 8.1f)
 
-                val glintMask = 0.32f + 0.68f * smoothstep(1.0f, 0.16f, r)
-                cr += glint * glintMask
-                cg += glint * 0.94f * glintMask
-                cb += glint * 0.90f * glintMask
+                val tMid = smoothstep(0.18f, 0.64f, hC)
+                val tCrest = smoothstep(0.62f, 0.96f, hC)
+                var cr = 0.21f + (0.68f - 0.21f) * tMid
+                var cg = 0.035f + (0.20f - 0.035f) * tMid
+                var cb = 0.068f + (0.22f - 0.068f) * tMid
+                cr += (0.88f - cr) * tCrest
+                cg += (0.44f - cg) * tCrest
+                cb += (0.43f - cb) * tCrest
 
-                val aperture = 1f - smoothstep(0.92f, 1.15f, hypot(px * 0.86f, py * 0.98f))
-                val dust = if (hash21(x, y) > 0.993f) 0.24f else 0f
-                val bgR = 0.02f + dust
-                val bgG = 0.025f + dust
-                val bgB = 0.034f + dust
-                pixels[row + x] = packRgb(
-                    bgR + (cr - bgR) * aperture,
-                    bgG + (cg - bgG) * aperture,
-                    bgB + (cb - bgB) * aperture,
-                )
-            }
-        }
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
-        return bmp.asImageBitmap()
-    }
+                cr *= (0.86f + 0.24f * mottle)
+                cg *= (0.80f + 0.24f * mottle)
+                cb *= (0.94f + 0.16f * (1f - mottle))
 
-    private fun generateGastricChamberTexture(w: Int, h: Int): ImageBitmap {
-        val pixels = IntArray(w * h)
-        val invR = 2f / min(w, h).toFloat()
-        for (y in 0 until h) {
-            val dy = (y - h * 0.5f) * invR
-            val row = y * w
-            for (x in 0 until w) {
-                val dx = (x - w * 0.5f) * invR
-                val r = hypot(dx, dy)
-                if (r > 1.02f) {
-                    pixels[row + x] = packRgb(0.024f, 0.030f, 0.042f)
-                    continue
+                val sss = (1f - diff) * 0.22f * coreDark
+                val lit = (0.24f + 0.86f * diff) * ((if (forFluidBg) 0.18f else 0.08f) + 0.94f * coreDark) * ao
+                val specVis = smoothstep(0.14f, 0.56f, r)
+
+                cr = cr * lit + sss * 0.52f + (specOil + specWet) * specVis
+                cg = cg * lit + sss * 0.11f + (specOil * 0.91f + specWet * 0.82f) * specVis
+                cb = cb * lit + sss * 0.15f + (specOil * 0.89f + specWet * 0.78f) * specVis
+
+                if (forFluidBg) {
+                    val bounce = smoothstep(0.18f, 0.68f, uvY) * 0.16f
+                    cr += bounce * 0.85f
+                    cg += bounce * 0.52f
+                    cb += bounce * 0.14f
                 }
-                val fold1 = fbm(dx * 3.4f + 1.4f, dy * 3.4f + 2.7f)
-                val fold2 = fbm(dx * 6.5f + 5.2f, dy * 6.5f - 2.1f)
-                val t = smoothstep(0.20f, 0.80f, fold1 * 0.68f + fold2 * 0.32f)
-                var cr = 0.32f + (0.82f - 0.32f) * t
-                var cg = 0.11f + (0.48f - 0.11f) * t
-                var cb = 0.14f + (0.50f - 0.14f) * t
 
-                val glassSpec = exp(-hypot((dx + 0.36f) * 0.95f, (dy + 0.56f) * 1.15f) * 2.05f)
-                val rimShine = smoothstep(0.76f, 0.95f, r) * smoothstep(0.25f, -0.75f, dy) * 0.45f
-                val sT = (glassSpec * 0.88f + rimShine).coerceIn(0f, 0.90f)
-                cr += (0.96f - cr) * sT
-                cg += (0.93f - cg) * sT
-                cb += (0.91f - cb) * sT
-
-                val rimShade = 1f - smoothstep(0.72f, 1.02f, r) * 0.60f
-                cr *= rimShade; cg *= rimShade; cb *= rimShade
-                val mask = 1f - smoothstep(0.97f, 1.02f, r)
-                pixels[row + x] = packRgb(
-                    0.024f + (cr - 0.024f) * mask,
-                    0.030f + (cg - 0.030f) * mask,
-                    0.042f + (cb - 0.042f) * mask,
-                )
+                pixels[row + x] = packFilmic(cr, cg, cb)
             }
         }
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -2714,112 +2227,49 @@ private object EndoscopyTextureCache {
     }
 }
 
-private fun DrawScope.drawProceduralBackdropFallback(
-    camera: GastricCameraView,
-    textures: EndoscopyTextureBundle?,
-    phaseSec: Float,
-    energy: Float,
-    reverbWet: Float,
-    compact: Boolean,
-) {
-    if (textures == null) {
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFF44181C), ChassisDark),
-            ),
-        )
-        return
-    }
-    when (camera) {
-        GastricCameraView.ENDOSCOPY_SCAN -> {
-            val scale = 1.03f + 0.025f * sin(phaseSec * 1.35f) + energy * 0.04f
-            val dw = (size.width * scale).roundToInt().coerceAtLeast(1)
-            val dh = (size.height * scale).roundToInt().coerceAtLeast(1)
-            val ox = ((size.width - dw) * 0.5f).roundToInt()
-            val oy = ((size.height - dh) * 0.5f).roundToInt()
-            drawImage(
-                image = textures.endoscopyScan,
-                dstOffset = IntOffset(ox, oy),
-                dstSize = IntSize(dw, dh),
-                filterQuality = FilterQuality.Medium,
-            )
-        }
-
-        GastricCameraView.PROBE_VIEW -> {
-            val scale = 1.02f + energy * 0.03f
-            val dw = (size.width * scale).roundToInt().coerceAtLeast(1)
-            val dh = (size.height * scale).roundToInt().coerceAtLeast(1)
-            val ox = ((size.width - dw) * 0.5f).roundToInt()
-            val oy = ((size.height - dh) * 0.5f).roundToInt()
-            drawImage(
-                image = textures.probeCavity,
-                dstOffset = IntOffset(ox, oy),
-                dstSize = IntSize(dw, dh),
-                filterQuality = FilterQuality.Medium,
-            )
-        }
-
-        GastricCameraView.GASTRIC_FLUID -> {
-            val domeCx = size.width * (if (compact) 0.50f else 0.44f)
-            val domeCy = size.height * 0.50f
-            val domeR = size.height * (if (compact) 0.60f else 0.62f)
-            val dia = (domeR * 2f).roundToInt().coerceAtLeast(1)
-            val ox = (domeCx - domeR).roundToInt()
-            val oy = (domeCy - domeR).roundToInt()
-            drawImage(
-                image = textures.gastricChamber,
-                dstOffset = IntOffset(ox, oy),
-                dstSize = IntSize(dia, dia),
-                alpha = (0.94f + reverbWet * 0.06f).coerceIn(0f, 1f),
-                filterQuality = FilterQuality.Medium,
-            )
-        }
-    }
-}
-
 // =============================================================================
-// COMPOSE PREVIEWS (All 3 Views + Tri-View Portrait & Landscape)
+// COMPOSE PREVIEWS (Dual-View: 胃体 & 胃液)
 // =============================================================================
 
-private fun samplePreviewTelemetry(): AudioTelemetrySnapshot {
+private fun sampleDualPreviewTelemetry(): AudioTelemetrySnapshot {
     val n = 64
     val sL = List(n) { i ->
         val t = i.toFloat() / n
-        (sin(t * 2f * PI.toFloat() * 3f) * 0.55f +
-            sin(t * 2f * PI.toFloat() * 11f) * 0.28f +
-            cos(t * 2f * PI.toFloat() * 19f) * 0.16f).coerceIn(-0.95f, 0.95f)
+        (sin(t * 2f * PI.toFloat() * 2f) * 0.62f +
+            sin(t * 2f * PI.toFloat() * 9f) * 0.28f +
+            cos(t * 2f * PI.toFloat() * 18f) * 0.18f).coerceIn(-0.95f, 0.95f)
     }
     val sR = List(n) { i ->
         val t = i.toFloat() / n
-        (sin(t * 2f * PI.toFloat() * 3f + 0.5f) * 0.52f +
-            cos(t * 2f * PI.toFloat() * 9f) * 0.30f).coerceIn(-0.95f, 0.95f)
+        (sin(t * 2f * PI.toFloat() * 2f + 0.4f) * 0.56f +
+            cos(t * 2f * PI.toFloat() * 11f) * 0.30f).coerceIn(-0.95f, 0.95f)
     }
     return AudioTelemetrySnapshot(
-        peakL = 0.72f,
-        peakR = 0.65f,
-        rmsL = 0.44f,
-        rmsR = 0.39f,
-        peakHoldL = 0.78f,
-        peakHoldR = 0.71f,
-        activeVoices = 4,
-        stereoCorrelation = 0.62f,
+        peakL = 0.76f,
+        peakR = 0.68f,
+        rmsL = 0.48f,
+        rmsR = 0.42f,
+        peakHoldL = 0.82f,
+        peakHoldR = 0.74f,
+        activeVoices = 5,
+        stereoCorrelation = 0.64f,
         scopeL = sL,
         scopeR = sR,
     )
 }
 
-@Preview(name = "Tri-View Portrait", widthDp = 390, heightDp = 280, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "View 1 - 胃体 (Portrait)", widthDp = 390, heightDp = 255, showBackground = true, backgroundColor = 0xFF0B0D10)
 @Composable
-private fun PreviewGastricTriViewPortrait() {
+private fun PreviewStomachChamberPortrait() {
     DissolveTheme(oledPureBlack = false) {
         GastricEndoscopyVisualizer(
-            telemetry = samplePreviewTelemetry(),
-            reverbWet = 0.55f,
-            reverbTimeSec = 1.6f,
+            telemetry = sampleDualPreviewTelemetry(),
+            reverbWet = 0.58f,
+            reverbTimeSec = 1.8f,
             stereoWidth = 0.85f,
             isPlaying = true,
             reducedMotion = false,
-            viewMode = EndoscopyVisualizerMode.TRI_VIEW,
+            viewMode = EndoscopyVisualizerMode.STOMACH_CHAMBER,
             onSelectViewMode = {},
             isLandscape = false,
             modifier = Modifier.padding(8.dp),
@@ -2827,77 +2277,39 @@ private fun PreviewGastricTriViewPortrait() {
     }
 }
 
-@Preview(name = "Tri-View Landscape", widthDp = 520, heightDp = 165, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "View 2 - 胃液 (Portrait)", widthDp = 390, heightDp = 255, showBackground = true, backgroundColor = 0xFF0B0D10)
 @Composable
-private fun PreviewGastricTriViewLandscape() {
+private fun PreviewGastricFluidPortrait() {
     DissolveTheme(oledPureBlack = false) {
         GastricEndoscopyVisualizer(
-            telemetry = samplePreviewTelemetry(),
-            reverbWet = 0.55f,
-            reverbTimeSec = 1.6f,
-            stereoWidth = 0.85f,
-            isPlaying = true,
-            reducedMotion = false,
-            viewMode = EndoscopyVisualizerMode.TRI_VIEW,
-            onSelectViewMode = {},
-            isLandscape = true,
-            modifier = Modifier.padding(8.dp),
-        )
-    }
-}
-
-@Preview(name = "View 01 - Medical Endoscopy Scan", widthDp = 390, heightDp = 235, showBackground = true, backgroundColor = 0xFF0B0D10)
-@Composable
-private fun PreviewGastricView01() {
-    DissolveTheme(oledPureBlack = false) {
-        GastricEndoscopyVisualizer(
-            telemetry = samplePreviewTelemetry(),
-            reverbWet = 0.55f,
-            reverbTimeSec = 1.6f,
-            stereoWidth = 0.85f,
-            isPlaying = true,
-            reducedMotion = false,
-            viewMode = EndoscopyVisualizerMode.ENDOSCOPY_SCAN,
-            onSelectViewMode = {},
-            isLandscape = false,
-            modifier = Modifier.padding(8.dp),
-        )
-    }
-}
-
-@Preview(name = "View 02 - Probe View & Scan", widthDp = 390, heightDp = 235, showBackground = true, backgroundColor = 0xFF0B0D10)
-@Composable
-private fun PreviewGastricView02() {
-    DissolveTheme(oledPureBlack = false) {
-        GastricEndoscopyVisualizer(
-            telemetry = samplePreviewTelemetry(),
-            reverbWet = 0.55f,
-            reverbTimeSec = 1.6f,
-            stereoWidth = 0.85f,
-            isPlaying = true,
-            reducedMotion = false,
-            viewMode = EndoscopyVisualizerMode.PROBE_VIEW,
-            onSelectViewMode = {},
-            isLandscape = false,
-            modifier = Modifier.padding(8.dp),
-        )
-    }
-}
-
-@Preview(name = "View 03 - Gastric Fluid & Motion", widthDp = 390, heightDp = 235, showBackground = true, backgroundColor = 0xFF0B0D10)
-@Composable
-private fun PreviewGastricView03() {
-    DissolveTheme(oledPureBlack = false) {
-        GastricEndoscopyVisualizer(
-            telemetry = samplePreviewTelemetry(),
-            reverbWet = 0.55f,
-            reverbTimeSec = 1.6f,
+            telemetry = sampleDualPreviewTelemetry(),
+            reverbWet = 0.58f,
+            reverbTimeSec = 1.8f,
             stereoWidth = 0.85f,
             isPlaying = true,
             reducedMotion = false,
             viewMode = EndoscopyVisualizerMode.GASTRIC_FLUID,
             onSelectViewMode = {},
             isLandscape = false,
+            modifier = Modifier.padding(8.dp),
+        )
+    }
+}
+
+@Preview(name = "View 1 - 胃体 (Landscape)", widthDp = 480, heightDp = 190, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Composable
+private fun PreviewStomachChamberLandscape() {
+    DissolveTheme(oledPureBlack = false) {
+        GastricEndoscopyVisualizer(
+            telemetry = sampleDualPreviewTelemetry(),
+            reverbWet = 0.58f,
+            reverbTimeSec = 1.8f,
+            stereoWidth = 0.85f,
+            isPlaying = true,
+            reducedMotion = false,
+            viewMode = EndoscopyVisualizerMode.STOMACH_CHAMBER,
+            onSelectViewMode = {},
+            isLandscape = true,
             modifier = Modifier.padding(8.dp),
         )
     }

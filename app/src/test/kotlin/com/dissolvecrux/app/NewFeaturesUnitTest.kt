@@ -221,11 +221,14 @@ class NewFeaturesUnitTest {
     fun nativePitchAndEndoscopyMode_preferencesRoundTripAndDefaults() {
         val defaults = UserPreferencesSnapshot()
         assertFalse(defaults.nativePitchEnabled)
-        assertEquals(EndoscopyVisualizerMode.TRI_VIEW.code, defaults.endoscopyViewModeCode)
-        assertEquals(EndoscopyVisualizerMode.TRI_VIEW, EndoscopyVisualizerMode.fromCode(null))
-        assertEquals(EndoscopyVisualizerMode.TRI_VIEW, EndoscopyVisualizerMode.fromCode("unknown"))
-        assertEquals(EndoscopyVisualizerMode.ENDOSCOPY_SCAN, EndoscopyVisualizerMode.fromCode("endoscopy_scan"))
-        assertEquals(EndoscopyVisualizerMode.PROBE_VIEW, EndoscopyVisualizerMode.fromCode("probe_view"))
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER.code, defaults.endoscopyViewModeCode)
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode(null))
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("unknown"))
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("stomach_chamber"))
+        // Backwards compatibility: legacy 3-view codes map gracefully to STOMACH_CHAMBER
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("tri_view"))
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("endoscopy_scan"))
+        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("probe_view"))
         assertEquals(EndoscopyVisualizerMode.GASTRIC_FLUID, EndoscopyVisualizerMode.fromCode("gastric_fluid"))
 
         val custom = defaults.copy(
@@ -246,18 +249,31 @@ class NewFeaturesUnitTest {
 
         val lowBands = FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)
         val highBands = FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)
-        AudioSpectrumAnalyzer.extractBands(
-            AudioTelemetrySnapshot(rmsL = 0.55f, rmsR = 0.55f, scopeL = lowWave, scopeR = lowWave),
-            lowBands,
-        )
-        AudioSpectrumAnalyzer.extractBands(
-            AudioTelemetrySnapshot(rmsL = 0.55f, rmsR = 0.55f, scopeL = highWave, scopeR = highWave),
-            highBands,
-        )
+        val lowSnap = AudioTelemetrySnapshot(rmsL = 0.55f, rmsR = 0.55f, scopeL = lowWave, scopeR = lowWave)
+        val highSnap = AudioTelemetrySnapshot(rmsL = 0.55f, rmsR = 0.55f, scopeL = highWave, scopeR = highWave)
+        AudioSpectrumAnalyzer.extractBands(lowSnap, lowBands)
+        AudioSpectrumAnalyzer.extractBands(highSnap, highBands)
 
         assertTrue(lowBands.all { it in 0f..1f })
         assertTrue(highBands.all { it in 0f..1f })
         assertTrue("Expected low bin to dominate low-freq signal", lowBands[1] > lowBands[14] + 0.2f)
         assertTrue("Expected high bin to dominate high-freq signal", highBands[14] > highBands[1] + 0.2f)
+
+        val scratch = FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)
+        val lowEnergies = AudioSpectrumAnalyzer.computeBandEnergies(lowSnap, scratch)
+        val highEnergies = AudioSpectrumAnalyzer.computeBandEnergies(highSnap, scratch)
+        assertTrue("Expected lowBass > highBubble on bass sine", lowEnergies.lowBass > lowEnergies.highBubble + 0.15f)
+        assertTrue("Expected highBubble > lowBass on high sine", highEnergies.highBubble > highEnergies.lowBass + 0.15f)
+
+        val rightBiased = AudioSpectrumAnalyzer.computeBandEnergies(
+            AudioTelemetrySnapshot(rmsL = 0.12f, rmsR = 0.72f, scopeL = lowWave, scopeR = lowWave),
+            scratch,
+        )
+        val leftBiased = AudioSpectrumAnalyzer.computeBandEnergies(
+            AudioTelemetrySnapshot(rmsL = 0.72f, rmsR = 0.12f, scopeL = lowWave, scopeR = lowWave),
+            scratch,
+        )
+        assertTrue("Expected positive stereoTilt when right dominates", rightBiased.stereoTilt > 0.2f)
+        assertTrue("Expected negative stereoTilt when left dominates", leftBiased.stereoTilt < -0.2f)
     }
 }

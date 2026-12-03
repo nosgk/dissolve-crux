@@ -61,7 +61,7 @@ fun SpatialDspRack(
     isPlaying: Boolean,
     reducedMotion: Boolean,
     isLandscape: Boolean,
-    endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.TRI_VIEW,
+    endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.STOMACH_CHAMBER,
     onSelectEndoscopyViewMode: (EndoscopyVisualizerMode) -> Unit = {},
     onSelectFilter: (String) -> Unit,
     onUpdateFilter: (FilterNodeState) -> Unit,

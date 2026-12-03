@@ -499,14 +499,20 @@
     <string name="settings_native_pitch_off_status">已关闭 · 按各音源音调参数正常变调</string>
     <string name="badge_native_pitch_active">原生音调</string>
 
-    <!-- Biological Gastric Endoscopy 3-View Visualizer -->
-    <string name="endo_monitor_title">生物胃内窥监控</string>
-    <string name="endo_view_tri">三视图</string>
-    <string name="endo_view_scan">01 胃镜诊断</string>
-    <string name="endo_view_probe">02 微创探针</string>
-    <string name="endo_view_fluid">03 胃液蠕动</string>
-    <string name="endo_view_scan_short">01 胃镜</string>
-    <string name="endo_view_probe_short">02 探针</string>
-    <string name="endo_view_fluid_short">03 胃液</string>
-    <string name="endo_tap_hint">点击视图可单屏放大 / 切换三视图</string>
+    <!-- Biological Gastric Endoscopy Dual-View Engine (Vore Organic Realism) -->
+    <string name="endo_monitor_title">生物胃内窥</string>
+    <string name="endo_view_chamber">胃体</string>
+    <string name="endo_view_fluid">胃液</string>
+    <string name="endo_osd_chamber_tag">内窥-01 · 胃体</string>
+    <string name="endo_osd_clench_fmt">绞紧 %1$d%% · %2$d mmHg</string>
+    <string name="endo_stage_warm_embrace">温热包裹</string>
+    <string name="endo_stage_gastric_clasp">入胃紧裹</string>
+    <string name="endo_stage_active_churn">剧烈蠕动</string>
+    <string name="endo_stage_deep_crush">深度绞压</string>
+    <string name="endo_osd_acid_act_fmt">酸液活跃 %1$d%%</string>
+    <string name="endo_osd_submersion_fmt">浸没深度 %1$d%%</string>
+    <string name="endo_fluid_stage_soak">温热浸润</string>
+    <string name="endo_fluid_stage_surge">酸液翻涌</string>
+    <string name="endo_fluid_stage_boil">粘稠沸腾</string>
+    <string name="endo_fluid_stage_dissolve">深度溶解</string>
 </resources>

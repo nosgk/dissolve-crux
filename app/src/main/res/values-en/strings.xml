@@ -499,14 +499,20 @@
     <string name="settings_native_pitch_off_status">Off · Source pitch &amp; speed controls apply normally</string>
     <string name="badge_native_pitch_active">Native Pitch</string>
 
-    <!-- Biological Gastric Endoscopy 3-View Visualizer -->
-    <string name="endo_monitor_title">Bio-Gastric Endoscopy</string>
-    <string name="endo_view_tri">Tri-View</string>
-    <string name="endo_view_scan">01 Endoscopy</string>
-    <string name="endo_view_probe">02 Probe Scan</string>
-    <string name="endo_view_fluid">03 Gastric Fluid</string>
-    <string name="endo_view_scan_short">01 Scan</string>
-    <string name="endo_view_probe_short">02 Probe</string>
-    <string name="endo_view_fluid_short">03 Fluid</string>
-    <string name="endo_tap_hint">Tap viewport to focus / toggle Tri-View</string>
+    <!-- Biological Gastric Endoscopy Dual-View Engine (Vore Organic Realism) -->
+    <string name="endo_monitor_title">Bio-Gastroscopy</string>
+    <string name="endo_view_chamber">Chamber</string>
+    <string name="endo_view_fluid">Gastric Acid</string>
+    <string name="endo_osd_chamber_tag">ENDO-01 · CHAMBER</string>
+    <string name="endo_osd_clench_fmt">CLENCH %1$d%% · %2$d mmHg</string>
+    <string name="endo_stage_warm_embrace">WARM EMBRACE</string>
+    <string name="endo_stage_gastric_clasp">GASTRIC CLASP</string>
+    <string name="endo_stage_active_churn">ACTIVE CHURN</string>
+    <string name="endo_stage_deep_crush">DEEP CRUSH</string>
+    <string name="endo_osd_acid_act_fmt">ACID ACT %1$d%%</string>
+    <string name="endo_osd_submersion_fmt">SUBMERSION %1$d%%</string>
+    <string name="endo_fluid_stage_soak">WARM SOAK</string>
+    <string name="endo_fluid_stage_surge">ACID SURGE</string>
+    <string name="endo_fluid_stage_boil">VISCOUS BOIL</string>
+    <string name="endo_fluid_stage_dissolve">DEEP DISSOLVE</string>
 </resources>

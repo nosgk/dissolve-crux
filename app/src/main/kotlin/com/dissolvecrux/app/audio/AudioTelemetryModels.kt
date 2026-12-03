@@ -182,4 +182,74 @@ object AudioSpectrumAnalyzer {
             outBands[b] = shaped.coerceIn(0f, 1f)
         }
     }
+
+    /**
+     * Extracts 3 physiological band energies shared across the Dual-View Gastric Endoscopy engine:
+     * - lowBass (bins 0..3): drives low-frequency heartbeat tremor, clench compression & heavy slosh
+     * - midPeristalsis (bins 4..10): drives asymmetric wall peristalsis waves & thick fluid rolling
+     * - highBubble (bins 11..17): drives mucosal local spasms & viscous acid bubble eruption rate
+     */
+    fun computeBandEnergies(
+        telemetry: AudioTelemetrySnapshot,
+        scratchBands: FloatArray = FloatArray(BAND_COUNT),
+    ): AudioBandEnergies {
+        extractBands(telemetry, scratchBands)
+        val count = minOf(scratchBands.size, BAND_COUNT)
+        if (count < BAND_COUNT) return AudioBandEnergies.Silent
+
+        var lowSum = 0f
+        var lowMax = 0f
+        for (i in 0..3) {
+            val v = scratchBands[i]
+            lowSum += v
+            if (v > lowMax) lowMax = v
+        }
+        var midSum = 0f
+        var midMax = 0f
+        for (i in 4..10) {
+            val v = scratchBands[i]
+            midSum += v
+            if (v > midMax) midMax = v
+        }
+        var highSum = 0f
+        var highMax = 0f
+        for (i in 11..17) {
+            val v = scratchBands[i]
+            highSum += v
+            if (v > highMax) highMax = v
+        }
+
+        val rmsAvg = ((telemetry.rmsL + telemetry.rmsR) * 0.5f).coerceIn(0f, 1.2f)
+        val peakMax = maxOf(telemetry.peakL, telemetry.peakR).coerceIn(0f, 1.2f)
+        val lowBand = (lowSum / 4f) * 0.50f + lowMax * 0.50f
+        val midBand = (midSum / 7f) * 0.50f + midMax * 0.50f
+        val highBand = (highSum / 7f) * 0.45f + highMax * 0.55f
+
+        val lowBass = (lowBand * 0.86f + rmsAvg * 0.16f + peakMax * 0.06f).coerceIn(0f, 1f)
+        val midPeristalsis = (midBand * 0.88f + rmsAvg * 0.14f).coerceIn(0f, 1f)
+        val highBubble = (highBand * 0.88f + rmsAvg * 0.10f + peakMax * 0.08f).coerceIn(0f, 1f)
+        val stereoTilt = ((telemetry.peakR - telemetry.peakL) * 0.55f + (telemetry.rmsR - telemetry.rmsL) * 0.65f)
+            .coerceIn(-1f, 1f)
+
+        return AudioBandEnergies(
+            lowBass = lowBass,
+            midPeristalsis = midPeristalsis,
+            highBubble = highBubble,
+            overallEnergy = (rmsAvg * 0.6f + peakMax * 0.4f).coerceIn(0f, 1f),
+            stereoTilt = stereoTilt,
+        )
+    }
+}
+
+@Immutable
+data class AudioBandEnergies(
+    val lowBass: Float = 0f,
+    val midPeristalsis: Float = 0f,
+    val highBubble: Float = 0f,
+    val overallEnergy: Float = 0f,
+    val stereoTilt: Float = 0f,
+) {
+    companion object {
+        val Silent = AudioBandEnergies()
+    }
 }

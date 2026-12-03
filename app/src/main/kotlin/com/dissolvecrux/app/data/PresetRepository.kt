@@ -45,14 +45,15 @@ enum class StudioOrientationMode(val code: String) {
 }
 
 enum class EndoscopyVisualizerMode(val code: String) {
-    TRI_VIEW("tri_view"),
-    ENDOSCOPY_SCAN("endoscopy_scan"),
-    PROBE_VIEW("probe_view"),
+    STOMACH_CHAMBER("stomach_chamber"),
     GASTRIC_FLUID("gastric_fluid");
 
     companion object {
-        fun fromCode(code: String?): EndoscopyVisualizerMode =
-            entries.firstOrNull { it.code == code } ?: TRI_VIEW
+        fun fromCode(code: String?): EndoscopyVisualizerMode = when (code) {
+            "gastric_fluid" -> GASTRIC_FLUID
+            "stomach_chamber", "endoscopy_scan", "probe_view", "tri_view" -> STOMACH_CHAMBER
+            else -> STOMACH_CHAMBER
+        }
     }
 }
 
@@ -73,7 +74,7 @@ data class UserPreferencesSnapshot(
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
     val randomAlgorithmCode: String = RandomAlgorithmMode.REDUCE_REPEAT.code,
     val nativePitchEnabled: Boolean = false,
-    val endoscopyViewModeCode: String = EndoscopyVisualizerMode.TRI_VIEW.code,
+    val endoscopyViewModeCode: String = EndoscopyVisualizerMode.STOMACH_CHAMBER.code,
 )
 
 @Serializable
@@ -221,7 +222,7 @@ class PresetRepository(private val context: Context) {
             randomizerConfig = randomizerConfig,
             randomAlgorithmCode = prefs[Keys.RANDOM_ALGORITHM_CODE] ?: RandomAlgorithmMode.REDUCE_REPEAT.code,
             nativePitchEnabled = prefs[Keys.NATIVE_PITCH_ENABLED] ?: false,
-            endoscopyViewModeCode = prefs[Keys.ENDOSCOPY_VIEW_MODE] ?: EndoscopyVisualizerMode.TRI_VIEW.code,
+            endoscopyViewModeCode = prefs[Keys.ENDOSCOPY_VIEW_MODE] ?: EndoscopyVisualizerMode.STOMACH_CHAMBER.code,
         )
     }
 
