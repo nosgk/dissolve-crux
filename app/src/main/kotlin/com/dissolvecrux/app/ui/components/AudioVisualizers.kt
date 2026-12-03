@@ -80,6 +80,7 @@ fun StereoLevelMeterCard(
     onSetTrimDb: (Float) -> Unit,
     onResetTrimDb: () -> Unit,
     modifier: Modifier = Modifier,
+    meterHeight: Dp = 62.dp,
 ) {
     val palette = StudioTheme.colors
     var showDbDialog by remember { mutableStateOf(false) }
@@ -173,7 +174,7 @@ fun StereoLevelMeterCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp)
+                .height(meterHeight)
                 .clip(RoundedCornerShape(8.dp))
                 .background(palette.bgCanvas)
                 .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(8.dp))

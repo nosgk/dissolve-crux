@@ -215,6 +215,23 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetRandomAlgorithm(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetNativePitch(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jboolean enabled) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    const bool nativePitch = (enabled == JNI_TRUE);
+    auto& driver = ensureDriverLocked();
+    driver.engine().setNativePitch(nativePitch);
+    for (auto& pair : gIntervalNodes) {
+        if (pair.second) pair.second->setNativePitch(nativePitch);
+    }
+    for (auto& pair : gLoopingNodes) {
+        if (pair.second) pair.second->setNativePitch(nativePitch);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeBeginSceneUpdate(
         JNIEnv* /* env */,
         jobject /* thiz */) {
@@ -285,6 +302,7 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
         node = std::make_shared<dissolve::dsp::IntervalSourceNode>(nodeId, setId, std::move(clips));
     }
     node->setRandomMode(engine.randomMode());
+    node->setNativePitch(engine.nativePitch());
     node->setParameters(
             volume, intervalMinSec, intervalMaxSec,
             pitchMin, pitchMax, panMin, panMax,
@@ -338,6 +356,7 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
         node = std::make_shared<dissolve::dsp::LoopingSourceNode>(nodeId, setId, std::move(clips));
     }
     node->setRandomMode(engine.randomMode());
+    node->setNativePitch(engine.nativePitch());
     node->setParameters(
             volume, pitch, intervalMinSec, intervalMaxSec,
             pitchMin, pitchMax, panMin, panMax,

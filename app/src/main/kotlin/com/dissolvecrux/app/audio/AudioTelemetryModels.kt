@@ -1,7 +1,12 @@
 package com.dissolvecrux.app.audio
 
 import androidx.compose.runtime.Immutable
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.log10
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Immutable UI-safe snapshot of real-time stereo audio telemetry and scrolling bar-meter history.
@@ -114,5 +119,67 @@ class AudioTelemetryTracker {
             meterBarsL = barsL.toList(),
             meterBarsR = barsR.toList(),
         )
+    }
+}
+
+/**
+ * Lightweight zero-allocation Hann-windowed DFT spectrum band extractor
+ * operating on the native engine's 64-point real-time stereo oscilloscope snapshot.
+ */
+object AudioSpectrumAnalyzer {
+    const val BAND_COUNT: Int = 18
+    private const val N: Int = NativeAudioBridge.SCOPE_POINT_COUNT
+
+    private val hannWindow = FloatArray(N) { i ->
+        (0.5 * (1.0 - cos(2.0 * PI * i / (N - 1)))).toFloat()
+    }
+
+    // Logarithmically spaced bin centers across Nyquist range [1..31]
+    private val bandBins = intArrayOf(
+        1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 14, 16, 18, 20, 23, 25, 28, 30,
+    )
+
+    private val cosTable = Array(BAND_COUNT) { b ->
+        val k = bandBins[b]
+        FloatArray(N) { n -> cos(2.0 * PI * k * n / N).toFloat() * hannWindow[n] }
+    }
+
+    private val sinTable = Array(BAND_COUNT) { b ->
+        val k = bandBins[b]
+        FloatArray(N) { n -> sin(2.0 * PI * k * n / N).toFloat() * hannWindow[n] }
+    }
+
+    fun extractBands(
+        telemetry: AudioTelemetrySnapshot,
+        outBands: FloatArray,
+    ) {
+        val count = minOf(outBands.size, BAND_COUNT)
+        val scopeL = telemetry.scopeL
+        val scopeR = telemetry.scopeR
+        val samples = minOf(scopeL.size, scopeR.size, N)
+        val energy = ((telemetry.rmsL + telemetry.rmsR) * 0.5f).coerceIn(0f, 1.2f)
+
+        if (samples < 8) {
+            for (b in 0 until count) outBands[b] = 0f
+            return
+        }
+
+        val scale = 2.6f / samples.toFloat()
+        for (b in 0 until count) {
+            val cosRow = cosTable[b]
+            val sinRow = sinTable[b]
+            var re = 0f
+            var im = 0f
+            for (n in 0 until samples) {
+                val mono = (scopeL[n] + scopeR[n]) * 0.5f
+                re += mono * cosRow[n]
+                im -= mono * sinRow[n]
+            }
+            val mag = hypot(re, im) * scale
+            // Gentle perceptual tilt & compression so low rumbles and high water droplets both read vividly
+            val tilt = 1f + (b.toFloat() / BAND_COUNT) * 0.85f
+            val shaped = sqrt((mag * tilt * 2.4f + energy * 0.18f).coerceAtLeast(0f))
+            outBands[b] = shaped.coerceIn(0f, 1f)
+        }
     }
 }

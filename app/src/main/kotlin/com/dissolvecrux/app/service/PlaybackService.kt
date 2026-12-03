@@ -29,6 +29,7 @@ import com.dissolvecrux.app.audio.SceneMixCalculator
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.BundledSoundPackRepository
+import com.dissolvecrux.app.data.EndoscopyVisualizerMode
 import com.dissolvecrux.app.data.PresetRepository
 import com.dissolvecrux.app.data.PresetShareCodec
 import com.dissolvecrux.app.data.RandomAlgorithmMode
@@ -84,6 +85,8 @@ data class PlaybackServiceState(
     val libraryRevision: Int = 0,
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
     val randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+    val nativePitchEnabled: Boolean = false,
+    val endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.TRI_VIEW,
     val decodeCacheStats: DecodeCacheStats = DecodeCacheStats(),
     val precacheProgress: Pair<Int, Int>? = null,
 )
@@ -278,11 +281,13 @@ class PlaybackService : MediaSessionService() {
             val appLang = AppLanguage.fromCode(prefs.languageCode)
             val orientMode = StudioOrientationMode.fromCode(prefs.orientationModeCode)
             val randomAlgo = RandomAlgorithmMode.fromCode(prefs.randomAlgorithmCode)
+            val endoMode = EndoscopyVisualizerMode.fromCode(prefs.endoscopyViewModeCode)
             effectiveSoundPack = SoundLibraryMerger.merge(bundledSoundPack, prefs.userLibrary)
             val localizedBuiltIns = buildLocalizedBuiltIns(appLang)
             val allPresets = localizedBuiltIns + prefs.userPresets
             engineController.setChannelTrimDb(prefs.leftTrimDb, prefs.rightTrimDb)
             engineController.setRandomAlgorithm(randomAlgo)
+            engineController.setNativePitchEnabled(prefs.nativePitchEnabled)
             if (userModifiedSceneBeforeRestore) {
                 val cur = _runtimeState.value
                 val curActiveId = cur.presets.getOrNull(cur.activePresetIndex)?.id
@@ -305,6 +310,8 @@ class PlaybackService : MediaSessionService() {
                     libraryRevision = cur.libraryRevision + 1,
                     randomizerConfig = prefs.randomizerConfig,
                     randomAlgorithm = randomAlgo,
+                    nativePitchEnabled = prefs.nativePitchEnabled,
+                    endoscopyViewMode = endoMode,
                 )
                 syncMediaSessionMetadata()
                 if (sceneSyncJob == null) {
@@ -336,6 +343,8 @@ class PlaybackService : MediaSessionService() {
                 libraryRevision = _runtimeState.value.libraryRevision + 1,
                 randomizerConfig = prefs.randomizerConfig,
                 randomAlgorithm = randomAlgo,
+                nativePitchEnabled = prefs.nativePitchEnabled,
+                endoscopyViewMode = endoMode,
             )
             syncMediaSessionMetadata()
             scheduleSceneSync()
@@ -910,6 +919,21 @@ class PlaybackService : MediaSessionService() {
         engineController.setRandomAlgorithm(mode)
         serviceScope.launch {
             presetRepository.setRandomAlgorithm(mode)
+        }
+    }
+
+    fun setNativePitchEnabled(enabled: Boolean) {
+        _runtimeState.value = _runtimeState.value.copy(nativePitchEnabled = enabled)
+        engineController.setNativePitchEnabled(enabled)
+        serviceScope.launch {
+            presetRepository.setNativePitchEnabled(enabled)
+        }
+    }
+
+    fun setEndoscopyViewMode(mode: EndoscopyVisualizerMode) {
+        _runtimeState.value = _runtimeState.value.copy(endoscopyViewMode = mode)
+        serviceScope.launch {
+            presetRepository.setEndoscopyViewMode(mode)
         }
     }
 

@@ -704,6 +704,87 @@ void testMaterialOverlayIntervalAndLooping() {
                 minBurst, maxBurst, overlaidCount);
 }
 
+int countPositiveZeroCrossings(const std::vector<float>& buf, int startIdx, int endIdx) {
+    int crossings = 0;
+    const int lo = std::max(1, startIdx);
+    const int hi = std::min(static_cast<int>(buf.size()), endIdx);
+    for (int i = lo; i < hi; ++i) {
+        if (buf[static_cast<size_t>(i - 1)] <= 0.0f && buf[static_cast<size_t>(i)] > 0.0f) {
+            ++crossings;
+        }
+    }
+    return crossings;
+}
+
+void testNativePitchBypassFakePitchShift() {
+    constexpr float kSr = 48000.0f;
+    // 480 Hz exact periodic sine at 48 kHz (100 samples/cycle, 480 cycles in 1.0s)
+    auto clip = makeSineClip("native_tone", 48000, 1, 48000, 480.0f, 0.7f, 480);
+
+    // 1. IntervalSourceNode: with nativePitch=true, pitch=1.8 & pitchMin/Max=[1.5, 2.0] still plays strictly at 1.0x (480 Hz)
+    IntervalSourceNode iNode("i_np", "Gurgles", {clip}, 9001);
+    iNode.setNativePitch(true);
+    iNode.setParameters(1.0f, 5.0f, 8.0f, 1.5f, 2.0f, 0.0f, 0.0f, true, false, 1.8f, false, 2, 3);
+    iNode.prepare(kSr);
+    iNode.triggerNowForTest();
+    std::vector<float> iOutL(24000, 0.0f), iOutR(24000, 0.0f);  // 0.5s => expect ~240 cycles at 480 Hz
+    iNode.render(iOutL.data(), iOutR.data(), 24000);
+    assert(std::abs(iNode.lastEffectivePitchRate() - 1.0f) < 1e-5f);
+    const int iNativeCrossings = countPositiveZeroCrossings(iOutL, 2000, 22000);  // 20000 frames = 200 cycles @ 480 Hz
+    assert(std::abs(iNativeCrossings - 200) <= 3);
+
+    // Turning nativePitch OFF restores configured high pitch rate (>= 2.7x => >= 500 cycles in 20000 frames)
+    iNode.setNativePitch(false);
+    iNode.triggerNowForTest();
+    std::fill(iOutL.begin(), iOutL.end(), 0.0f);
+    std::fill(iOutR.begin(), iOutR.end(), 0.0f);
+    iNode.render(iOutL.data(), iOutR.data(), 12000);
+    assert(iNode.lastEffectivePitchRate() >= 2.5f);
+
+    // 2. LoopingSourceNode: pitch=2.0, pitchMin=1.5, pitchMax=1.5 with nativePitch=true plays strictly at 480 Hz
+    LoopingSourceNode lNode("l_np", "Rumble", {clip}, 9002);
+    lNode.setNativePitch(true);
+    lNode.setParameters(1.0f, 2.0f, 4.0f, 6.0f, 1.5f, 1.5f, 0.0f, 0.0f, true, false, false, 2, 3);
+    lNode.prepare(kSr);
+
+    std::vector<float> lOutL(24000, 0.0f), lOutR(24000, 0.0f);
+    lNode.render(lOutL.data(), lOutR.data(), 24000);
+    const int lNativeCrossings = countPositiveZeroCrossings(lOutL, 2000, 22000);
+    assert(std::abs(lNativeCrossings - 200) <= 3);
+
+    // Changing pitch knobs while nativePitch=true ("假变调") keeps output strictly at 480 Hz!
+    lNode.setParameters(1.0f, 0.5f, 4.0f, 6.0f, 0.6f, 0.6f, 0.0f, 0.0f, true, false, false, 2, 3);
+    std::fill(lOutL.begin(), lOutL.end(), 0.0f);
+    std::fill(lOutR.begin(), lOutR.end(), 0.0f);
+    lNode.render(lOutL.data(), lOutR.data(), 24000);
+    const int lFakeShiftCrossings = countPositiveZeroCrossings(lOutL, 2000, 22000);
+    assert(std::abs(lFakeShiftCrossings - 200) <= 3);
+
+    // Turning nativePitch OFF glides to configured 0.5 * 0.6 = 0.30x => ~60 cycles in 20000 frames after settling
+    lNode.setNativePitch(false);
+    std::vector<float> settleL(48000, 0.0f), settleR(48000, 0.0f);
+    lNode.render(settleL.data(), settleR.data(), 48000);
+    std::fill(lOutL.begin(), lOutL.end(), 0.0f);
+    std::fill(lOutR.begin(), lOutR.end(), 0.0f);
+    lNode.render(lOutL.data(), lOutR.data(), 24000);
+    const int lRealShiftCrossings = countPositiveZeroCrossings(lOutL, 2000, 22000);
+    assert(lRealShiftCrossings >= 52 && lRealShiftCrossings <= 70);
+
+    // 3. AudioMixerEngine propagates nativePitch across commitScene()
+    AudioMixerEngine engine(kSr);
+    engine.registerClip(clip);
+    engine.setNativePitch(true);
+    auto sc = std::make_shared<SoundscapeNode>("sc_np", "NativePitchTest");
+    auto loopChild = std::make_shared<LoopingSourceNode>("l_eng", "Rumble", engine.resolveClips({"native_tone"}), 77);
+    loopChild->setParameters(1.0f, 2.0f, 4.0f, 6.0f, 1.5f, 1.5f, 0.0f, 0.0f, true, false, false, 2, 3);
+    sc->loopingSources_.push_back(loopChild);
+    engine.commitScene({sc});
+    assert(loopChild->nativePitch());
+
+    std::printf("[PASS] testNativePitchBypassFakePitchShift (iNative=%d, lNative=%d, lFake=%d, lReal=%d)\n",
+                iNativeCrossings, lNativeCrossings, lFakeShiftCrossings, lRealShiftCrossings);
+}
+
 }  // namespace
 
 int main() {
@@ -721,6 +802,7 @@ int main() {
     testUnifiedLoopingSourceAndUnboundedTrim();
     testTrueRandomAndAntiRepeatModes();
     testMaterialOverlayIntervalAndLooping();
+    testNativePitchBypassFakePitchShift();
     std::printf("ALL C++ DSP & SCHEDULER TESTS PASSED.\n");
     return 0;
 }

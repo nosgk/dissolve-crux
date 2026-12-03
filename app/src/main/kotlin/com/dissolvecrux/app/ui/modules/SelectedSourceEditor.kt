@@ -84,6 +84,7 @@ fun SelectedSourceEditor(
     effectivelyMuted: Boolean,
     envelopeRevision: Int,
     isLandscape: Boolean,
+    nativePitchEnabled: Boolean = false,
     onUpdateTrack: (SourceTrackState) -> Unit,
     onTogglePlaybackMode: (SourceTrackState) -> Unit,
     onUpdateLayerVolume: (Float) -> Unit,
@@ -110,14 +111,38 @@ fun SelectedSourceEditor(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = tr(R.string.source_editor_header),
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = palette.goldPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.weight(1f, fill = false),
+            ) {
+                Text(
+                    text = tr(R.string.source_editor_header),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.goldPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (nativePitchEnabled) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(palette.cyanSpatial.copy(alpha = 0.16f))
+                            .border(0.75.dp, palette.cyanSpatial.copy(alpha = 0.65f), RoundedCornerShape(5.dp))
+                            .padding(horizontal = 5.dp, vertical = 1.dp),
+                    ) {
+                        Text(
+                            text = tr(R.string.badge_native_pitch_active),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.cyanSpatial,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
 
             if (track != null) {
                 val statusText = when {

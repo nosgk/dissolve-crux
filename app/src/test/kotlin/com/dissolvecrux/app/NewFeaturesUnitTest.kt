@@ -1,6 +1,8 @@
 package com.dissolvecrux.app
 
 import com.dissolvecrux.app.audio.AudioDecodeCache
+import com.dissolvecrux.app.audio.AudioSpectrumAnalyzer
+import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.audio.DecodedPcm
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.MixerSceneState
@@ -8,11 +10,15 @@ import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.AntiRepeatPool
 import com.dissolvecrux.app.data.AudioClipSpec
+import com.dissolvecrux.app.data.EndoscopyVisualizerMode
 import com.dissolvecrux.app.data.PresetShareCodec
 import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.SoundPackCodec
 import com.dissolvecrux.app.data.SoundscapeRandomizer
 import com.dissolvecrux.app.data.TrueRandom
+import com.dissolvecrux.app.data.UserPreferencesSnapshot
+import kotlin.math.PI
+import kotlin.math.sin
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -209,5 +215,49 @@ class NewFeaturesUnitTest {
         } finally {
             tempDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun nativePitchAndEndoscopyMode_preferencesRoundTripAndDefaults() {
+        val defaults = UserPreferencesSnapshot()
+        assertFalse(defaults.nativePitchEnabled)
+        assertEquals(EndoscopyVisualizerMode.TRI_VIEW.code, defaults.endoscopyViewModeCode)
+        assertEquals(EndoscopyVisualizerMode.TRI_VIEW, EndoscopyVisualizerMode.fromCode(null))
+        assertEquals(EndoscopyVisualizerMode.TRI_VIEW, EndoscopyVisualizerMode.fromCode("unknown"))
+        assertEquals(EndoscopyVisualizerMode.ENDOSCOPY_SCAN, EndoscopyVisualizerMode.fromCode("endoscopy_scan"))
+        assertEquals(EndoscopyVisualizerMode.PROBE_VIEW, EndoscopyVisualizerMode.fromCode("probe_view"))
+        assertEquals(EndoscopyVisualizerMode.GASTRIC_FLUID, EndoscopyVisualizerMode.fromCode("gastric_fluid"))
+
+        val custom = defaults.copy(
+            nativePitchEnabled = true,
+            endoscopyViewModeCode = EndoscopyVisualizerMode.GASTRIC_FLUID.code,
+        )
+        val json = PresetShareCodec.json.encodeToString(UserPreferencesSnapshot.serializer(), custom)
+        val restored = PresetShareCodec.json.decodeFromString(UserPreferencesSnapshot.serializer(), json)
+        assertTrue(restored.nativePitchEnabled)
+        assertEquals(EndoscopyVisualizerMode.GASTRIC_FLUID, EndoscopyVisualizerMode.fromCode(restored.endoscopyViewModeCode))
+    }
+
+    @Test
+    fun audioSpectrumAnalyzer_separatesLowAndHighFrequenciesCleanly() {
+        val n = 64
+        val lowWave = List(n) { i -> sin(2.0 * PI * 2.0 * i / n).toFloat() * 0.8f }
+        val highWave = List(n) { i -> sin(2.0 * PI * 23.0 * i / n).toFloat() * 0.8f }
+
+        val lowBands = FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)
+        val highBands = FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)
+        AudioSpectrumAnalyzer.extractBands(
+            AudioTelemetrySnapshot(rmsL = 0.55f, rmsR = 0.55f, scopeL = lowWave, scopeR = lowWave),
+            lowBands,
+        )
+        AudioSpectrumAnalyzer.extractBands(
+            AudioTelemetrySnapshot(rmsL = 0.55f, rmsR = 0.55f, scopeL = highWave, scopeR = highWave),
+            highBands,
+        )
+
+        assertTrue(lowBands.all { it in 0f..1f })
+        assertTrue(highBands.all { it in 0f..1f })
+        assertTrue("Expected low bin to dominate low-freq signal", lowBands[1] > lowBands[14] + 0.2f)
+        assertTrue("Expected high bin to dominate high-freq signal", highBands[14] > highBands[1] + 0.2f)
     }
 }

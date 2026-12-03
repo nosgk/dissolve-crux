@@ -116,9 +116,11 @@ public:
         // Keep the lock-free OS CSPRNG entropy bank topped up off the real-time thread.
         OsEntropyBank::instance().refillIfLow();
         const RandomMode mode = randomMode();
+        const bool nativePitchEnabled = nativePitch();
         // Precompute heavy reverb IRs off-lock before touching the audio scene mutex.
         for (auto& sc : nextSoundscapes) {
             sc->setRandomMode(mode);
+            sc->setNativePitch(nativePitchEnabled);
             sc->prepareOffLock(sampleRate_);
         }
         std::lock_guard<std::mutex> lock(sceneMutex_);
@@ -148,6 +150,18 @@ public:
 
     RandomMode randomMode() const {
         return randomModeFromInt(randomMode_.load(std::memory_order_relaxed));
+    }
+
+    void setNativePitch(bool enabled) {
+        nativePitch_.store(enabled, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lock(sceneMutex_);
+        for (auto& sc : soundscapes_) {
+            sc->setNativePitch(enabled);
+        }
+    }
+
+    bool nativePitch() const {
+        return nativePitch_.load(std::memory_order_relaxed);
     }
 
     void replaceSoundscapes(std::vector<std::shared_ptr<SoundscapeNode>> nextSoundscapes) {
@@ -344,6 +358,7 @@ private:
     std::atomic<int> lastObservedActiveVoices_{0};
     std::atomic<bool> previewActiveAtomic_{false};
     std::atomic<int> randomMode_{static_cast<int>(RandomMode::ReduceRepeat)};
+    std::atomic<bool> nativePitch_{false};
 
     // Lock-free telemetry atomics updated on audio thread with memory_order_relaxed.
     std::atomic<float> telemetryPeakL_{0.0f};

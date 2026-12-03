@@ -8,9 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -41,9 +39,10 @@ import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.ParamMapping
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.withActive
+import com.dissolvecrux.app.data.EndoscopyVisualizerMode
 import com.dissolvecrux.app.ui.StudioTheme
+import com.dissolvecrux.app.ui.components.GastricEndoscopyVisualizer
 import com.dissolvecrux.app.ui.components.RotaryArcKnob
-import com.dissolvecrux.app.ui.components.SpatialFieldVisualizer
 import com.dissolvecrux.app.ui.filterShortSlotName
 import com.dissolvecrux.app.ui.studioRackPanel
 import com.dissolvecrux.app.ui.tr
@@ -62,6 +61,8 @@ fun SpatialDspRack(
     isPlaying: Boolean,
     reducedMotion: Boolean,
     isLandscape: Boolean,
+    endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.TRI_VIEW,
+    onSelectEndoscopyViewMode: (EndoscopyVisualizerMode) -> Unit = {},
     onSelectFilter: (String) -> Unit,
     onUpdateFilter: (FilterNodeState) -> Unit,
     onMoveFilter: (Int, Int) -> Unit,
@@ -241,119 +242,78 @@ fun SpatialDspRack(
             }
         }
 
-        // Body: Knobs + 3D Spatial Field Oscilloscope
+        // Body: Upgraded Biological Gastric Endoscopy 3-View Visualizer (top) + Filter Knobs / Empty CTA (bottom)
+        GastricEndoscopyVisualizer(
+            telemetry = telemetry,
+            reverbWet = if (selectedFilter == null) 0.18f else visWet,
+            reverbTimeSec = if (selectedFilter == null) 0.8f else visTime,
+            stereoWidth = if (selectedFilter == null) 1.0f else visWidth,
+            isPlaying = isPlaying,
+            reducedMotion = reducedMotion,
+            viewMode = endoscopyViewMode,
+            onSelectViewMode = onSelectEndoscopyViewMode,
+            isLandscape = isLandscape,
+            modifier = Modifier.fillMaxWidth(),
+        )
+
         if (selectedFilter == null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isLandscape) 104.dp else 94.dp),
+                    .padding(top = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Column(
-                    modifier = Modifier.weight(1.4f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = tr(R.string.spatial_rack_empty),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = palette.textSecondary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.goldContainer)
-                                .border(1.dp, palette.goldPrimary, RoundedCornerShape(8.dp))
-                                .clickable(onClick = onQuickAddReverb)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = tr(R.string.spatial_quick_add_reverb),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.goldBright,
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.surfaceCard)
-                                .border(1.dp, palette.borderHairline, RoundedCornerShape(8.dp))
-                                .clickable(onClick = onOpenAddFilterSheet)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                        ) {
-                            Text(
-                                text = tr(R.string.action_add_filter),
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.cyanSpatial,
-                            )
-                        }
-                    }
-                }
-
-                SpatialFieldVisualizer(
-                    telemetry = telemetry,
-                    reverbWet = 0.15f,
-                    reverbTimeSec = 0.6f,
-                    stereoWidth = 1f,
-                    isPlaying = isPlaying,
-                    reducedMotion = reducedMotion,
+                Text(
+                    text = tr(R.string.spatial_rack_empty),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight(),
+                        .padding(end = 8.dp),
                 )
-            }
-        } else if (isLandscape) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                FilterKnobsStrip(
-                    filter = selectedFilter,
-                    knobSize = 48.dp,
-                    onUpdateFilter = onUpdateFilter,
-                    modifier = Modifier.weight(2.35f),
-                )
-                SpatialFieldVisualizer(
-                    telemetry = telemetry,
-                    reverbWet = visWet,
-                    reverbTimeSec = visTime,
-                    stereoWidth = visWidth,
-                    isPlaying = isPlaying,
-                    reducedMotion = reducedMotion,
-                    modifier = Modifier
-                        .weight(1.05f)
-                        .height(98.dp),
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.goldContainer)
+                            .border(1.dp, palette.goldPrimary, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onQuickAddReverb)
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = tr(R.string.spatial_quick_add_reverb),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.goldBright,
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(palette.surfaceCard)
+                            .border(1.dp, palette.borderHairline, RoundedCornerShape(8.dp))
+                            .clickable(onClick = onOpenAddFilterSheet)
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = tr(R.string.action_add_filter),
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.cyanSpatial,
+                        )
+                    }
+                }
             }
         } else {
-            Column(
+            FilterKnobsStrip(
+                filter = selectedFilter,
+                knobSize = if (isLandscape) 46.dp else 46.dp,
+                onUpdateFilter = onUpdateFilter,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                SpatialFieldVisualizer(
-                    telemetry = telemetry,
-                    reverbWet = visWet,
-                    reverbTimeSec = visTime,
-                    stereoWidth = visWidth,
-                    isPlaying = isPlaying,
-                    reducedMotion = reducedMotion,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(56.dp),
-                )
-                FilterKnobsStrip(
-                    filter = selectedFilter,
-                    knobSize = 46.dp,
-                    onUpdateFilter = onUpdateFilter,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            )
         }
     }
 }

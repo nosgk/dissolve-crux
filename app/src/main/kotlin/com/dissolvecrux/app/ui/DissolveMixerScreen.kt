@@ -56,6 +56,7 @@ import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.audio.resetToDefaults
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.AudioClipSpec
+import com.dissolvecrux.app.data.EndoscopyVisualizerMode
 import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.RandomizerConfig
 import com.dissolvecrux.app.data.SoundPack
@@ -126,6 +127,8 @@ fun DissolveMixerScreen(
     onSetStereoBalance: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSetOrientationMode: (StudioOrientationMode) -> Unit = {},
     onSetRandomAlgorithm: (RandomAlgorithmMode) -> Unit = {},
+    onToggleNativePitch: (Boolean) -> Unit = {},
+    onSelectEndoscopyViewMode: (EndoscopyVisualizerMode) -> Unit = {},
     onRefreshDecodeCacheStats: () -> Unit = {},
     onStartDecodePrecache: ((DecodePrecacheResult) -> Unit) -> Unit = {},
     onCancelDecodePrecache: () -> Unit = {},
@@ -462,6 +465,7 @@ fun DissolveMixerScreen(
                                                 onResetTrimDb = {
                                                     onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
+                                                meterHeight = 148.dp,
                                                 modifier = Modifier
                                                     .weight(2.45f)
                                                     .fillMaxHeight(),
@@ -473,6 +477,8 @@ fun DissolveMixerScreen(
                                                 isPlaying = state.isPlaying,
                                                 reducedMotion = reducedMotion,
                                                 isLandscape = true,
+                                                endoscopyViewMode = state.endoscopyViewMode,
+                                                onSelectEndoscopyViewMode = onSelectEndoscopyViewMode,
                                                 onSelectFilter = { fltId ->
                                                     onUpdateSceneParameters(
                                                         replaceSoundscape(
@@ -548,6 +554,7 @@ fun DissolveMixerScreen(
                                                 onResetTrimDb = {
                                                     onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
                                                 },
+                                                meterHeight = 148.dp,
                                                 modifier = Modifier
                                                     .weight(2.45f)
                                                     .fillMaxHeight(),
@@ -577,6 +584,8 @@ fun DissolveMixerScreen(
                                             isPlaying = state.isPlaying,
                                             reducedMotion = reducedMotion,
                                             isLandscape = false,
+                                            endoscopyViewMode = state.endoscopyViewMode,
+                                            onSelectEndoscopyViewMode = onSelectEndoscopyViewMode,
                                             onSelectFilter = { fltId ->
                                                 onUpdateSceneParameters(
                                                     replaceSoundscape(
@@ -646,6 +655,7 @@ fun DissolveMixerScreen(
                                         effectivelyMuted = selectedTrackEffMuted,
                                         envelopeRevision = envelopeRevision,
                                         isLandscape = isLandscapeConsole,
+                                        nativePitchEnabled = state.nativePitchEnabled,
                                         onUpdateTrack = { updatedTrack ->
                                             val nextSc = activeSoundscape.copy(
                                                 sources = activeSoundscape.sources.map {
@@ -854,6 +864,7 @@ fun DissolveMixerScreen(
                                 onSelectLanguage = onSelectLanguage,
                                 onSelectOrientationMode = onSetOrientationMode,
                                 onSelectRandomAlgorithm = onSetRandomAlgorithm,
+                                onToggleNativePitch = onToggleNativePitch,
                                 onRefreshDecodeCacheStats = onRefreshDecodeCacheStats,
                                 onStartDecodePrecache = {
                                     onStartDecodePrecache { result ->

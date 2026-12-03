@@ -491,4 +491,22 @@
     <string name="settings_decode_cache_cleared_msg">Cleared decode cache, freed %1$s</string>
     <string name="settings_decode_precache_done_msg">Pre-cache complete: %1$d / %2$d materials cached</string>
     <string name="settings_decode_precache_low_space">Low storage space: pre-cache paused safely (%1$d / %2$d cached)</string>
+
+    <!-- Native Pitch (Fake Pitch-Shift Bypass) -->
+    <string name="settings_native_pitch_title">Native Pitch</string>
+    <string name="settings_native_pitch_desc">When enabled, bypasses all source pitch/speed shifts (fake pitch shift) so knobs &amp; presets stay editable while audio plays strictly at 1.0x original pitch</string>
+    <string name="settings_native_pitch_on_status">Active · All sources locked to 1.0x native pitch (bypass)</string>
+    <string name="settings_native_pitch_off_status">Off · Source pitch &amp; speed controls apply normally</string>
+    <string name="badge_native_pitch_active">Native Pitch</string>
+
+    <!-- Biological Gastric Endoscopy 3-View Visualizer -->
+    <string name="endo_monitor_title">Bio-Gastric Endoscopy</string>
+    <string name="endo_view_tri">Tri-View</string>
+    <string name="endo_view_scan">01 Endoscopy</string>
+    <string name="endo_view_probe">02 Probe Scan</string>
+    <string name="endo_view_fluid">03 Gastric Fluid</string>
+    <string name="endo_view_scan_short">01 Scan</string>
+    <string name="endo_view_probe_short">02 Probe</string>
+    <string name="endo_view_fluid_short">03 Fluid</string>
+    <string name="endo_tap_hint">Tap viewport to focus / toggle Tri-View</string>
 </resources>

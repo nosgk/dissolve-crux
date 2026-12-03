@@ -74,6 +74,14 @@ public:
         return randomModeFromInt(randomMode_.load(std::memory_order_relaxed));
     }
 
+    void setNativePitch(bool enabled) {
+        nativePitch_.store(enabled, std::memory_order_relaxed);
+    }
+
+    bool nativePitch() const {
+        return nativePitch_.load(std::memory_order_relaxed);
+    }
+
     void setParameters(
             float volume,
             float intervalMinSec,
@@ -180,6 +188,8 @@ public:
             remainingFrames_ = cursor - numFrames;
         }
 
+        const bool bypassPitch = nativePitch_.load(std::memory_order_relaxed);
+
         if (maxGain <= 1e-6f && !activeRamp_.isRamping() && !muteRamp_.isRamping()) {
             // Once disabled and fully faded out, retire ringing voices cleanly;
             // if only muted (e.g. Solo), advance silently so unmute never replays stale triggers.
@@ -190,8 +200,12 @@ public:
                     v.clip.reset();
                     continue;
                 }
+                const double clipRatio =
+                        static_cast<double>(v.clip->sampleRateHz) / static_cast<double>(sampleRate_);
+                const double step = (bypassPitch ? 1.0 : static_cast<double>(v.pitchRate)) * clipRatio;
+                v.stepPerOutFrame = step;
                 const int activeFrames = numFrames - v.startOffset;
-                v.readPos += v.stepPerOutFrame * static_cast<double>(std::max(0, activeFrames));
+                v.readPos += step * static_cast<double>(std::max(0, activeFrames));
                 v.startOffset = 0;
                 if (v.readPos >= static_cast<double>(v.clip->frameCount + 2)) {
                     v.active = false;
@@ -207,6 +221,10 @@ public:
             const int srcChannels = v.clip->channels;
             const int endLimit = v.clip->frameCount + 2;
             const float vGain = v.voiceGain;
+            const double clipRatio =
+                    static_cast<double>(v.clip->sampleRateHz) / static_cast<double>(sampleRate_);
+            const double step = (bypassPitch ? 1.0 : static_cast<double>(v.pitchRate)) * clipRatio;
+            v.stepPerOutFrame = step;
 
             for (int i = start; i < numFrames; ++i) {
                 if (v.readPos >= static_cast<double>(endLimit)) {
@@ -223,7 +241,7 @@ public:
                 const float g = gainScratch_[static_cast<size_t>(i)] * vGain;
                 outL[i] += panL * g;
                 outR[i] += panR * g;
-                v.readPos += v.stepPerOutFrame;
+                v.readPos += step;
             }
             v.startOffset = 0;
         }
@@ -242,6 +260,7 @@ public:
     int64_t remainingFrames() const { return remainingFrames_; }
     float lastSampledIntervalSec() const { return lastSampledIntervalSec_; }
     float lastSampledPitch() const { return lastSampledPitch_; }
+    float lastEffectivePitchRate() const { return lastEffectivePitchRate_; }
     float lastSampledPan() const { return lastSampledPan_; }
     int lastSpawnedCount() const { return lastSpawnedCount_; }
     size_t lastSampledClipIndex() const { return lastSampledClipIndex_; }
@@ -251,6 +270,7 @@ private:
         bool active = false;
         std::shared_ptr<const PcmClip> clip;
         double readPos = 0.0;
+        float pitchRate = 1.0f;
         double stepPerOutFrame = 1.0;
         float pan = 0.0f;
         float voiceGain = 1.0f;
@@ -264,6 +284,7 @@ private:
     TrueRandomEngine rng_;
     AntiRepeatSelector clipSelector_;
     std::atomic<int> randomMode_{static_cast<int>(RandomMode::ReduceRepeat)};
+    std::atomic<bool> nativePitch_{false};
 
     float sampleRate_ = 48000.0f;
     bool prepared_ = false;
@@ -305,6 +326,7 @@ private:
 
     float lastSampledIntervalSec_ = 0.0f;
     float lastSampledPitch_ = 1.0f;
+    float lastEffectivePitchRate_ = 1.0f;
     float lastSampledPan_ = 0.0f;
     int lastSpawnedCount_ = 0;
     size_t lastSampledClipIndex_ = 0;
@@ -422,10 +444,13 @@ private:
 
             const size_t slot = acquireVoiceSlot();
             const float sampledPitch = rng_.nextFloat(pitchMin_, pitchMax_);
-            const float rate = std::clamp(sampledPitch * pitchMult_, 0.25f, 4.0f);
+            const float configuredRate = std::clamp(sampledPitch * pitchMult_, 0.25f, 4.0f);
+            const bool bypassPitch = nativePitch_.load(std::memory_order_relaxed);
+            const float effectiveRate = bypassPitch ? 1.0f : configuredRate;
             const float pan = rng_.nextFloat(panMin_, panMax_);
 
             lastSampledPitch_ = sampledPitch;
+            lastEffectivePitchRate_ = effectiveRate;
             lastSampledPan_ = pan;
             lastSampledClipIndex_ = clipIdx;
 
@@ -433,7 +458,8 @@ private:
             v.active = true;
             v.clip = clip;
             v.readPos = 0.0;
-            v.stepPerOutFrame = static_cast<double>(rate) *
+            v.pitchRate = configuredRate;
+            v.stepPerOutFrame = static_cast<double>(effectiveRate) *
                     (static_cast<double>(clip->sampleRateHz) / static_cast<double>(sampleRate_));
             v.pan = pan;
             v.voiceGain = burstGain;
@@ -514,6 +540,15 @@ public:
 
     RandomMode randomMode() const {
         return randomModeFromInt(randomMode_.load(std::memory_order_relaxed));
+    }
+
+    void setNativePitch(bool enabled) {
+        pendingNativePitch_.store(enabled, std::memory_order_relaxed);
+        paramsDirty_.store(true, std::memory_order_release);
+    }
+
+    bool nativePitch() const {
+        return pendingNativePitch_.load(std::memory_order_relaxed);
     }
 
     void setParameters(float volume, float pitch, bool active, bool effectiveMuted) {
@@ -792,6 +827,7 @@ private:
     std::atomic<int> pendingOverlayMax_{3};
     std::atomic<bool> pendingActive_{true};
     std::atomic<bool> pendingEffectiveMuted_{false};
+    std::atomic<bool> pendingNativePitch_{false};
     std::atomic<bool> paramsDirty_{false};
 
     float volume_ = 1.0f;
@@ -807,6 +843,7 @@ private:
     int overlayMax_ = 3;
     bool active_ = true;
     bool effectiveMuted_ = false;
+    bool nativePitch_ = false;
     bool driftTimerInit_ = false;
     int64_t driftRemainingFrames_ = 0;
 
@@ -883,13 +920,14 @@ private:
                     matched[t] = true;
                     v.clipIndex = targetIndices[t];
                     v.pitchFactor = sampleVoicePitchFactor();
+                    const float effVoicePitch = nativePitch_ ? 1.0f : v.pitchFactor;
                     v.pan = sampleVoicePan();
                     if (immediateReset) {
-                        v.pitchFactorSmoother.reset(v.pitchFactor);
+                        v.pitchFactorSmoother.reset(effVoicePitch);
                         v.panSmoother.reset(v.pan);
                         v.fadeRamp.reset(1.0f);
                     } else {
-                        v.pitchFactorSmoother.setTarget(v.pitchFactor);
+                        v.pitchFactorSmoother.setTarget(effVoicePitch);
                         v.panSmoother.setTarget(v.pan);
                     }
                     keep = true;
@@ -925,10 +963,11 @@ private:
                     ? (static_cast<double>(rng_.nextUnitFloat()) * static_cast<double>(clip->frameCount))
                     : 0.0;
             v.pitchFactor = sampleVoicePitchFactor();
+            const float effVoicePitch = nativePitch_ ? 1.0f : v.pitchFactor;
             v.pan = sampleVoicePan();
             v.pitchFactorSmoother.configure(0.18f, sampleRate_);
             v.panSmoother.configure(0.35f, sampleRate_);
-            v.pitchFactorSmoother.reset(v.pitchFactor);
+            v.pitchFactorSmoother.reset(effVoicePitch);
             v.panSmoother.reset(v.pan);
             if (immediateReset) {
                 v.fadeRamp.reset(1.0f);
@@ -958,7 +997,7 @@ private:
             if (!v.active || v.fadingOut) continue;
             v.pitchFactor = sampleVoicePitchFactor();
             v.pan = sampleVoicePan();
-            v.pitchFactorSmoother.setTarget(v.pitchFactor);
+            v.pitchFactorSmoother.setTarget(nativePitch_ ? 1.0f : v.pitchFactor);
             v.panSmoother.setTarget(v.pan);
         }
     }
@@ -977,6 +1016,7 @@ private:
         const int rawOvMax = pendingOverlayMax_.load(std::memory_order_relaxed);
         const bool desiredActive = pendingActive_.load(std::memory_order_relaxed);
         const bool desiredMuted = pendingEffectiveMuted_.load(std::memory_order_relaxed);
+        const bool desiredNativePitch = pendingNativePitch_.load(std::memory_order_relaxed);
         paramsDirty_.store(false, std::memory_order_relaxed);
 
         const int nextOvMin = std::clamp(std::min(rawOvMin, rawOvMax), 1, static_cast<int>(kMaxLoopLayers));
@@ -996,6 +1036,9 @@ private:
         overlayEnabled_ = desiredOverlay;
         overlayMin_ = nextOvMin;
         overlayMax_ = nextOvMax;
+        nativePitch_ = desiredNativePitch;
+
+        const float effBasePitch = nativePitch_ ? 1.0f : pitch_;
 
         volumeSmoother_.configure(0.05f, sampleRate_);
         pitchSmoother_.configure(0.18f, sampleRate_);
@@ -1005,11 +1048,12 @@ private:
             active_ = desiredActive;
             effectiveMuted_ = desiredMuted;
             volumeSmoother_.reset(volume_);
-            pitchSmoother_.reset(pitch_);
+            pitchSmoother_.reset(effBasePitch);
             activeRamp_.reset(active_ ? 1.0f : 0.0f);
             muteRamp_.reset(effectiveMuted_ ? 0.0f : 1.0f);
 
             const float midPitch = 0.5f * (pitchMin_ + pitchMax_);
+            const float effMidPitch = nativePitch_ ? 1.0f : midPitch;
             const float midPan = 0.5f * (panMin_ + panMax_);
             for (auto& v : voices_) {
                 if (!v.active) continue;
@@ -1017,7 +1061,7 @@ private:
                 v.pan = midPan;
                 v.pitchFactorSmoother.configure(0.18f, sampleRate_);
                 v.panSmoother.configure(0.35f, sampleRate_);
-                v.pitchFactorSmoother.reset(midPitch);
+                v.pitchFactorSmoother.reset(effMidPitch);
                 v.panSmoother.reset(midPan);
             }
             if (overlayEnabled_ && clips_.size() > 1) {
@@ -1030,13 +1074,15 @@ private:
         }
 
         volumeSmoother_.setTarget(volume_);
-        pitchSmoother_.setTarget(pitch_);
+        pitchSmoother_.setTarget(effBasePitch);
         for (auto& v : voices_) {
-            if (!v.active || v.fadingOut) continue;
-            v.pitchFactor = std::clamp(v.pitchFactor, pitchMin_, pitchMax_);
-            v.pan = std::clamp(v.pan, panMin_, panMax_);
-            v.pitchFactorSmoother.setTarget(v.pitchFactor);
-            v.panSmoother.setTarget(v.pan);
+            if (!v.active) continue;
+            if (!v.fadingOut) {
+                v.pitchFactor = std::clamp(v.pitchFactor, pitchMin_, pitchMax_);
+                v.pan = std::clamp(v.pan, panMin_, panMax_);
+                v.panSmoother.setTarget(v.pan);
+            }
+            v.pitchFactorSmoother.setTarget(nativePitch_ ? 1.0f : v.pitchFactor);
         }
 
         if (desiredActive != active_) {
@@ -1095,6 +1141,11 @@ public:
     void setRandomMode(RandomMode mode) {
         for (auto& src : intervalSources_) src->setRandomMode(mode);
         for (auto& src : loopingSources_) src->setRandomMode(mode);
+    }
+
+    void setNativePitch(bool enabled) {
+        for (auto& src : intervalSources_) src->setNativePitch(enabled);
+        for (auto& src : loopingSources_) src->setNativePitch(enabled);
     }
 
     void setMixState(float volume, bool effectiveMuted) {

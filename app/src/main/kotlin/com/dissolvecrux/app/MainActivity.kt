@@ -157,6 +157,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onSetOrientationMode = { mode -> boundService?.setOrientationMode(mode) },
                         onSetRandomAlgorithm = { mode -> boundService?.setRandomAlgorithm(mode) },
+                        onToggleNativePitch = { enabled -> boundService?.setNativePitchEnabled(enabled) },
+                        onSelectEndoscopyViewMode = { mode -> boundService?.setEndoscopyViewMode(mode) },
                         onRefreshDecodeCacheStats = { boundService?.refreshDecodeCacheStats() },
                         onStartDecodePrecache = { onDone -> boundService?.startDecodePrecache(onDone) },
                         onCancelDecodePrecache = { boundService?.cancelDecodePrecache() },

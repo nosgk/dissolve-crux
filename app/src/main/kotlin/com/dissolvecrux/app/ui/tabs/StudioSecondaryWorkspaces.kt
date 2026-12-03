@@ -55,6 +55,7 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarOutline
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -981,6 +982,7 @@ fun SettingsWorkspace(
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectOrientationMode: (StudioOrientationMode) -> Unit,
     onSelectRandomAlgorithm: (RandomAlgorithmMode) -> Unit,
+    onToggleNativePitch: (Boolean) -> Unit = {},
     onRefreshDecodeCacheStats: () -> Unit,
     onStartDecodePrecache: () -> Unit,
     onCancelDecodePrecache: () -> Unit,
@@ -1115,6 +1117,66 @@ fun SettingsWorkspace(
                     colors = chipColors,
                 )
             }
+        }
+
+        // Native Pitch Toggle Rack ("原生音调" — bypasses all source pitch shifts / fake pitch shift)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .studioRackPanel(cornerRadius = 12.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = null,
+                            tint = if (state.nativePitchEnabled) palette.cyanSpatial else palette.goldBright,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Text(
+                            text = tr(R.string.settings_native_pitch_title),
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.goldBright,
+                        )
+                    }
+                    Text(
+                        text = tr(R.string.settings_native_pitch_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                }
+                Switch(
+                    checked = state.nativePitchEnabled,
+                    onCheckedChange = onToggleNativePitch,
+                )
+            }
+            Text(
+                text = tr(
+                    if (state.nativePitchEnabled) {
+                        R.string.settings_native_pitch_on_status
+                    } else {
+                        R.string.settings_native_pitch_off_status
+                    },
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = if (state.nativePitchEnabled) palette.cyanSpatial else palette.textMuted,
+            )
         }
 
         // True-Random Algorithm Rack ("减少重复播放" vs "标准随机")

@@ -44,6 +44,18 @@ enum class StudioOrientationMode(val code: String) {
     }
 }
 
+enum class EndoscopyVisualizerMode(val code: String) {
+    TRI_VIEW("tri_view"),
+    ENDOSCOPY_SCAN("endoscopy_scan"),
+    PROBE_VIEW("probe_view"),
+    GASTRIC_FLUID("gastric_fluid");
+
+    companion object {
+        fun fromCode(code: String?): EndoscopyVisualizerMode =
+            entries.firstOrNull { it.code == code } ?: TRI_VIEW
+    }
+}
+
 @Serializable
 data class UserPreferencesSnapshot(
     val userPresets: List<SavedPreset> = emptyList(),
@@ -60,6 +72,8 @@ data class UserPreferencesSnapshot(
     val userLibrary: UserLibraryState = UserLibraryState(),
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
     val randomAlgorithmCode: String = RandomAlgorithmMode.REDUCE_REPEAT.code,
+    val nativePitchEnabled: Boolean = false,
+    val endoscopyViewModeCode: String = EndoscopyVisualizerMode.TRI_VIEW.code,
 )
 
 @Serializable
@@ -156,6 +170,8 @@ class PresetRepository(private val context: Context) {
         val USER_LIBRARY_JSON = stringPreferencesKey("user_library_json")
         val RANDOMIZER_CONFIG_JSON = stringPreferencesKey("randomizer_config_json")
         val RANDOM_ALGORITHM_CODE = stringPreferencesKey("random_algorithm_code")
+        val NATIVE_PITCH_ENABLED = booleanPreferencesKey("native_pitch_enabled")
+        val ENDOSCOPY_VIEW_MODE = stringPreferencesKey("endoscopy_view_mode")
     }
 
     val snapshotFlow: Flow<UserPreferencesSnapshot> = context.dissolveDataStore.data.map { prefs ->
@@ -204,6 +220,8 @@ class PresetRepository(private val context: Context) {
             userLibrary = userLibrary,
             randomizerConfig = randomizerConfig,
             randomAlgorithmCode = prefs[Keys.RANDOM_ALGORITHM_CODE] ?: RandomAlgorithmMode.REDUCE_REPEAT.code,
+            nativePitchEnabled = prefs[Keys.NATIVE_PITCH_ENABLED] ?: false,
+            endoscopyViewModeCode = prefs[Keys.ENDOSCOPY_VIEW_MODE] ?: EndoscopyVisualizerMode.TRI_VIEW.code,
         )
     }
 
@@ -286,6 +304,18 @@ class PresetRepository(private val context: Context) {
     suspend fun setRandomAlgorithm(mode: RandomAlgorithmMode) {
         context.dissolveDataStore.edit { prefs ->
             prefs[Keys.RANDOM_ALGORITHM_CODE] = mode.code
+        }
+    }
+
+    suspend fun setNativePitchEnabled(enabled: Boolean) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.NATIVE_PITCH_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setEndoscopyViewMode(mode: EndoscopyVisualizerMode) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.ENDOSCOPY_VIEW_MODE] = mode.code
         }
     }
 }

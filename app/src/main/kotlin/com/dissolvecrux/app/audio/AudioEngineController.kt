@@ -55,11 +55,15 @@ class AudioEngineController(
     @Volatile
     private var activeRandomMode: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT
 
+    @Volatile
+    private var nativePitchEnabled: Boolean = false
+
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
         if (!initialized) {
             initialized = NativeAudioBridge.nativeInitEngine()
             if (initialized) {
                 NativeAudioBridge.nativeSetRandomAlgorithm(activeRandomMode.nativeCode)
+                NativeAudioBridge.nativeSetNativePitch(nativePitchEnabled)
             }
         }
         initialized
@@ -69,6 +73,13 @@ class AudioEngineController(
         activeRandomMode = mode
         if (initialized) {
             NativeAudioBridge.nativeSetRandomAlgorithm(mode.nativeCode)
+        }
+    }
+
+    fun setNativePitchEnabled(enabled: Boolean) {
+        nativePitchEnabled = enabled
+        if (initialized) {
+            NativeAudioBridge.nativeSetNativePitch(enabled)
         }
     }
 
@@ -377,6 +388,7 @@ class AudioEngineController(
         val mutes = SceneMixCalculator.computeEffectiveMutes(scene)
 
         NativeAudioBridge.nativeSetRandomAlgorithm(activeRandomMode.nativeCode)
+        NativeAudioBridge.nativeSetNativePitch(nativePitchEnabled)
         NativeAudioBridge.nativeBeginSceneUpdate()
         for (sc in scene.soundscapes) {
             NativeAudioBridge.nativeAddSoundscape(

@@ -38,6 +38,8 @@ object NativeAudioBridge {
 
     external fun nativeSetRandomAlgorithm(mode: Int)
 
+    external fun nativeSetNativePitch(enabled: Boolean)
+
     external fun nativeBeginSceneUpdate()
 
     external fun nativeAddSoundscape(

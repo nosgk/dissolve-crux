@@ -491,4 +491,22 @@
     <string name="settings_decode_cache_cleared_msg">已清除解码缓存，释放 %1$s</string>
     <string name="settings_decode_precache_done_msg">解码预缓存完成：共缓存 %1$d / %2$d 个素材</string>
     <string name="settings_decode_precache_low_space">存储空间不足，已安全暂停预缓存（当前已缓存 %1$d / %2$d）</string>
+
+    <!-- Native Pitch (Fake Pitch-Shift Bypass) -->
+    <string name="settings_native_pitch_title">原生音调</string>
+    <string name="settings_native_pitch_desc">开启后所有音源的音调与变速效果均不生效（假变调），旋钮与预设数值仍保持可调并锁定 1.0x 原音播放</string>
+    <string name="settings_native_pitch_on_status">已开启 · 所有音源锁定 1.0x 原生音调（假变调）</string>
+    <string name="settings_native_pitch_off_status">已关闭 · 按各音源音调参数正常变调</string>
+    <string name="badge_native_pitch_active">原生音调</string>
+
+    <!-- Biological Gastric Endoscopy 3-View Visualizer -->
+    <string name="endo_monitor_title">生物胃内窥监控</string>
+    <string name="endo_view_tri">三视图</string>
+    <string name="endo_view_scan">01 胃镜诊断</string>
+    <string name="endo_view_probe">02 微创探针</string>
+    <string name="endo_view_fluid">03 胃液蠕动</string>
+    <string name="endo_view_scan_short">01 胃镜</string>
+    <string name="endo_view_probe_short">02 探针</string>
+    <string name="endo_view_fluid_short">03 胃液</string>
+    <string name="endo_tap_hint">点击视图可单屏放大 / 切换三视图</string>
 </resources>
