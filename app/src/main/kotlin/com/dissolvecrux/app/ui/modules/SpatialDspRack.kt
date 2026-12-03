@@ -61,7 +61,7 @@ fun SpatialDspRack(
     isPlaying: Boolean,
     reducedMotion: Boolean,
     isLandscape: Boolean,
-    endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.STOMACH_CHAMBER,
+    endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.BODY,
     onSelectEndoscopyViewMode: (EndoscopyVisualizerMode) -> Unit = {},
     onSelectFilter: (String) -> Unit,
     onUpdateFilter: (FilterNodeState) -> Unit,
@@ -242,7 +242,7 @@ fun SpatialDspRack(
             }
         }
 
-        // Body: Upgraded Biological Gastric Endoscopy 3-View Visualizer (top) + Filter Knobs / Empty CTA (bottom)
+        // Body: Immersive 3D Real-Scene Living Gastric Endoscopy Engine (top) + Filter Knobs / Empty CTA (bottom)
         GastricEndoscopyVisualizer(
             telemetry = telemetry,
             reverbWet = if (selectedFilter == null) 0.18f else visWet,

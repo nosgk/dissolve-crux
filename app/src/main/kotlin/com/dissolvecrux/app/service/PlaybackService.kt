@@ -86,7 +86,7 @@ data class PlaybackServiceState(
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
     val randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
     val nativePitchEnabled: Boolean = false,
-    val endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.STOMACH_CHAMBER,
+    val endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.BODY,
     val decodeCacheStats: DecodeCacheStats = DecodeCacheStats(),
     val precacheProgress: Pair<Int, Int>? = null,
 )

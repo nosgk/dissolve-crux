@@ -221,24 +221,34 @@ class NewFeaturesUnitTest {
     fun nativePitchAndEndoscopyMode_preferencesRoundTripAndDefaults() {
         val defaults = UserPreferencesSnapshot()
         assertFalse(defaults.nativePitchEnabled)
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER.code, defaults.endoscopyViewModeCode)
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode(null))
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("unknown"))
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("stomach_chamber"))
-        // Backwards compatibility: legacy 3-view codes map gracefully to STOMACH_CHAMBER
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("tri_view"))
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("endoscopy_scan"))
-        assertEquals(EndoscopyVisualizerMode.STOMACH_CHAMBER, EndoscopyVisualizerMode.fromCode("probe_view"))
-        assertEquals(EndoscopyVisualizerMode.GASTRIC_FLUID, EndoscopyVisualizerMode.fromCode("gastric_fluid"))
+        assertEquals(EndoscopyVisualizerMode.BODY.code, defaults.endoscopyViewModeCode)
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode(null))
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("unknown"))
+
+        // Full 6-station anatomical gastroscopy route: 贲门 → 胃底 → 胃体 → 胃角 → 胃窦 → 幽门
+        assertEquals(EndoscopyVisualizerMode.CARDIA, EndoscopyVisualizerMode.fromCode("cardia"))
+        assertEquals(EndoscopyVisualizerMode.FUNDUS, EndoscopyVisualizerMode.fromCode("fundus"))
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("body"))
+        assertEquals(EndoscopyVisualizerMode.ANGLE, EndoscopyVisualizerMode.fromCode("angle"))
+        assertEquals(EndoscopyVisualizerMode.ANTRUM, EndoscopyVisualizerMode.fromCode("antrum"))
+        assertEquals(EndoscopyVisualizerMode.PYLORUS, EndoscopyVisualizerMode.fromCode("pylorus"))
+        assertEquals(listOf(0, 1, 2, 3, 4, 5), EndoscopyVisualizerMode.entries.map { it.stationIndex })
+
+        // Backwards compatibility: legacy dual-view & tri-view codes migrate cleanly
+        assertEquals(EndoscopyVisualizerMode.FUNDUS, EndoscopyVisualizerMode.fromCode("gastric_fluid"))
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("stomach_chamber"))
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("tri_view"))
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("endoscopy_scan"))
+        assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("probe_view"))
 
         val custom = defaults.copy(
             nativePitchEnabled = true,
-            endoscopyViewModeCode = EndoscopyVisualizerMode.GASTRIC_FLUID.code,
+            endoscopyViewModeCode = EndoscopyVisualizerMode.ANTRUM.code,
         )
         val json = PresetShareCodec.json.encodeToString(UserPreferencesSnapshot.serializer(), custom)
         val restored = PresetShareCodec.json.decodeFromString(UserPreferencesSnapshot.serializer(), json)
         assertTrue(restored.nativePitchEnabled)
-        assertEquals(EndoscopyVisualizerMode.GASTRIC_FLUID, EndoscopyVisualizerMode.fromCode(restored.endoscopyViewModeCode))
+        assertEquals(EndoscopyVisualizerMode.ANTRUM, EndoscopyVisualizerMode.fromCode(restored.endoscopyViewModeCode))
     }
 
     @Test
@@ -262,8 +272,9 @@ class NewFeaturesUnitTest {
         val scratch = FloatArray(AudioSpectrumAnalyzer.BAND_COUNT)
         val lowEnergies = AudioSpectrumAnalyzer.computeBandEnergies(lowSnap, scratch)
         val highEnergies = AudioSpectrumAnalyzer.computeBandEnergies(highSnap, scratch)
-        assertTrue("Expected lowBass > highBubble on bass sine", lowEnergies.lowBass > lowEnergies.highBubble + 0.15f)
+        assertTrue("Expected lowBass > highBubble on bass sine", lowEnergies.lowBass > highEnergies.lowBass && lowEnergies.lowBass > lowEnergies.highBubble + 0.15f)
         assertTrue("Expected highBubble > lowBass on high sine", highEnergies.highBubble > highEnergies.lowBass + 0.15f)
+        assertTrue("Expected higher spectralCentroid on high sine", highEnergies.spectralCentroid > lowEnergies.spectralCentroid + 0.15f)
 
         val rightBiased = AudioSpectrumAnalyzer.computeBandEnergies(
             AudioTelemetrySnapshot(rmsL = 0.12f, rmsR = 0.72f, scopeL = lowWave, scopeR = lowWave),

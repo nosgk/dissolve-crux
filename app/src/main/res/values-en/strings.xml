@@ -499,20 +499,35 @@
     <string name="settings_native_pitch_off_status">Off · Source pitch &amp; speed controls apply normally</string>
     <string name="badge_native_pitch_active">Native Pitch</string>
 
-    <!-- Biological Gastric Endoscopy Dual-View Engine (Vore Organic Realism) -->
-    <string name="endo_monitor_title">Bio-Gastroscopy</string>
-    <string name="endo_view_chamber">Chamber</string>
-    <string name="endo_view_fluid">Gastric Acid</string>
-    <string name="endo_osd_chamber_tag">ENDO-01 · CHAMBER</string>
-    <string name="endo_osd_clench_fmt">CLENCH %1$d%% · %2$d mmHg</string>
-    <string name="endo_stage_warm_embrace">WARM EMBRACE</string>
-    <string name="endo_stage_gastric_clasp">GASTRIC CLASP</string>
-    <string name="endo_stage_active_churn">ACTIVE CHURN</string>
-    <string name="endo_stage_deep_crush">DEEP CRUSH</string>
-    <string name="endo_osd_acid_act_fmt">ACID ACT %1$d%%</string>
-    <string name="endo_osd_submersion_fmt">SUBMERSION %1$d%%</string>
-    <string name="endo_fluid_stage_soak">WARM SOAK</string>
-    <string name="endo_fluid_stage_surge">ACID SURGE</string>
-    <string name="endo_fluid_stage_boil">VISCOUS BOIL</string>
-    <string name="endo_fluid_stage_dissolve">DEEP DISSOLVE</string>
+    <!-- Immersive Real-Scene Living Gastric Endoscopy Engine (Multi-Anatomical Inspection) -->
+    <string name="endo_monitor_title">Live Gastroscopy</string>
+    <string name="endo_station_cardia">Cardia</string>
+    <string name="endo_station_fundus">Fundus</string>
+    <string name="endo_station_body">Body</string>
+    <string name="endo_station_angle">Angle</string>
+    <string name="endo_station_antrum">Antrum</string>
+    <string name="endo_station_pylorus">Pylorus</string>
+    <string name="endo_auto_tour">Tour</string>
+
+    <string name="endo_body_zone_upper">Upper</string>
+    <string name="endo_body_zone_mid">Mid</string>
+    <string name="endo_body_zone_lower">Lower</string>
+    <string name="endo_wall_panoramic">Full</string>
+    <string name="endo_wall_greater">Greater</string>
+    <string name="endo_wall_lesser">Lesser</string>
+    <string name="endo_wall_anterior">Anterior</string>
+    <string name="endo_wall_posterior">Posterior</string>
+
+    <string name="endo_sub_cardia">Cardiac Sphincter</string>
+    <string name="endo_sub_fundus">Mucus Lake Vault</string>
+    <string name="endo_sub_angle">Incisura Arch</string>
+    <string name="endo_sub_antrum">Peristaltic Ring</string>
+    <string name="endo_sub_pylorus">Pyloric Valve</string>
+
+    <string name="endo_osd_fluid_fmt">FLUID %1$d%%</string>
+    <string name="endo_osd_contract_fmt">CLENCH %1$d%%</string>
+    <string name="endo_state_calm">SOFT PERISTALSIS</string>
+    <string name="endo_state_secrete">FLUID SECRETION</string>
+    <string name="endo_state_peristalsis">RUGAE MOTION</string>
+    <string name="endo_state_clench">DEEP CONTRACTION</string>
 </resources>

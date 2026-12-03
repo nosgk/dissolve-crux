@@ -231,12 +231,26 @@ object AudioSpectrumAnalyzer {
         val stereoTilt = ((telemetry.peakR - telemetry.peakL) * 0.55f + (telemetry.rmsR - telemetry.rmsL) * 0.65f)
             .coerceIn(-1f, 1f)
 
+        var weightedBinSum = 0f
+        var totalBinWeight = 0f
+        for (i in 0 until BAND_COUNT) {
+            val w = scratchBands[i] * scratchBands[i]
+            weightedBinSum += w * (i.toFloat() / (BAND_COUNT - 1).toFloat())
+            totalBinWeight += w
+        }
+        val centroid = if (totalBinWeight > 1e-4f) {
+            (weightedBinSum / totalBinWeight).coerceIn(0f, 1f)
+        } else {
+            0.35f
+        }
+
         return AudioBandEnergies(
             lowBass = lowBass,
             midPeristalsis = midPeristalsis,
             highBubble = highBubble,
             overallEnergy = (rmsAvg * 0.6f + peakMax * 0.4f).coerceIn(0f, 1f),
             stereoTilt = stereoTilt,
+            spectralCentroid = centroid,
         )
     }
 }
@@ -248,6 +262,7 @@ data class AudioBandEnergies(
     val highBubble: Float = 0f,
     val overallEnergy: Float = 0f,
     val stereoTilt: Float = 0f,
+    val spectralCentroid: Float = 0.35f,
 ) {
     companion object {
         val Silent = AudioBandEnergies()

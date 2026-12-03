@@ -44,15 +44,32 @@ enum class StudioOrientationMode(val code: String) {
     }
 }
 
-enum class EndoscopyVisualizerMode(val code: String) {
-    STOMACH_CHAMBER("stomach_chamber"),
-    GASTRIC_FLUID("gastric_fluid");
+/**
+ * Real gastroscopy anatomical inspection stations along the living gastric cavity:
+ * 贲门 (Cardia) → 胃底 (Fundus) → 胃体 (Body) → 胃角 (Angle) → 胃窦 (Antrum) → 幽门 (Pylorus).
+ */
+enum class EndoscopyVisualizerMode(
+    val code: String,
+    val stationIndex: Int,
+) {
+    CARDIA("cardia", 0),
+    FUNDUS("fundus", 1),
+    BODY("body", 2),
+    ANGLE("angle", 3),
+    ANTRUM("antrum", 4),
+    PYLORUS("pylorus", 5);
+
+    fun nextStation(): EndoscopyVisualizerMode = entries[(ordinal + 1) % entries.size]
 
     companion object {
         fun fromCode(code: String?): EndoscopyVisualizerMode = when (code) {
-            "gastric_fluid" -> GASTRIC_FLUID
-            "stomach_chamber", "endoscopy_scan", "probe_view", "tri_view" -> STOMACH_CHAMBER
-            else -> STOMACH_CHAMBER
+            "cardia" -> CARDIA
+            "fundus", "gastric_fluid" -> FUNDUS
+            "body", "stomach_chamber", "endoscopy_scan", "probe_view", "tri_view" -> BODY
+            "angle" -> ANGLE
+            "antrum" -> ANTRUM
+            "pylorus" -> PYLORUS
+            else -> BODY
         }
     }
 }
@@ -74,7 +91,7 @@ data class UserPreferencesSnapshot(
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
     val randomAlgorithmCode: String = RandomAlgorithmMode.REDUCE_REPEAT.code,
     val nativePitchEnabled: Boolean = false,
-    val endoscopyViewModeCode: String = EndoscopyVisualizerMode.STOMACH_CHAMBER.code,
+    val endoscopyViewModeCode: String = EndoscopyVisualizerMode.BODY.code,
 )
 
 @Serializable
@@ -222,7 +239,7 @@ class PresetRepository(private val context: Context) {
             randomizerConfig = randomizerConfig,
             randomAlgorithmCode = prefs[Keys.RANDOM_ALGORITHM_CODE] ?: RandomAlgorithmMode.REDUCE_REPEAT.code,
             nativePitchEnabled = prefs[Keys.NATIVE_PITCH_ENABLED] ?: false,
-            endoscopyViewModeCode = prefs[Keys.ENDOSCOPY_VIEW_MODE] ?: EndoscopyVisualizerMode.STOMACH_CHAMBER.code,
+            endoscopyViewModeCode = prefs[Keys.ENDOSCOPY_VIEW_MODE] ?: EndoscopyVisualizerMode.BODY.code,
         )
     }
 
