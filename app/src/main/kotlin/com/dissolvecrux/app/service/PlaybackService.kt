@@ -20,6 +20,8 @@ import androidx.media3.session.MediaSessionService
 import com.dissolvecrux.app.MainActivity
 import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.AudioEngineController
+import com.dissolvecrux.app.audio.DecodeCacheStats
+import com.dissolvecrux.app.audio.DecodePrecacheResult
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
 import com.dissolvecrux.app.audio.OggAssetDecoder
@@ -29,6 +31,7 @@ import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.BundledSoundPackRepository
 import com.dissolvecrux.app.data.PresetRepository
 import com.dissolvecrux.app.data.PresetShareCodec
+import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.RandomizerConfig
 import com.dissolvecrux.app.data.SoundLibraryMerger
 import com.dissolvecrux.app.data.SoundPack
@@ -47,6 +50,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -79,6 +83,9 @@ data class PlaybackServiceState(
     val userLibrary: UserLibraryState = UserLibraryState(),
     val libraryRevision: Int = 0,
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
+    val randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+    val decodeCacheStats: DecodeCacheStats = DecodeCacheStats(),
+    val precacheProgress: Pair<Int, Int>? = null,
 )
 
 /**
@@ -111,6 +118,7 @@ class PlaybackService : MediaSessionService() {
     private var persistSceneJob: Job? = null
     private var sceneSyncJob: Job? = null
     private var deferredLoadJob: Job? = null
+    private var precacheJob: Job? = null
 
     @Volatile
     private var sceneRevision: Long = 0L
@@ -242,6 +250,16 @@ class PlaybackService : MediaSessionService() {
             }
         }
 
+        serviceScope.launch {
+            engineController.decodeCacheStats.collect { stats ->
+                _runtimeState.value = _runtimeState.value.copy(decodeCacheStats = stats)
+            }
+        }
+
+        serviceScope.launch {
+            engineController.refreshDecodeCacheStats()
+        }
+
         val banner = NativeAudioBridge.nativeGetEngineBanner()
         _runtimeState.value = PlaybackServiceState(
             ready = false,
@@ -259,10 +277,12 @@ class PlaybackService : MediaSessionService() {
             val prefs = presetRepository.loadSnapshot()
             val appLang = AppLanguage.fromCode(prefs.languageCode)
             val orientMode = StudioOrientationMode.fromCode(prefs.orientationModeCode)
+            val randomAlgo = RandomAlgorithmMode.fromCode(prefs.randomAlgorithmCode)
             effectiveSoundPack = SoundLibraryMerger.merge(bundledSoundPack, prefs.userLibrary)
             val localizedBuiltIns = buildLocalizedBuiltIns(appLang)
             val allPresets = localizedBuiltIns + prefs.userPresets
             engineController.setChannelTrimDb(prefs.leftTrimDb, prefs.rightTrimDb)
+            engineController.setRandomAlgorithm(randomAlgo)
             if (userModifiedSceneBeforeRestore) {
                 val cur = _runtimeState.value
                 val curActiveId = cur.presets.getOrNull(cur.activePresetIndex)?.id
@@ -284,6 +304,7 @@ class PlaybackService : MediaSessionService() {
                     userLibrary = prefs.userLibrary,
                     libraryRevision = cur.libraryRevision + 1,
                     randomizerConfig = prefs.randomizerConfig,
+                    randomAlgorithm = randomAlgo,
                 )
                 syncMediaSessionMetadata()
                 if (sceneSyncJob == null) {
@@ -314,6 +335,7 @@ class PlaybackService : MediaSessionService() {
                 userLibrary = prefs.userLibrary,
                 libraryRevision = _runtimeState.value.libraryRevision + 1,
                 randomizerConfig = prefs.randomizerConfig,
+                randomAlgorithm = randomAlgo,
             )
             syncMediaSessionMetadata()
             scheduleSceneSync()
@@ -339,6 +361,7 @@ class PlaybackService : MediaSessionService() {
         persistSceneJob?.cancel()
         sceneSyncJob?.cancel()
         deferredLoadJob?.cancel()
+        precacheJob?.cancel()
         sleepTimerController.cancel()
         becomingNoisyReceiver.unregister()
         audioFocusController.abandonFocus()
@@ -602,6 +625,7 @@ class PlaybackService : MediaSessionService() {
             pack = effectiveSoundPack,
             favorites = st.favoriteSoundSetIds,
             config = config,
+            mode = st.randomAlgorithm,
         )
         val nextScene = st.scene.copy(
             soundscapes = st.scene.soundscapes.map { if (it.id == activeSc.id) randomizedSc else it },
@@ -622,6 +646,7 @@ class PlaybackService : MediaSessionService() {
             favorites = st.favoriteSoundSetIds,
             config = config,
             isChinese = isZh,
+            mode = st.randomAlgorithm,
         )
         updateRandomizerConfig(config)
         if (!saveAsNewPreset) {
@@ -630,7 +655,7 @@ class PlaybackService : MediaSessionService() {
         }
 
         val presetName = customName?.trim()?.takeIf { it.isNotEmpty() }
-            ?: SoundscapeRandomizer.generatePresetName(isZh)
+            ?: SoundscapeRandomizer.generatePresetName(isZh, mode = st.randomAlgorithm)
         val newPreset = SavedPreset(
             id = "user_${UUID.randomUUID()}",
             name = presetName,
@@ -877,6 +902,58 @@ class PlaybackService : MediaSessionService() {
         _runtimeState.value = _runtimeState.value.copy(orientationMode = mode)
         serviceScope.launch {
             presetRepository.setOrientationMode(mode)
+        }
+    }
+
+    fun setRandomAlgorithm(mode: RandomAlgorithmMode) {
+        _runtimeState.value = _runtimeState.value.copy(randomAlgorithm = mode)
+        engineController.setRandomAlgorithm(mode)
+        serviceScope.launch {
+            presetRepository.setRandomAlgorithm(mode)
+        }
+    }
+
+    fun refreshDecodeCacheStats() {
+        serviceScope.launch {
+            engineController.refreshDecodeCacheStats()
+        }
+    }
+
+    fun startDecodePrecache(onFinished: (DecodePrecacheResult) -> Unit = {}) {
+        if (precacheJob?.isActive == true) return
+        val packSnapshot = effectiveSoundPack
+        precacheJob = serviceScope.launch {
+            try {
+                val result = engineController.precacheAllClips(packSnapshot) { done, total, stats ->
+                    _runtimeState.update { cur ->
+                        cur.copy(
+                            precacheProgress = done to total,
+                            decodeCacheStats = stats,
+                        )
+                    }
+                }
+                onFinished(result)
+            } finally {
+                _runtimeState.update { it.copy(precacheProgress = null) }
+                engineController.refreshDecodeCacheStats()
+            }
+        }
+    }
+
+    fun cancelDecodePrecache() {
+        precacheJob?.cancel()
+        precacheJob = null
+        _runtimeState.value = _runtimeState.value.copy(precacheProgress = null)
+        refreshDecodeCacheStats()
+    }
+
+    fun clearDecodeCache(onCleared: (Long) -> Unit = {}) {
+        precacheJob?.cancel()
+        precacheJob = null
+        _runtimeState.value = _runtimeState.value.copy(precacheProgress = null)
+        serviceScope.launch {
+            val freed = engineController.clearDecodeCache()
+            onCleared(freed)
         }
     }
 

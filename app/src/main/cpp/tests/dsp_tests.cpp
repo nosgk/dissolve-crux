@@ -568,6 +568,142 @@ void testUnifiedLoopingSourceAndUnboundedTrim() {
     std::printf("[PASS] testUnifiedLoopingSourceAndUnboundedTrim (maxL=%.3f, maxR=%.5f)\n", maxL, maxR);
 }
 
+void testTrueRandomAndAntiRepeatModes() {
+    // 1. OS-seeded TrueRandomEngine produces distinct streams and hits all buckets uniformly.
+    TrueRandomEngine osA(0);
+    TrueRandomEngine osB(0);
+    bool anyDiff = false;
+    std::array<int, 10> buckets{};
+    for (int i = 0; i < 1000; ++i) {
+        const uint64_t a = osA.nextU64();
+        const uint64_t b = osB.nextU64();
+        if (a != b) anyDiff = true;
+        buckets[osA.nextIndex(10)]++;
+    }
+    assert(anyDiff);
+    for (int c : buckets) {
+        assert(c > 40 && c < 180);
+    }
+
+    // 2. ReduceRepeat shuffle bag covers all N items per cycle and avoids immediate repeats across boundaries.
+    TrueRandomEngine rng(1337);
+    AntiRepeatSelector selector;
+    selector.reset(6);
+    std::array<bool, 6> seenFirstCycle{};
+    size_t prev = 999;
+    for (int i = 0; i < 60; ++i) {
+        size_t idx = 0;
+        const size_t n = selector.draw(1, RandomMode::ReduceRepeat, rng, &idx, 1);
+        assert(n == 1 && idx < 6);
+        if (i < 6) seenFirstCycle[idx] = true;
+        if (i > 0) assert(idx != prev);
+        prev = idx;
+    }
+    for (bool s : seenFirstCycle) assert(s);
+
+    // 3. Standard mode is independent & memoryless (exhibits natural consecutive repeats over 200 draws on N=4).
+    selector.reset(4);
+    int consecutiveRepeats = 0;
+    std::array<int, 4> stdCounts{};
+    prev = 999;
+    for (int i = 0; i < 200; ++i) {
+        size_t idx = 0;
+        const size_t n = selector.draw(1, RandomMode::Standard, rng, &idx, 1);
+        assert(n == 1 && idx < 4);
+        stdCounts[idx]++;
+        if (i > 0 && idx == prev) ++consecutiveRepeats;
+        prev = idx;
+    }
+    for (int c : stdCounts) assert(c > 15);
+    assert(consecutiveRepeats > 10);
+
+    // 4. Multi-item draw (overlay burst) returns strictly distinct indices.
+    selector.reset(6);
+    for (int i = 0; i < 30; ++i) {
+        std::array<size_t, 4> burst{};
+        const size_t n = selector.draw(4, RandomMode::ReduceRepeat, rng, burst.data(), 4);
+        assert(n == 4);
+        for (size_t a = 0; a < n; ++a) {
+            for (size_t b = a + 1; b < n; ++b) {
+                assert(burst[a] != burst[b]);
+            }
+        }
+    }
+    std::printf("[PASS] testTrueRandomAndAntiRepeatModes (stdRepeats=%d)\n", consecutiveRepeats);
+}
+
+void testMaterialOverlayIntervalAndLooping() {
+    constexpr float kSr = 48000.0f;
+    std::vector<std::shared_ptr<const PcmClip>> clips;
+    for (int i = 0; i < 6; ++i) {
+        clips.push_back(makeSineClip(
+                "clip_" + std::to_string(i),
+                44100,
+                1,
+                22050,
+                220.0f + 55.0f * static_cast<float>(i),
+                0.45f,
+                22 + i * 3));
+    }
+
+    // 1. IntervalSourceNode defaults to single-random (1 material per trigger)
+    IntervalSourceNode iNode("i_ov", "Gurgles", clips, 2026);
+    iNode.setParameters(1.0f, 5.0f, 8.0f, 0.9f, 1.1f, -0.5f, 0.5f, true, false, 1.0f, false, 2, 4);
+    iNode.prepare(kSr);
+    iNode.triggerNowForTest();
+    std::vector<float> outL(1024, 0.0f), outR(1024, 0.0f);
+    iNode.render(outL.data(), outR.data(), 1024);
+    assert(iNode.lastSpawnedCount() == 1);
+    assert(iNode.activeVoiceCount() == 1);
+
+    // 2. Enabling overlay [2..4] spawns 2..4 distinct simultaneous voices per trigger
+    iNode.setParameters(1.0f, 5.0f, 8.0f, 0.9f, 1.1f, -0.5f, 0.5f, true, false, 1.0f, true, 2, 4);
+    int minBurst = 99, maxBurst = 0;
+    for (int t = 0; t < 24; ++t) {
+        iNode.triggerNowForTest();
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        iNode.render(outL.data(), outR.data(), 512);
+        const int spawned = iNode.lastSpawnedCount();
+        assert(spawned >= 2 && spawned <= 4);
+        minBurst = std::min(minBurst, spawned);
+        maxBurst = std::max(maxBurst, spawned);
+        for (int s = 0; s < 512; ++s) {
+            assert(std::isfinite(outL[s]) && std::isfinite(outR[s]));
+        }
+    }
+    assert(maxBurst > minBurst);
+
+    // 3. LoopingSourceNode defaults to 1 random clip, overlays [2..4] when enabled, and cleanly returns to 1
+    LoopingSourceNode lNode("l_ov", "Loops", clips, 2027);
+    lNode.setParameters(1.0f, 1.0f, 4.0f, 6.0f, 0.95f, 1.05f, -0.5f, 0.5f, true, false, false, 2, 4);
+    lNode.prepare(kSr);
+    assert(lNode.nonFadingVoiceCount() == 1);
+
+    lNode.setParameters(1.0f, 1.0f, 4.0f, 6.0f, 0.95f, 1.05f, -0.5f, 0.5f, true, false, true, 2, 4);
+    std::fill(outL.begin(), outL.end(), 0.0f);
+    std::fill(outR.begin(), outR.end(), 0.0f);
+    lNode.render(outL.data(), outR.data(), 1024);
+    const int overlaidCount = lNode.nonFadingVoiceCount();
+    assert(overlaidCount >= 2 && overlaidCount <= 4);
+
+    // Disable overlay -> fades extra layers down and returns strictly to 1 non-fading loop
+    lNode.setParameters(1.0f, 1.0f, 4.0f, 6.0f, 0.95f, 1.05f, -0.5f, 0.5f, true, false, false, 2, 4);
+    for (int blk = 0; blk < 20; ++blk) {
+        std::fill(outL.begin(), outL.end(), 0.0f);
+        std::fill(outR.begin(), outR.end(), 0.0f);
+        lNode.render(outL.data(), outR.data(), 1024);
+        for (int s = 0; s < 1024; ++s) {
+            assert(std::isfinite(outL[s]) && std::isfinite(outR[s]));
+        }
+    }
+    assert(lNode.nonFadingVoiceCount() == 1);
+    assert(lNode.activeVoiceCount() == 1);
+
+    std::printf("[PASS] testMaterialOverlayIntervalAndLooping (burst=%d..%d, loopOverlay=%d)\n",
+                minBurst, maxBurst, overlaidCount);
+}
+
 }  // namespace
 
 int main() {
@@ -583,6 +719,8 @@ int main() {
     testChannelTrimAndLockFreeTelemetry();
     testAll15AsmrFilters();
     testUnifiedLoopingSourceAndUnboundedTrim();
+    testTrueRandomAndAntiRepeatModes();
+    testMaterialOverlayIntervalAndLooping();
     std::printf("ALL C++ DSP & SCHEDULER TESTS PASSED.\n");
     return 0;
 }

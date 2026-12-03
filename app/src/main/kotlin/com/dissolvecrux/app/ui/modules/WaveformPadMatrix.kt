@@ -64,10 +64,12 @@ import com.dissolvecrux.app.audio.EffectiveMuteMap
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.AudioClipSpec
+import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.SoundCategoryCatalog
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
+import com.dissolvecrux.app.data.SoundscapeRandomizer
 import com.dissolvecrux.app.data.StudioSoundCategory
 import com.dissolvecrux.app.data.WaveformEnvelopeCache
 import com.dissolvecrux.app.ui.LocalAppContext
@@ -97,6 +99,7 @@ fun WaveformPadMatrix(
     favoriteSoundSetIds: Set<String>,
     envelopeRevision: Int,
     columns: Int,
+    randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
     onSelectCategory: (StudioSoundCategory) -> Unit,
     onOpenLayerDrawer: () -> Unit,
     onSelectTrack: (String) -> Unit,
@@ -569,7 +572,13 @@ fun WaveformPadMatrix(
                                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                             batchFolderIds = batchFolderIds + setDef.id
                                         },
-                                        onAudition = { setDef.clips.firstOrNull()?.let(onPreviewClip) },
+                                        onAudition = {
+                                            SoundscapeRandomizer.pickAuditionClip(
+                                                setDef.id,
+                                                setDef.clips,
+                                                randomAlgorithm,
+                                            )?.let(onPreviewClip)
+                                        },
                                         onToggleFavorite = { onToggleFavorite(setDef.id) },
                                         modifier = Modifier.weight(1f),
                                     )
@@ -638,7 +647,13 @@ private fun MountedSourcePadCard(
     val isZh = LocalAppContext.current.isChineseLocale()
     val palette = StudioTheme.colors
     val audible = track.active && !effectivelyMuted
-    val badgeTag = if (track.isInterval) "RND" else "LOOP"
+    val baseTag = if (track.isInterval) "RND" else "LOOP"
+    val badgeTag = if (track.materialOverlayEnabled) {
+        val (ovLo, ovHi) = track.normalizedOverlayRange()
+        if (ovLo == ovHi) "$baseTag ×$ovLo" else "$baseTag ×$ovLo-$ovHi"
+    } else {
+        baseTag
+    }
     val title = SoundCategoryCatalog.compactDisplayName(soundSet, track.name, isZh)
     val envelopeBars = remember(track.soundSetId, track.isInterval, envelopeRevision) {
         WaveformEnvelopeCache.getEnvelope(track.soundSetId, isLooping = !track.isInterval)

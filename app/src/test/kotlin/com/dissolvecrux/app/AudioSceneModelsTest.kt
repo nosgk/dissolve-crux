@@ -133,7 +133,8 @@ class AudioSceneModelsTest {
             name = loopSet.nameEn,
             isInterval = false,
         )
-        assertEquals(listOf(loopSet.clips.first().key), defaultLoop.resolveActiveClipKeys(loopSet))
+        assertFalse(defaultLoop.materialOverlayEnabled)
+        assertEquals(loopSet.clips.size, defaultLoop.resolveActiveClipKeys(loopSet).size)
 
         val pickedKey = loopSet.clips[4].key
         val pickedKey2 = loopSet.clips[5].key

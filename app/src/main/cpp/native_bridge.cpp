@@ -198,6 +198,23 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetSleepTimerGain(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetRandomAlgorithm(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jint mode) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    const auto randomMode = dissolve::dsp::randomModeFromInt(mode);
+    auto& driver = ensureDriverLocked();
+    driver.engine().setRandomMode(randomMode);
+    for (auto& pair : gIntervalNodes) {
+        if (pair.second) pair.second->setRandomMode(randomMode);
+    }
+    for (auto& pair : gLoopingNodes) {
+        if (pair.second) pair.second->setRandomMode(randomMode);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeBeginSceneUpdate(
         JNIEnv* /* env */,
         jobject /* thiz */) {
@@ -241,6 +258,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
         jfloat pitchMax,
         jfloat panMin,
         jfloat panMax,
+        jboolean overlayEnabled,
+        jint overlayMin,
+        jint overlayMax,
         jboolean active,
         jboolean effectiveMuted) {
     const std::string scId = jstringToStd(env, jSoundscapeId);
@@ -252,8 +272,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
     auto sc = findStagedSoundscape(scId);
     if (!sc) return;
 
+    auto& engine = ensureDriverLocked().engine();
     std::shared_ptr<dissolve::dsp::IntervalSourceNode> node;
-    auto clips = ensureDriverLocked().engine().resolveClips(keys);
+    auto clips = engine.resolveClips(keys);
     auto existing = gIntervalNodes.find(nodeId);
     if (existing != gIntervalNodes.end() && existing->second->soundSetId() == setId) {
         node = existing->second;
@@ -263,10 +284,12 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddIntervalSource(
     } else {
         node = std::make_shared<dissolve::dsp::IntervalSourceNode>(nodeId, setId, std::move(clips));
     }
+    node->setRandomMode(engine.randomMode());
     node->setParameters(
             volume, intervalMinSec, intervalMaxSec,
             pitchMin, pitchMax, panMin, panMax,
-            active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch);
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch,
+            overlayEnabled == JNI_TRUE, overlayMin, overlayMax);
 
     sc->intervalSources_.push_back(node);
     gStaged->intervalMap[nodeId] = node;
@@ -288,6 +311,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
         jfloat pitchMax,
         jfloat panMin,
         jfloat panMax,
+        jboolean overlayEnabled,
+        jint overlayMin,
+        jint overlayMax,
         jboolean active,
         jboolean effectiveMuted) {
     const std::string scId = jstringToStd(env, jSoundscapeId);
@@ -299,8 +325,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
     auto sc = findStagedSoundscape(scId);
     if (!sc) return;
 
+    auto& engine = ensureDriverLocked().engine();
     std::shared_ptr<dissolve::dsp::LoopingSourceNode> node;
-    auto clips = ensureDriverLocked().engine().resolveClips(keys);
+    auto clips = engine.resolveClips(keys);
     auto existing = gLoopingNodes.find(nodeId);
     if (existing != gLoopingNodes.end() && existing->second->soundSetId() == setId) {
         node = existing->second;
@@ -310,10 +337,12 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeAddLoopingSource(
     } else {
         node = std::make_shared<dissolve::dsp::LoopingSourceNode>(nodeId, setId, std::move(clips));
     }
+    node->setRandomMode(engine.randomMode());
     node->setParameters(
             volume, pitch, intervalMinSec, intervalMaxSec,
             pitchMin, pitchMax, panMin, panMax,
-            active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE,
+            overlayEnabled == JNI_TRUE, overlayMin, overlayMax);
 
     sc->loopingSources_.push_back(node);
     gStaged->loopingMap[nodeId] = node;
@@ -551,6 +580,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateIntervalNode(
         jfloat pitchMax,
         jfloat panMin,
         jfloat panMax,
+        jboolean overlayEnabled,
+        jint overlayMin,
+        jint overlayMax,
         jboolean active,
         jboolean effectiveMuted) {
     const std::string id = jstringToStd(env, jNodeId);
@@ -560,7 +592,8 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateIntervalNode(
         it->second->setParameters(
                 volume, intervalMinSec, intervalMaxSec,
                 pitchMin, pitchMax, panMin, panMax,
-                active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch);
+                active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch,
+                overlayEnabled == JNI_TRUE, overlayMin, overlayMax);
     }
 }
 
@@ -590,6 +623,9 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateLoopingNode(
         jfloat pitchMax,
         jfloat panMin,
         jfloat panMax,
+        jboolean overlayEnabled,
+        jint overlayMin,
+        jint overlayMax,
         jboolean active,
         jboolean effectiveMuted) {
     const std::string id = jstringToStd(env, jNodeId);
@@ -599,7 +635,8 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeUpdateLoopingNode(
         it->second->setParameters(
                 volume, pitch, intervalMinSec, intervalMaxSec,
                 pitchMin, pitchMax, panMin, panMax,
-                active == JNI_TRUE, effectiveMuted == JNI_TRUE);
+                active == JNI_TRUE, effectiveMuted == JNI_TRUE,
+                overlayEnabled == JNI_TRUE, overlayMin, overlayMax);
     }
 }
 

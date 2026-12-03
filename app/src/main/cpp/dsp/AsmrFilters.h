@@ -3,6 +3,7 @@
 #include "Filters.h"
 #include "Panner.h"
 #include "Smoother.h"
+#include "TrueRandom.h"
 
 #include <algorithm>
 #include <array>
@@ -211,26 +212,19 @@ struct FracDelayLine {
 };
 
 /**
- * Fast lock-free xorshift64* PRNG for organic noise / breath carrier / particle drift.
+ * Lock-free OS-entropy-seeded Xoshiro256++ RNG for organic noise / breath carrier / particle drift.
  */
 struct FastRng {
-    uint64_t state = 0x9e3779b97f4a7c15ULL;
+    TrueRandomEngine engine;
 
-    explicit FastRng(uint64_t seed = 0x9e3779b97f4a7c15ULL) : state(seed ? seed : 1ULL) {}
+    explicit FastRng(uint64_t seed = 0) : engine(seed) {}
 
     inline uint64_t nextU64() {
-        uint64_t x = state;
-        x ^= x >> 12;
-        x ^= x << 25;
-        x ^= x >> 27;
-        state = x;
-        return x * 0x2545F4914F6CDD1DULL;
+        return engine.nextU64();
     }
 
     inline float nextBipolar() {
-        // [-1, 1]
-        const uint32_t bits = static_cast<uint32_t>(nextU64() >> 40);
-        return (static_cast<float>(bits) * (1.0f / 8388608.0f)) - 1.0f;
+        return engine.nextBipolar();
     }
 };
 
@@ -241,7 +235,7 @@ struct PinkNoiseGen {
     FastRng rng;
     float b0 = 0.0f, b1 = 0.0f, b2 = 0.0f;
 
-    explicit PinkNoiseGen(uint64_t seed = 0x243f6a8885a308d3ULL) : rng(seed) {}
+    explicit PinkNoiseGen(uint64_t seed = 0) : rng(seed) {}
 
     inline float nextPink() {
         const float white = rng.nextBipolar();
@@ -594,7 +588,7 @@ protected:
     }
 
 private:
-    asmr_detail::FastRng rng_{0x6a09e667f3bcc908ULL};
+    asmr_detail::FastRng rng_;
     std::array<float, 4> walkPos_{};
     std::array<float, 4> walkTarget_{};
     std::array<int, 4> walkCountdown_{};
@@ -763,8 +757,8 @@ private:
     asmr_detail::StereoBiquad lp2_;
     asmr_detail::StereoBiquad bodyPeak_;
     asmr_detail::StereoBiquad rumbleLp_;
-    asmr_detail::PinkNoiseGen pinkL_{0x1122334455667788ULL};
-    asmr_detail::PinkNoiseGen pinkR_{0x8877665544332211ULL};
+    asmr_detail::PinkNoiseGen pinkL_;
+    asmr_detail::PinkNoiseGen pinkR_;
 };
 
 /**
@@ -1374,7 +1368,7 @@ private:
     asmr_detail::FracDelayLine ringR_;
     asmr_detail::OnePoleLp washLpL_;
     asmr_detail::OnePoleLp washLpR_;
-    asmr_detail::FastRng rng_{0x510e527fade682d1ULL};
+    asmr_detail::FastRng rng_;
     float prevWashL_ = 0.0f;
     float prevWashR_ = 0.0f;
 };
@@ -1592,8 +1586,8 @@ private:
     std::array<asmr_detail::StereoBiquad, kBands> synthesis_{};
     std::array<float, kBands> envL_{};
     std::array<float, kBands> envR_{};
-    asmr_detail::PinkNoiseGen noiseL_{0xbb67ae8584caa73bULL};
-    asmr_detail::PinkNoiseGen noiseR_{0x3c6ef372fe94f82bULL};
+    asmr_detail::PinkNoiseGen noiseL_;
+    asmr_detail::PinkNoiseGen noiseR_;
     asmr_detail::StereoBiquad airShelf_;
 
     void updateAirShelf() {

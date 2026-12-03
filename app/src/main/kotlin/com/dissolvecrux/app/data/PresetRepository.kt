@@ -59,6 +59,7 @@ data class UserPreferencesSnapshot(
     val orientationModeCode: String = StudioOrientationMode.AUTO.code,
     val userLibrary: UserLibraryState = UserLibraryState(),
     val randomizerConfig: RandomizerConfig = RandomizerConfig(),
+    val randomAlgorithmCode: String = RandomAlgorithmMode.REDUCE_REPEAT.code,
 )
 
 @Serializable
@@ -154,6 +155,7 @@ class PresetRepository(private val context: Context) {
         val ORIENTATION_MODE = stringPreferencesKey("orientation_mode")
         val USER_LIBRARY_JSON = stringPreferencesKey("user_library_json")
         val RANDOMIZER_CONFIG_JSON = stringPreferencesKey("randomizer_config_json")
+        val RANDOM_ALGORITHM_CODE = stringPreferencesKey("random_algorithm_code")
     }
 
     val snapshotFlow: Flow<UserPreferencesSnapshot> = context.dissolveDataStore.data.map { prefs ->
@@ -201,6 +203,7 @@ class PresetRepository(private val context: Context) {
             orientationModeCode = prefs[Keys.ORIENTATION_MODE] ?: StudioOrientationMode.AUTO.code,
             userLibrary = userLibrary,
             randomizerConfig = randomizerConfig,
+            randomAlgorithmCode = prefs[Keys.RANDOM_ALGORITHM_CODE] ?: RandomAlgorithmMode.REDUCE_REPEAT.code,
         )
     }
 
@@ -277,6 +280,12 @@ class PresetRepository(private val context: Context) {
         val encoded = PresetShareCodec.json.encodeToString(RandomizerConfig.serializer(), config)
         context.dissolveDataStore.edit { prefs ->
             prefs[Keys.RANDOMIZER_CONFIG_JSON] = encoded
+        }
+    }
+
+    suspend fun setRandomAlgorithm(mode: RandomAlgorithmMode) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.RANDOM_ALGORITHM_CODE] = mode.code
         }
     }
 }

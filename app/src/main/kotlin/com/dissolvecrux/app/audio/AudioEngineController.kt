@@ -4,7 +4,9 @@ import android.content.Context
 import android.os.SystemClock
 import android.util.Log
 import com.dissolvecrux.app.data.AudioClipSpec
+import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.SoundPack
+import com.dissolvecrux.app.data.TrueRandom
 import com.dissolvecrux.app.data.WaveformEnvelopeCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -21,12 +23,20 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import java.util.Collections
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Duration.Companion.milliseconds
 
+data class DecodePrecacheResult(
+    val totalClips: Int,
+    val cachedClips: Int,
+    val newlyDecoded: Int,
+    val lowSpaceStopped: Boolean,
+)
+
 /**
- * Coordinates lazy parallel Ogg/local-audio->PCM decoding, clip preview audition,
- * cache pruning, and lock-free synchronization with Oboe.
+ * Coordinates lazy parallel Ogg/local-audio->PCM decoding backed by disk PCM decode caching,
+ * clip preview audition, cache pruning, true-random mode sync, and lock-free Oboe sync.
  */
 class AudioEngineController(
     private val context: Context,
@@ -36,14 +46,140 @@ class AudioEngineController(
     private val _preloadProgress = MutableStateFlow<Pair<Int, Int>?>(null)
     val preloadProgress: StateFlow<Pair<Int, Int>?> = _preloadProgress.asStateFlow()
 
+    private val _decodeCacheStats = MutableStateFlow(DecodeCacheStats())
+    val decodeCacheStats: StateFlow<DecodeCacheStats> = _decodeCacheStats.asStateFlow()
+
     @Volatile
     private var initialized = false
+
+    @Volatile
+    private var activeRandomMode: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT
 
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
         if (!initialized) {
             initialized = NativeAudioBridge.nativeInitEngine()
+            if (initialized) {
+                NativeAudioBridge.nativeSetRandomAlgorithm(activeRandomMode.nativeCode)
+            }
         }
         initialized
+    }
+
+    fun setRandomAlgorithm(mode: RandomAlgorithmMode) {
+        activeRandomMode = mode
+        if (initialized) {
+            NativeAudioBridge.nativeSetRandomAlgorithm(mode.nativeCode)
+        }
+    }
+
+    suspend fun refreshDecodeCacheStats(): DecodeCacheStats = withContext(Dispatchers.IO) {
+        val stats = AudioDecodeCache.computeStats(context)
+        _decodeCacheStats.value = stats
+        stats
+    }
+
+    suspend fun clearDecodeCache(): Long = withContext(Dispatchers.IO) {
+        val freed = AudioDecodeCache.clear(context)
+        _decodeCacheStats.value = AudioDecodeCache.computeStats(context)
+        freed
+    }
+
+    /**
+     * Pre-decodes all uncached audio clips in [pack] directly to the disk PCM cache
+     * without retaining full PCM buffers in RAM. Safe to run concurrently with playback
+     * and cleanly cancellable.
+     */
+    suspend fun precacheAllClips(
+        pack: SoundPack,
+        onProgress: (done: Int, total: Int, stats: DecodeCacheStats) -> Unit,
+    ): DecodePrecacheResult = withContext(Dispatchers.IO) {
+        val uniqueClips = LinkedHashMap<String, AudioClipSpec>()
+        for (set in pack.soundSets) {
+            for (clip in set.clips) {
+                uniqueClips.putIfAbsent(clip.key, clip)
+            }
+        }
+        val allClips = uniqueClips.values.toList()
+        val total = allClips.size
+        if (total == 0) {
+            val stats = refreshDecodeCacheStats()
+            return@withContext DecodePrecacheResult(0, 0, 0, lowSpaceStopped = false)
+        }
+
+        val cacheDir = AudioDecodeCache.cacheDir(context)
+        val missing = ArrayList<AudioClipSpec>()
+        var alreadyCached = 0
+        for (clip in allClips) {
+            coroutineContext.ensureActive()
+            if (AudioDecodeCache.isCached(cacheDir, clip)) {
+                alreadyCached++
+            } else {
+                missing.add(clip)
+            }
+        }
+
+        val initialStats = AudioDecodeCache.computeStats(cacheDir)
+        _decodeCacheStats.value = initialStats
+        onProgress(alreadyCached, total, initialStats)
+
+        if (missing.isEmpty()) {
+            return@withContext DecodePrecacheResult(
+                totalClips = total,
+                cachedClips = alreadyCached,
+                newlyDecoded = 0,
+                lowSpaceStopped = false,
+            )
+        }
+
+        val doneCounter = AtomicInteger(alreadyCached)
+        val newlyDecoded = AtomicInteger(0)
+        val lowSpaceFlag = AtomicBoolean(false)
+        val semaphore = Semaphore(4)
+
+        try {
+            coroutineScope {
+                missing.map { clip ->
+                    async(Dispatchers.IO) {
+                        coroutineContext.ensureActive()
+                        if (lowSpaceFlag.get()) return@async
+                        semaphore.withPermit {
+                            coroutineContext.ensureActive()
+                            if (lowSpaceFlag.get()) return@withPermit
+                            val ok = runCatching {
+                                AudioDecodeCache.ensurePrecached(context, clip)
+                            }.onFailure { err ->
+                                Log.w("DissolveAudio", "Precache failed for ${clip.key}: ${err.message}")
+                            }.getOrDefault(false)
+
+                            if (!ok && !AudioDecodeCache.hasSafeFreeSpace(cacheDir)) {
+                                lowSpaceFlag.set(true)
+                                return@withPermit
+                            }
+                            if (ok) {
+                                newlyDecoded.incrementAndGet()
+                            }
+                            val nowDone = doneCounter.incrementAndGet()
+                            if (nowDone == total || nowDone % 8 == 0) {
+                                val liveStats = AudioDecodeCache.computeStats(cacheDir)
+                                _decodeCacheStats.value = liveStats
+                                onProgress(nowDone, total, liveStats)
+                            }
+                        }
+                    }
+                }.awaitAll()
+            }
+        } finally {
+            val finalStats = AudioDecodeCache.computeStats(cacheDir)
+            _decodeCacheStats.value = finalStats
+            onProgress(doneCounter.get().coerceAtMost(total), total, finalStats)
+        }
+
+        DecodePrecacheResult(
+            totalClips = total,
+            cachedClips = (alreadyCached + newlyDecoded.get()).coerceAtMost(total),
+            newlyDecoded = newlyDecoded.get(),
+            lowSpaceStopped = lowSpaceFlag.get(),
+        )
     }
 
     fun hasAllClipsLoaded(track: SourceTrackState, pack: SoundPack): Boolean {
@@ -66,13 +202,18 @@ class AudioEngineController(
             for (src in sc.sources) {
                 if (!src.active || mutes.sourceMuted[src.id] == true) continue
                 val keys = src.resolveActiveClipKeys(setById[src.soundSetId])
-                keys.forEachIndexed { idx, key ->
-                    if (!loadedClipKeys.contains(key)) {
-                        if (idx < priorityPerTrack) {
-                            priority.add(key)
-                        } else if (key !in priority) {
-                            deferred.add(key)
-                        }
+                val unloaded = keys.filter { !loadedClipKeys.contains(it) }
+                // True-random shuffle unloaded keys before slicing priority batch so cold-start picks aren't biased to index 0..7
+                val randomizedUnloaded = if (unloaded.size > priorityPerTrack) {
+                    unloaded.shuffled(TrueRandom)
+                } else {
+                    unloaded
+                }
+                randomizedUnloaded.forEachIndexed { idx, key ->
+                    if (idx < priorityPerTrack) {
+                        priority.add(key)
+                    } else if (key !in priority) {
+                        deferred.add(key)
                     }
                 }
             }
@@ -123,7 +264,7 @@ class AudioEngineController(
                             semaphore.withPermit {
                                 coroutineContext.ensureActive()
                                 runCatching {
-                                    val decoded = OggAssetDecoder.decodeClip(context, clip)
+                                    val decoded = AudioDecodeCache.decodeOrLoad(context, clip)
                                     WaveformEnvelopeCache.recordFromPcm(
                                         soundSetId = setId,
                                         samples = decoded.samples,
@@ -150,9 +291,10 @@ class AudioEngineController(
                 if (reportProgress) {
                     _preloadProgress.value = null
                 }
+                _decodeCacheStats.value = AudioDecodeCache.computeStats(context)
                 Log.i(
                     "DissolveAudio",
-                    "Decoded $total audio material(s) in ${SystemClock.elapsedRealtime() - startedMs} ms",
+                    "Loaded/decoded $total audio material(s) in ${SystemClock.elapsedRealtime() - startedMs} ms",
                 )
             }
         }
@@ -173,7 +315,7 @@ class AudioEngineController(
         if (!loadedClipKeys.contains(clip.key)) {
             decodeMutex.withLock {
                 if (!loadedClipKeys.contains(clip.key)) {
-                    val decoded = runCatching { OggAssetDecoder.decodeClip(context, clip) }.getOrNull()
+                    val decoded = runCatching { AudioDecodeCache.decodeOrLoad(context, clip) }.getOrNull()
                         ?: return@withLock
                     NativeAudioBridge.nativeRegisterClip(
                         key = clip.key,
@@ -182,6 +324,7 @@ class AudioEngineController(
                         channels = decoded.channels,
                     )
                     loadedClipKeys.add(clip.key)
+                    _decodeCacheStats.value = AudioDecodeCache.computeStats(context)
                 }
             }
         }
@@ -233,6 +376,7 @@ class AudioEngineController(
         val setById = pack.soundSets.associateBy { it.id }
         val mutes = SceneMixCalculator.computeEffectiveMutes(scene)
 
+        NativeAudioBridge.nativeSetRandomAlgorithm(activeRandomMode.nativeCode)
         NativeAudioBridge.nativeBeginSceneUpdate()
         for (sc in scene.soundscapes) {
             NativeAudioBridge.nativeAddSoundscape(
@@ -244,6 +388,7 @@ class AudioEngineController(
             for (src in sc.sources) {
                 val keys = src.resolveActiveClipKeys(setById[src.soundSetId]).toTypedArray()
                 val effMuted = mutes.sourceMuted[src.id] ?: false
+                val (ovMin, ovMax) = src.normalizedOverlayRange()
                 if (src.isInterval) {
                     NativeAudioBridge.nativeAddIntervalSource(
                         soundscapeId = sc.id,
@@ -258,6 +403,9 @@ class AudioEngineController(
                         pitchMax = src.pitchMax,
                         panMin = src.panMin,
                         panMax = src.panMax,
+                        overlayEnabled = src.materialOverlayEnabled,
+                        overlayMin = ovMin,
+                        overlayMax = ovMax,
                         active = src.active,
                         effectiveMuted = effMuted,
                     )
@@ -275,6 +423,9 @@ class AudioEngineController(
                         pitchMax = src.pitchMax,
                         panMin = src.panMin,
                         panMax = src.panMax,
+                        overlayEnabled = src.materialOverlayEnabled,
+                        overlayMin = ovMin,
+                        overlayMax = ovMax,
                         active = src.active,
                         effectiveMuted = effMuted,
                     )
@@ -299,6 +450,7 @@ class AudioEngineController(
             )
             for (src in sc.sources) {
                 val effMuted = mutes.sourceMuted[src.id] ?: false
+                val (ovMin, ovMax) = src.normalizedOverlayRange()
                 if (src.isInterval) {
                     NativeAudioBridge.nativeUpdateIntervalNode(
                         nodeId = src.id,
@@ -310,6 +462,9 @@ class AudioEngineController(
                         pitchMax = src.pitchMax,
                         panMin = src.panMin,
                         panMax = src.panMax,
+                        overlayEnabled = src.materialOverlayEnabled,
+                        overlayMin = ovMin,
+                        overlayMax = ovMax,
                         active = src.active,
                         effectiveMuted = effMuted,
                     )
@@ -324,6 +479,9 @@ class AudioEngineController(
                         pitchMax = src.pitchMax,
                         panMin = src.panMin,
                         panMax = src.panMax,
+                        overlayEnabled = src.materialOverlayEnabled,
+                        overlayMin = ovMin,
+                        overlayMax = ovMax,
                         active = src.active,
                         effectiveMuted = effMuted,
                     )

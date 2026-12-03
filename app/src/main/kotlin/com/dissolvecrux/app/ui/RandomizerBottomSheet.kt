@@ -52,9 +52,11 @@ import androidx.compose.ui.unit.sp
 import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.ParamMapping
+import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.RandomizerArchetype
 import com.dissolvecrux.app.data.RandomizerConfig
 import com.dissolvecrux.app.data.SoundCategoryCatalog
+import com.dissolvecrux.app.data.SoundscapeRandomizer
 import com.dissolvecrux.app.data.StudioSoundCategory
 import kotlin.math.roundToInt
 
@@ -68,6 +70,7 @@ import kotlin.math.roundToInt
 @Composable
 fun RandomizerBottomSheet(
     initialConfig: RandomizerConfig,
+    hasFavorites: Boolean = false,
     onConfigChanged: (RandomizerConfig) -> Unit,
     onRandomizeSoundscape: (RandomizerConfig) -> Unit,
     onRandomizePreset: (RandomizerConfig, Boolean) -> Unit,
@@ -100,13 +103,13 @@ fun RandomizerBottomSheet(
                 .padding(horizontal = 16.dp, vertical = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            // Header
-            Row(
+            // Header + side-by-side "随机所有参数" & "重置参数" actions
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
@@ -123,8 +126,32 @@ fun RandomizerBottomSheet(
                         color = palette.goldBright,
                     )
                 }
-                TextButton(onClick = { updateCfg(RandomizerConfig()) }) {
-                    Text(tr(R.string.action_reset), color = palette.cyanSpatial)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    TextButton(
+                        onClick = {
+                            updateCfg(SoundscapeRandomizer.randomizeConfig(hasFavorites = hasFavorites))
+                        },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Casino,
+                            contentDescription = null,
+                            tint = palette.goldBright,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = tr(R.string.randomizer_randomize_all_params),
+                            color = palette.goldBright,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    TextButton(onClick = { updateCfg(RandomizerConfig()) }) {
+                        Text(tr(R.string.action_reset), color = palette.cyanSpatial)
+                    }
                 }
             }
 
@@ -275,6 +302,32 @@ fun RandomizerBottomSheet(
                         displayMultiplier = 100f,
                         onRangeChanged = { lo, hi ->
                             updateCfg(cfg.copy(materialSubsetRatioMin = lo, materialSubsetRatioMax = hi))
+                        },
+                    )
+                }
+
+                ToggleOptionRow(
+                    title = tr(R.string.randomizer_material_overlay),
+                    checked = cfg.randomizeMaterialOverlay,
+                    onCheckedChange = { updateCfg(cfg.copy(randomizeMaterialOverlay = it)) },
+                )
+                if (cfg.randomizeMaterialOverlay) {
+                    val maxOv = SourceTrackState.MAX_MATERIAL_OVERLAY_COUNT
+                    val curLo = cfg.materialOverlayCountMin.coerceIn(1, maxOv)
+                    val curHi = cfg.materialOverlayCountMax.coerceIn(curLo, maxOv)
+                    PrecisionRangeSlider(
+                        label = tr(R.string.randomizer_material_overlay_range),
+                        formattedRange = tr(R.string.material_overlay_range_fmt, curLo, curHi),
+                        domainLow = curLo.toFloat(),
+                        domainHigh = curHi.toFloat(),
+                        domainMin = 1f,
+                        domainMax = maxOv.toFloat(),
+                        toSliderSpace = { it },
+                        fromSliderSpace = { it },
+                        onRangeChanged = { lo, hi ->
+                            val iLo = lo.roundToInt().coerceIn(1, maxOv)
+                            val iHi = hi.roundToInt().coerceIn(iLo, maxOv)
+                            updateCfg(cfg.copy(materialOverlayCountMin = iLo, materialOverlayCountMax = iHi))
                         },
                     )
                 }

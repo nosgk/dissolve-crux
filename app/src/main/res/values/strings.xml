@@ -448,4 +448,47 @@
     <string name="orient_portrait">强制竖屏单手台</string>
     <string name="settings_pillow_balance_title">左右声道输出增益自定义 (L/R Gain)</string>
     <string name="settings_pillow_balance_desc">点击任意 dB 数值可无限制自由填写增益或衰减，不影响预设导出参数</string>
+
+    <!-- Material Overlay Playback -->
+    <string name="material_playback_label">素材播放</string>
+    <string name="material_play_single">单素材随机</string>
+    <string name="material_play_overlay">叠加播放</string>
+    <string name="material_overlay_count_label">叠加数量范围</string>
+    <string name="material_overlay_range_fmt">%1$d–%2$d 个</string>
+    <string name="material_overlay_min_short">下限</string>
+    <string name="material_overlay_max_short">上限</string>
+    <string name="material_overlay_single_hint">默认单个随机播放素材</string>
+    <string name="material_overlay_desc">开启后每次触发或循环将同时随机叠加播放指定数量范围内的多个素材</string>
+    <string name="material_overlay_dec_min">减少叠加下限</string>
+    <string name="material_overlay_inc_min">增加叠加下限</string>
+    <string name="material_overlay_dec_max">减少叠加上限</string>
+    <string name="material_overlay_inc_max">增加叠加上限</string>
+
+    <!-- Randomizer Enhancements -->
+    <string name="randomizer_randomize_all_params">随机所有参数</string>
+    <string name="randomizer_material_overlay">随机开启素材叠加播放</string>
+    <string name="randomizer_material_overlay_range">素材叠加随机数量范围</string>
+
+    <!-- True Random Algorithm Settings -->
+    <string name="settings_random_algo_title">真随机算法</string>
+    <string name="settings_random_algo_desc">全链路采用系统硬件熵真随机驱动（极低性能开销），按听感偏好选择算法</string>
+    <string name="random_algo_reduce_repeat">减少重复播放</string>
+    <string name="random_algo_standard">标准随机</string>
+    <string name="random_algo_reduce_repeat_desc">真随机洗牌袋 + 冷却防重：优先轮换池内全部素材，大幅减少连续重复听感</string>
+    <string name="random_algo_standard_desc">独立均匀真随机抽样：每次触发完全无记忆随机，保留自然概率分布</string>
+
+    <!-- Decode Cache Settings -->
+    <string name="settings_decode_cache_title">音频解码缓存</string>
+    <string name="settings_decode_cache_desc">自动将已解码音频缓存至本地以大幅加快冷启动与切预设速度；可提前预缓存全部素材</string>
+    <string name="settings_decode_cache_usage">当前缓存占用：%1$s（已缓存 %2$d / %3$d 个素材）</string>
+    <string name="settings_decode_cache_empty">当前缓存占用：0 B（尚未缓存）</string>
+    <string name="settings_decode_precache_btn">解码预缓存</string>
+    <string name="settings_decode_precache_cancel">取消预缓存</string>
+    <string name="settings_decode_precache_progress">正在预缓存解码 (%1$d / %2$d)…</string>
+    <string name="settings_decode_cache_clear_btn">清除缓存</string>
+    <string name="settings_decode_cache_clear_title">清除解码缓存</string>
+    <string name="settings_decode_cache_clear_confirm">确定清除全部音频解码缓存（当前占用 %1$s）？清除后不影响音频素材，下次播放时自动重新解码。</string>
+    <string name="settings_decode_cache_cleared_msg">已清除解码缓存，释放 %1$s</string>
+    <string name="settings_decode_precache_done_msg">解码预缓存完成：共缓存 %1$d / %2$d 个素材</string>
+    <string name="settings_decode_precache_low_space">存储空间不足，已安全暂停预缓存（当前已缓存 %1$d / %2$d）</string>
 </resources>

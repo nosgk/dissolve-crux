@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,16 +21,21 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Loop
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,7 +53,9 @@ import com.dissolvecrux.app.data.SoundCategoryCatalog
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.WaveformEnvelopeCache
 import com.dissolvecrux.app.ui.LocalAppContext
+import com.dissolvecrux.app.ui.RangeNumberEditDialog
 import com.dissolvecrux.app.ui.StudioTheme
+import kotlin.math.roundToInt
 import com.dissolvecrux.app.ui.components.BinauralPanArc
 import com.dissolvecrux.app.ui.components.DualRangeRotaryKnob
 import com.dissolvecrux.app.ui.components.RotaryArcKnob
@@ -374,6 +382,273 @@ fun SelectedSourceEditor(
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+        }
+
+        // Material Overlay Playback Control Strip (Single Random default <-> Stacked Overlay [min..max])
+        MaterialOverlayControlStrip(
+            track = track,
+            activeMaterialCount = activeCount.coerceAtLeast(1),
+            onUpdateTrack = onUpdateTrack,
+        )
+    }
+}
+
+@Composable
+private fun MaterialOverlayControlStrip(
+    track: SourceTrackState,
+    activeMaterialCount: Int,
+    onUpdateTrack: (SourceTrackState) -> Unit,
+) {
+    val palette = StudioTheme.colors
+    val (ovLo, ovHi) = track.normalizedOverlayRange()
+    val maxLimit = SourceTrackState.MAX_MATERIAL_OVERLAY_COUNT
+    var showRangeDialog by remember { mutableStateOf(false) }
+
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(palette.surfaceCard.copy(alpha = 0.72f))
+            .border(0.75.dp, palette.borderHairline, RoundedCornerShape(8.dp))
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Layers,
+                contentDescription = null,
+                tint = if (track.materialOverlayEnabled) palette.goldBright else palette.textMuted,
+                modifier = Modifier.size(14.dp),
+            )
+            Text(
+                text = tr(R.string.material_playback_label),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = palette.textSecondary,
+            )
+        }
+
+        // Segmented toggle: Single Random (default) vs Overlay Stack
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(palette.bgCanvas)
+                .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(7.dp))
+                .padding(2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (!track.materialOverlayEnabled) palette.goldContainer else Color.Transparent)
+                    .clickable {
+                        if (track.materialOverlayEnabled) {
+                            onUpdateTrack(track.copy(materialOverlayEnabled = false))
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = tr(R.string.material_play_single),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = if (!track.materialOverlayEnabled) FontWeight.Bold else FontWeight.Medium,
+                    color = if (!track.materialOverlayEnabled) palette.goldBright else palette.textSecondary,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(if (track.materialOverlayEnabled) palette.goldContainer else Color.Transparent)
+                    .clickable {
+                        if (!track.materialOverlayEnabled) {
+                            onUpdateTrack(
+                                track.copy(
+                                    materialOverlayEnabled = true,
+                                    materialOverlayMin = ovLo,
+                                    materialOverlayMax = ovHi,
+                                ),
+                            )
+                        }
+                    }
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = tr(R.string.material_play_overlay),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 10.sp,
+                    fontWeight = if (track.materialOverlayEnabled) FontWeight.Bold else FontWeight.Medium,
+                    color = if (track.materialOverlayEnabled) palette.goldBright else palette.textSecondary,
+                )
+            }
+        }
+
+        if (!track.materialOverlayEnabled) {
+            Text(
+                text = tr(R.string.material_overlay_single_hint),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                color = palette.textMuted,
+            )
+        } else {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                // Min stepper
+                OverlayBoundStepper(
+                    label = tr(R.string.material_overlay_min_short),
+                    value = ovLo,
+                    decDesc = tr(R.string.material_overlay_dec_min),
+                    incDesc = tr(R.string.material_overlay_inc_min),
+                    canDec = ovLo > 1,
+                    canInc = ovLo < maxLimit,
+                    onDec = {
+                        val nextLo = (ovLo - 1).coerceAtLeast(1)
+                        onUpdateTrack(track.copy(materialOverlayMin = nextLo, materialOverlayMax = ovHi.coerceAtLeast(nextLo)))
+                    },
+                    onInc = {
+                        val nextLo = (ovLo + 1).coerceAtMost(maxLimit)
+                        onUpdateTrack(track.copy(materialOverlayMin = nextLo, materialOverlayMax = ovHi.coerceAtLeast(nextLo)))
+                    },
+                )
+
+                // Tappable exact range badge
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.goldContainer.copy(alpha = 0.85f))
+                        .border(0.75.dp, palette.goldPrimary.copy(alpha = 0.65f), RoundedCornerShape(6.dp))
+                        .clickable { showRangeDialog = true }
+                        .padding(horizontal = 7.dp, vertical = 3.dp),
+                ) {
+                    Text(
+                        text = tr(R.string.material_overlay_range_fmt, ovLo, ovHi),
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.goldBright,
+                    )
+                }
+
+                // Max stepper
+                OverlayBoundStepper(
+                    label = tr(R.string.material_overlay_max_short),
+                    value = ovHi,
+                    decDesc = tr(R.string.material_overlay_dec_max),
+                    incDesc = tr(R.string.material_overlay_inc_max),
+                    canDec = ovHi > 1,
+                    canInc = ovHi < maxLimit,
+                    onDec = {
+                        val nextHi = (ovHi - 1).coerceAtLeast(1)
+                        onUpdateTrack(track.copy(materialOverlayMin = ovLo.coerceAtMost(nextHi), materialOverlayMax = nextHi))
+                    },
+                    onInc = {
+                        val nextHi = (ovHi + 1).coerceAtMost(maxLimit)
+                        onUpdateTrack(track.copy(materialOverlayMin = ovLo.coerceAtMost(nextHi), materialOverlayMax = nextHi))
+                    },
+                )
+
+                if (activeMaterialCount < ovHi) {
+                    Text(
+                        text = "($activeMaterialCount)",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        fontSize = 9.sp,
+                        color = palette.cyanSpatial,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showRangeDialog) {
+        RangeNumberEditDialog(
+            label = tr(R.string.material_overlay_count_label),
+            initialLow = ovLo.toFloat(),
+            initialHigh = ovHi.toFloat(),
+            minDisplay = 1f,
+            maxDisplay = maxLimit.toFloat(),
+            onDismiss = { showRangeDialog = false },
+            onConfirm = { loF, hiF ->
+                val nextLo = loF.roundToInt().coerceIn(1, maxLimit)
+                val nextHi = hiF.roundToInt().coerceIn(nextLo, maxLimit)
+                onUpdateTrack(track.copy(materialOverlayMin = nextLo, materialOverlayMax = nextHi))
+                showRangeDialog = false
+            },
+        )
+    }
+}
+
+@Composable
+private fun OverlayBoundStepper(
+    label: String,
+    value: Int,
+    decDesc: String,
+    incDesc: String,
+    canDec: Boolean,
+    canInc: Boolean,
+    onDec: () -> Unit,
+    onInc: () -> Unit,
+) {
+    val palette = StudioTheme.colors
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(palette.bgCanvas)
+            .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.sp,
+            color = palette.textMuted,
+        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (canDec) palette.surfaceCard else Color.Transparent)
+                .clickable(enabled = canDec, onClick = onDec),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Remove,
+                contentDescription = decDesc,
+                tint = if (canDec) palette.goldPrimary else palette.textMuted.copy(alpha = 0.4f),
+                modifier = Modifier.size(13.dp),
+            )
+        }
+        Text(
+            text = value.toString(),
+            style = MaterialTheme.typography.labelSmall.tabularNums(),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.textPrimary,
+        )
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(RoundedCornerShape(4.dp))
+                .background(if (canInc) palette.surfaceCard else Color.Transparent)
+                .clickable(enabled = canInc, onClick = onInc),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Add,
+                contentDescription = incDesc,
+                tint = if (canInc) palette.goldPrimary else palette.textMuted.copy(alpha = 0.4f),
+                modifier = Modifier.size(13.dp),
+            )
         }
     }
 }

@@ -156,6 +156,11 @@ class MainActivity : ComponentActivity() {
                             boundService?.setStereoBalance(locked, lDb, rDb)
                         },
                         onSetOrientationMode = { mode -> boundService?.setOrientationMode(mode) },
+                        onSetRandomAlgorithm = { mode -> boundService?.setRandomAlgorithm(mode) },
+                        onRefreshDecodeCacheStats = { boundService?.refreshDecodeCacheStats() },
+                        onStartDecodePrecache = { onDone -> boundService?.startDecodePrecache(onDone) },
+                        onCancelDecodePrecache = { boundService?.cancelDecodePrecache() },
+                        onClearDecodeCache = { onCleared -> boundService?.clearDecodeCache(onCleared) },
                         onPreviewClip = { clip -> boundService?.previewClip(clip) },
                         onStopPreview = { boundService?.stopPreview() },
                         onCreateFolder = { name, cat, type ->

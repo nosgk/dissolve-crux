@@ -36,6 +36,8 @@ object NativeAudioBridge {
 
     external fun nativeSetSleepTimerGain(gain: Float)
 
+    external fun nativeSetRandomAlgorithm(mode: Int)
+
     external fun nativeBeginSceneUpdate()
 
     external fun nativeAddSoundscape(
@@ -58,6 +60,9 @@ object NativeAudioBridge {
         pitchMax: Float,
         panMin: Float,
         panMax: Float,
+        overlayEnabled: Boolean,
+        overlayMin: Int,
+        overlayMax: Int,
         active: Boolean,
         effectiveMuted: Boolean,
     )
@@ -75,6 +80,9 @@ object NativeAudioBridge {
         pitchMax: Float,
         panMin: Float,
         panMax: Float,
+        overlayEnabled: Boolean,
+        overlayMin: Int,
+        overlayMax: Int,
         active: Boolean,
         effectiveMuted: Boolean,
     )
@@ -141,6 +149,9 @@ object NativeAudioBridge {
         pitchMax: Float,
         panMin: Float,
         panMax: Float,
+        overlayEnabled: Boolean,
+        overlayMin: Int,
+        overlayMax: Int,
         active: Boolean,
         effectiveMuted: Boolean,
     )
@@ -157,6 +168,9 @@ object NativeAudioBridge {
         pitchMax: Float,
         panMin: Float,
         panMax: Float,
+        overlayEnabled: Boolean,
+        overlayMin: Int,
+        overlayMax: Int,
         active: Boolean,
         effectiveMuted: Boolean,
     )

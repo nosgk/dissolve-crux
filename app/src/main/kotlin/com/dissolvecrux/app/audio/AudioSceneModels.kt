@@ -35,6 +35,9 @@ data class SourceTrackState(
     val panMin: Float = -0.2f,
     val panMax: Float = 0.2f,
     val selectedClipKeys: List<String>? = null,
+    val materialOverlayEnabled: Boolean = false,
+    val materialOverlayMin: Int = 2,
+    val materialOverlayMax: Int = 3,
 ) {
     fun resolveActiveClipKeys(soundSet: SoundSetDefinition?): List<String> {
         val clips = soundSet?.clips ?: return emptyList()
@@ -47,11 +50,17 @@ data class SourceTrackState(
             ?.toList()
             .orEmpty()
         if (chosen.isNotEmpty()) return chosen
-        return if (isInterval) {
-            clips.map { it.key }
-        } else {
-            listOf(clips.first().key)
-        }
+        return clips.map { it.key }
+    }
+
+    fun normalizedOverlayRange(): Pair<Int, Int> {
+        val lo = minOf(materialOverlayMin, materialOverlayMax).coerceIn(1, MAX_MATERIAL_OVERLAY_COUNT)
+        val hi = maxOf(materialOverlayMin, materialOverlayMax).coerceIn(lo, MAX_MATERIAL_OVERLAY_COUNT)
+        return lo to hi
+    }
+
+    companion object {
+        const val MAX_MATERIAL_OVERLAY_COUNT: Int = 8
     }
 }
 

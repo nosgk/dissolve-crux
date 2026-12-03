@@ -43,8 +43,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.AudioDecodeCache
 import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.audio.AudioTelemetryTracker
+import com.dissolvecrux.app.audio.DecodePrecacheResult
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
@@ -54,10 +56,12 @@ import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.audio.resetToDefaults
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.AudioClipSpec
+import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.RandomizerConfig
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
+import com.dissolvecrux.app.data.SoundscapeRandomizer
 import com.dissolvecrux.app.data.StudioOrientationMode
 import com.dissolvecrux.app.data.StudioSoundCategory
 import com.dissolvecrux.app.data.WaveformEnvelopeCache
@@ -121,6 +125,11 @@ fun DissolveMixerScreen(
     onBatchSetFavorites: (Set<String>, Boolean) -> Unit = { _, _ -> },
     onSetStereoBalance: (Boolean, Float, Float) -> Unit = { _, _, _ -> },
     onSetOrientationMode: (StudioOrientationMode) -> Unit = {},
+    onSetRandomAlgorithm: (RandomAlgorithmMode) -> Unit = {},
+    onRefreshDecodeCacheStats: () -> Unit = {},
+    onStartDecodePrecache: ((DecodePrecacheResult) -> Unit) -> Unit = {},
+    onCancelDecodePrecache: () -> Unit = {},
+    onClearDecodeCache: ((Long) -> Unit) -> Unit = {},
     onPreviewClip: (AudioClipSpec) -> Unit = {},
     onStopPreview: () -> Unit = {},
     onCreateFolder: (String, StudioSoundCategory, SoundSourceType) -> String = { _, _, _ -> "" },
@@ -670,10 +679,14 @@ fun DissolveMixerScreen(
                                         },
                                         onAuditionTrack = {
                                             if (selectedTrack != null && selectedTrackSet != null) {
-                                                val activeKeys = selectedTrack.resolveActiveClipKeys(selectedTrackSet)
-                                                val keyToPlay = activeKeys.firstOrNull()
-                                                val clip = selectedTrackSet.clips.firstOrNull { it.key == keyToPlay }
-                                                    ?: selectedTrackSet.clips.firstOrNull()
+                                                val activeKeySet = selectedTrack.resolveActiveClipKeys(selectedTrackSet).toHashSet()
+                                                val activeClips = selectedTrackSet.clips.filter { it.key in activeKeySet }
+                                                    .ifEmpty { selectedTrackSet.clips }
+                                                val clip = SoundscapeRandomizer.pickAuditionClip(
+                                                    trackKey = selectedTrack.id,
+                                                    clips = activeClips,
+                                                    mode = state.randomAlgorithm,
+                                                )
                                                 if (clip != null) triggerAuditionClip(clip)
                                             }
                                         },
@@ -721,6 +734,7 @@ fun DissolveMixerScreen(
                                         favoriteSoundSetIds = state.favoriteSoundSetIds,
                                         envelopeRevision = envelopeRevision,
                                         columns = padColumns,
+                                        randomAlgorithm = state.randomAlgorithm,
                                         onSelectCategory = { matrixCategory = it },
                                         onOpenLayerDrawer = { activeSheet = ActiveStudioSheet.LAYERS },
                                         onSelectTrack = { trackId ->
@@ -788,6 +802,7 @@ fun DissolveMixerScreen(
                                 favoriteSoundSetIds = state.favoriteSoundSetIds,
                                 envelopeRevision = envelopeRevision,
                                 columns = libraryColumns,
+                                randomAlgorithm = state.randomAlgorithm,
                                 onMountSoundSet = { setDef ->
                                     mountSoundSetToActiveLayer(setDef, switchToStudio = true)
                                 },
@@ -838,6 +853,41 @@ fun DissolveMixerScreen(
                                 onToggleOledBlack = onToggleOledBlack,
                                 onSelectLanguage = onSelectLanguage,
                                 onSelectOrientationMode = onSetOrientationMode,
+                                onSelectRandomAlgorithm = onSetRandomAlgorithm,
+                                onRefreshDecodeCacheStats = onRefreshDecodeCacheStats,
+                                onStartDecodePrecache = {
+                                    onStartDecodePrecache { result ->
+                                        scope.launch {
+                                            val msg = if (result.lowSpaceStopped) {
+                                                context.getString(
+                                                    R.string.settings_decode_precache_low_space,
+                                                    result.cachedClips,
+                                                    result.totalClips,
+                                                )
+                                            } else {
+                                                context.getString(
+                                                    R.string.settings_decode_precache_done_msg,
+                                                    result.cachedClips,
+                                                    result.totalClips,
+                                                )
+                                            }
+                                            snackbarHostState.showSnackbar(msg)
+                                        }
+                                    }
+                                },
+                                onCancelDecodePrecache = onCancelDecodePrecache,
+                                onClearDecodeCache = {
+                                    onClearDecodeCache { freedBytes ->
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar(
+                                                context.getString(
+                                                    R.string.settings_decode_cache_cleared_msg,
+                                                    AudioDecodeCache.formatBytes(freedBytes),
+                                                ),
+                                            )
+                                        }
+                                    }
+                                },
                                 onSetStereoBalance = onSetStereoBalance,
                             )
                         }
@@ -955,6 +1005,7 @@ fun DissolveMixerScreen(
         ActiveStudioSheet.RANDOMIZER -> {
             RandomizerBottomSheet(
                 initialConfig = state.randomizerConfig,
+                hasFavorites = state.favoriteSoundSetIds.isNotEmpty(),
                 onConfigChanged = onUpdateRandomizerConfig,
                 onRandomizeSoundscape = { cfg ->
                     onRandomizeActiveSoundscape(cfg)
@@ -999,6 +1050,23 @@ fun DissolveMixerScreen(
                             },
                         )
                         onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                    }
+                } else {
+                    null
+                },
+                onUpdateTrackOverlay = if (targetSc != null && targetTrack != null) {
+                    { enabled, minCount, maxCount ->
+                        val updatedTrack = targetTrack.copy(
+                            materialOverlayEnabled = enabled,
+                            materialOverlayMin = minCount,
+                            materialOverlayMax = maxCount,
+                        )
+                        val nextSc = targetSc.copy(
+                            sources = targetSc.sources.map {
+                                if (it.id == updatedTrack.id) updatedTrack else it
+                            },
+                        )
+                        onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
                     }
                 } else {
                     null

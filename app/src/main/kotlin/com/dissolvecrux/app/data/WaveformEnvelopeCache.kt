@@ -1,7 +1,7 @@
 package com.dissolvecrux.app.data
 
 import android.content.Context
-import com.dissolvecrux.app.audio.OggAssetDecoder
+import com.dissolvecrux.app.audio.AudioDecodeCache
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -58,7 +58,7 @@ object WaveformEnvelopeCache {
                         abs(it.durationSec - 3.0)
                     } ?: set.clips.first()
                     runCatching {
-                        val pcm = OggAssetDecoder.decodeClip(context, representative)
+                        val pcm = AudioDecodeCache.decodeOrLoad(context, representative)
                         recordFromPcm(set.id, pcm.samples, pcm.channels)
                     }
                 }

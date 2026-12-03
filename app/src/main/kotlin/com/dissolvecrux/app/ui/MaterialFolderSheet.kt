@@ -46,9 +46,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
+import kotlin.math.roundToInt
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -89,6 +91,7 @@ fun MaterialFolderBottomSheet(
     track: SourceTrackState?,
     allMaterialsPool: List<AudioClipSpec>,
     onSelectedKeysChanged: ((List<String>) -> Unit)?,
+    onUpdateTrackOverlay: ((Boolean, Int, Int) -> Unit)? = null,
     onRenameFolder: (String, String) -> Unit,
     onChangeFolderCategory: (String, StudioSoundCategory) -> Unit,
     onRenameMaterial: (String, String) -> Unit,
@@ -217,6 +220,67 @@ fun MaterialFolderBottomSheet(
                             contentDescription = tr(R.string.folder_rename_action),
                             tint = palette.goldBright,
                             modifier = Modifier.size(18.dp),
+                        )
+                    }
+                }
+            }
+
+            // Track Material Overlay Settings (default: single random material; optional stacked overlay range)
+            if (track != null && onUpdateTrackOverlay != null) {
+                val (ovLo, ovHi) = track.normalizedOverlayRange()
+                val maxLimit = SourceTrackState.MAX_MATERIAL_OVERLAY_COUNT
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(palette.surfaceCard)
+                        .border(0.75.dp, palette.borderHairline, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr(R.string.material_play_overlay),
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (track.materialOverlayEnabled) palette.goldBright else palette.textPrimary,
+                            )
+                            Text(
+                                text = tr(
+                                    if (track.materialOverlayEnabled) R.string.material_overlay_desc
+                                    else R.string.material_overlay_single_hint,
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = palette.textSecondary,
+                            )
+                        }
+                        Switch(
+                            checked = track.materialOverlayEnabled,
+                            onCheckedChange = { enabled ->
+                                onUpdateTrackOverlay(enabled, ovLo, ovHi)
+                            },
+                        )
+                    }
+                    if (track.materialOverlayEnabled) {
+                        PrecisionRangeSlider(
+                            label = tr(R.string.material_overlay_count_label),
+                            formattedRange = tr(R.string.material_overlay_range_fmt, ovLo, ovHi),
+                            domainLow = ovLo.toFloat(),
+                            domainHigh = ovHi.toFloat(),
+                            domainMin = 1f,
+                            domainMax = maxLimit.toFloat(),
+                            toSliderSpace = { it },
+                            fromSliderSpace = { it },
+                            onRangeChanged = { loF, hiF ->
+                                val iLo = loF.roundToInt().coerceIn(1, maxLimit)
+                                val iHi = hiF.roundToInt().coerceIn(iLo, maxLimit)
+                                onUpdateTrackOverlay(true, iLo, iHi)
+                            },
                         )
                     }
                 }

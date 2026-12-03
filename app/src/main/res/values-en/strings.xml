@@ -448,4 +448,47 @@
     <string name="orient_portrait">Portrait Deck</string>
     <string name="settings_pillow_balance_title">Unbounded L/R Output Gain Trim</string>
     <string name="settings_pillow_balance_desc">Tap any dB readout to enter custom gain or attenuation freely without limits</string>
+
+    <!-- Material Overlay Playback -->
+    <string name="material_playback_label">Materials</string>
+    <string name="material_play_single">Single Random</string>
+    <string name="material_play_overlay">Overlay Stack</string>
+    <string name="material_overlay_count_label">Overlay Count Range</string>
+    <string name="material_overlay_range_fmt">%1$d–%2$d clips</string>
+    <string name="material_overlay_min_short">Min</string>
+    <string name="material_overlay_max_short">Max</string>
+    <string name="material_overlay_single_hint">Default: single random material</string>
+    <string name="material_overlay_desc">When enabled, layers a random number of distinct materials simultaneously within this range</string>
+    <string name="material_overlay_dec_min">Decrease overlay min</string>
+    <string name="material_overlay_inc_min">Increase overlay min</string>
+    <string name="material_overlay_dec_max">Decrease overlay max</string>
+    <string name="material_overlay_inc_max">Increase overlay max</string>
+
+    <!-- Randomizer Enhancements -->
+    <string name="randomizer_randomize_all_params">Randomize All</string>
+    <string name="randomizer_material_overlay">Randomize Material Overlay Stacking</string>
+    <string name="randomizer_material_overlay_range">Overlay Material Count Range</string>
+
+    <!-- True Random Algorithm Settings -->
+    <string name="settings_random_algo_title">True Random Algorithm</string>
+    <string name="settings_random_algo_desc">OS CSPRNG true randomness across all playback and generator paths with negligible CPU cost</string>
+    <string name="random_algo_reduce_repeat">Reduce Repetition</string>
+    <string name="random_algo_standard">Standard Random</string>
+    <string name="random_algo_reduce_repeat_desc">True-random shuffle bag with history cooldown: rotates through all materials and prevents back-to-back repeats</string>
+    <string name="random_algo_standard_desc">Independent uniform true random: every draw is memoryless with natural repeat probability</string>
+
+    <!-- Decode Cache Settings -->
+    <string name="settings_decode_cache_title">Audio Decode Cache</string>
+    <string name="settings_decode_cache_desc">Caches decoded PCM audio on disk to speed up cold starts and preset switches; pre-cache all materials upfront</string>
+    <string name="settings_decode_cache_usage">Cache usage: %1$s (%2$d / %3$d materials cached)</string>
+    <string name="settings_decode_cache_empty">Cache usage: 0 B (empty)</string>
+    <string name="settings_decode_precache_btn">Decode Pre-cache</string>
+    <string name="settings_decode_precache_cancel">Cancel Pre-cache</string>
+    <string name="settings_decode_precache_progress">Pre-caching decoded audio (%1$d / %2$d)…</string>
+    <string name="settings_decode_cache_clear_btn">Clear Cache</string>
+    <string name="settings_decode_cache_clear_title">Clear Decode Cache</string>
+    <string name="settings_decode_cache_clear_confirm">Clear all decoded audio cache (%1$s)? Sound materials remain intact and will decode automatically on next playback.</string>
+    <string name="settings_decode_cache_cleared_msg">Cleared decode cache, freed %1$s</string>
+    <string name="settings_decode_precache_done_msg">Pre-cache complete: %1$d / %2$d materials cached</string>
+    <string name="settings_decode_precache_low_space">Low storage space: pre-cache paused safely (%1$d / %2$d cached)</string>
 </resources>

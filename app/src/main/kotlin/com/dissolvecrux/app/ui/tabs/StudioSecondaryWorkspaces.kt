@@ -34,7 +34,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.CreateNewFolder
@@ -62,6 +65,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -88,6 +92,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.AudioDecodeCache
 import com.dissolvecrux.app.audio.EffectiveMuteMap
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
@@ -96,10 +101,12 @@ import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.data.AppLanguage
 import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.PresetShareCodec
+import com.dissolvecrux.app.data.RandomAlgorithmMode
 import com.dissolvecrux.app.data.SoundCategoryCatalog
 import com.dissolvecrux.app.data.SoundPack
 import com.dissolvecrux.app.data.SoundSetDefinition
 import com.dissolvecrux.app.data.SoundSourceType
+import com.dissolvecrux.app.data.SoundscapeRandomizer
 import com.dissolvecrux.app.data.StudioOrientationMode
 import com.dissolvecrux.app.data.StudioSoundCategory
 import com.dissolvecrux.app.data.WaveformEnvelopeCache
@@ -135,6 +142,7 @@ fun SoundLibraryWorkspace(
     favoriteSoundSetIds: Set<String>,
     envelopeRevision: Int,
     columns: Int,
+    randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
     onMountSoundSet: (SoundSetDefinition) -> Unit,
     onBatchMountSoundSets: (List<SoundSetDefinition>) -> Unit,
     onOpenFolderMaterials: (SoundSetDefinition) -> Unit,
@@ -529,7 +537,7 @@ fun SoundLibraryWorkspace(
                                                     previewingSetId = null
                                                     onStopPreview()
                                                 } else {
-                                                    set.clips.firstOrNull()?.let { clip ->
+                                                    SoundscapeRandomizer.pickAuditionClip(set.id, set.clips, randomAlgorithm)?.let { clip ->
                                                         previewingSetId = set.id
                                                         onPreviewClip(clip)
                                                     }
@@ -972,16 +980,38 @@ fun SettingsWorkspace(
     onToggleOledBlack: (Boolean) -> Unit,
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectOrientationMode: (StudioOrientationMode) -> Unit,
+    onSelectRandomAlgorithm: (RandomAlgorithmMode) -> Unit,
+    onRefreshDecodeCacheStats: () -> Unit,
+    onStartDecodePrecache: () -> Unit,
+    onCancelDecodePrecache: () -> Unit,
+    onClearDecodeCache: () -> Unit,
     onSetStereoBalance: (Boolean, Float, Float) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isZh = LocalAppContext.current.isChineseLocale()
     val palette = StudioTheme.colors
+    var showClearCacheConfirm by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        onRefreshDecodeCacheStats()
+    }
+
     val sizeText = remember(soundPack.totalAudioBytes) {
         String.format(Locale.US, "%.2f MiB", soundPack.totalAudioBytes / (1024.0 * 1024.0))
     }
     val sampleRate = remember { NativeAudioBridge.nativeGetStreamSampleRate() }
     val xRuns = remember { NativeAudioBridge.nativeGetXRunCount() }
+    val uniqueTotalClips = remember(soundPack) {
+        soundPack.soundSets.asSequence().flatMap { it.clips.asSequence() }.map { it.key }.distinct().count()
+    }
+    val cacheBytesText = remember(state.decodeCacheStats.totalBytes) {
+        AudioDecodeCache.formatBytes(state.decodeCacheStats.totalBytes)
+    }
+    val chipColors = FilterChipDefaults.filterChipColors(
+        selectedContainerColor = palette.goldContainer,
+        selectedLabelColor = palette.goldBright,
+        selectedLeadingIconColor = palette.goldBright,
+    )
 
     Column(
         modifier = modifier
@@ -1030,11 +1060,6 @@ fun SettingsWorkspace(
                 text = tr(R.string.settings_orientation_title),
                 style = MaterialTheme.typography.labelLarge,
                 color = palette.goldPrimary,
-            )
-            val chipColors = FilterChipDefaults.filterChipColors(
-                selectedContainerColor = palette.goldContainer,
-                selectedLabelColor = palette.goldBright,
-                selectedLeadingIconColor = palette.goldBright,
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1089,6 +1114,189 @@ fun SettingsWorkspace(
                     label = { Text(tr(R.string.lang_en)) },
                     colors = chipColors,
                 )
+            }
+        }
+
+        // True-Random Algorithm Rack ("减少重复播放" vs "标准随机")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .studioRackPanel(cornerRadius = 12.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Casino,
+                    contentDescription = null,
+                    tint = palette.goldBright,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = tr(R.string.settings_random_algo_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.goldBright,
+                )
+            }
+            Text(
+                text = tr(R.string.settings_random_algo_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilterChip(
+                    selected = state.randomAlgorithm == RandomAlgorithmMode.REDUCE_REPEAT,
+                    onClick = { onSelectRandomAlgorithm(RandomAlgorithmMode.REDUCE_REPEAT) },
+                    label = { Text(tr(R.string.random_algo_reduce_repeat)) },
+                    colors = chipColors,
+                )
+                FilterChip(
+                    selected = state.randomAlgorithm == RandomAlgorithmMode.STANDARD,
+                    onClick = { onSelectRandomAlgorithm(RandomAlgorithmMode.STANDARD) },
+                    label = { Text(tr(R.string.random_algo_standard)) },
+                    colors = chipColors,
+                )
+            }
+            Text(
+                text = tr(
+                    if (state.randomAlgorithm == RandomAlgorithmMode.REDUCE_REPEAT) {
+                        R.string.random_algo_reduce_repeat_desc
+                    } else {
+                        R.string.random_algo_standard_desc
+                    },
+                ),
+                style = MaterialTheme.typography.labelSmall,
+                color = palette.cyanSpatial,
+            )
+        }
+
+        // Audio Decode Cache & Pre-Cache Rack
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .studioRackPanel(cornerRadius = 12.dp)
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Bolt,
+                    contentDescription = null,
+                    tint = palette.goldBright,
+                    modifier = Modifier.size(18.dp),
+                )
+                Text(
+                    text = tr(R.string.settings_decode_cache_title),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.goldBright,
+                )
+            }
+            Text(
+                text = tr(R.string.settings_decode_cache_desc),
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textSecondary,
+            )
+            Text(
+                text = if (state.decodeCacheStats.totalBytes > 0L) {
+                    tr(
+                        R.string.settings_decode_cache_usage,
+                        cacheBytesText,
+                        state.decodeCacheStats.cachedFileCount,
+                        uniqueTotalClips,
+                    )
+                } else {
+                    tr(R.string.settings_decode_cache_empty)
+                },
+                style = MaterialTheme.typography.labelMedium.tabularNums(),
+                fontWeight = FontWeight.SemiBold,
+                color = palette.cyanSpatial,
+            )
+
+            val precacheProg = state.precacheProgress
+            if (precacheProg != null && precacheProg.second > 0) {
+                val frac = (precacheProg.first.toFloat() / precacheProg.second.toFloat()).coerceIn(0f, 1f)
+                LinearProgressIndicator(
+                    progress = { frac },
+                    modifier = Modifier.fillMaxWidth(),
+                    color = palette.goldBright,
+                    trackColor = palette.bgCanvas,
+                )
+                Text(
+                    text = tr(R.string.settings_decode_precache_progress, precacheProg.first, precacheProg.second),
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    color = palette.goldPrimary,
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (precacheProg != null) {
+                    OutlinedButton(
+                        onClick = onCancelDecodePrecache,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Stop, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(tr(R.string.settings_decode_precache_cancel), maxLines = 1)
+                    }
+                } else {
+                    Button(
+                        onClick = onStartDecodePrecache,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.goldPrimary,
+                            contentColor = palette.onGold,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.Bolt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = tr(R.string.settings_decode_precache_btn),
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showClearCacheConfirm = true },
+                    enabled = precacheProg == null && state.decodeCacheStats.totalBytes > 0L,
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CleaningServices,
+                        contentDescription = null,
+                        tint = if (precacheProg == null && state.decodeCacheStats.totalBytes > 0L) {
+                            palette.coralRight
+                        } else {
+                            palette.textMuted
+                        },
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = tr(R.string.settings_decode_cache_clear_btn),
+                        color = if (precacheProg == null && state.decodeCacheStats.totalBytes > 0L) {
+                            palette.coralRight
+                        } else {
+                            palette.textMuted
+                        },
+                        maxLines = 1,
+                    )
+                }
             }
         }
 
@@ -1243,6 +1451,29 @@ fun SettingsWorkspace(
         }
 
         Spacer(Modifier.height(12.dp))
+    }
+
+    if (showClearCacheConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearCacheConfirm = false },
+            title = { Text(tr(R.string.settings_decode_cache_clear_title)) },
+            text = { Text(tr(R.string.settings_decode_cache_clear_confirm, cacheBytesText)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearCacheConfirm = false
+                        onClearDecodeCache()
+                    },
+                ) {
+                    Text(tr(R.string.settings_decode_cache_clear_btn), color = palette.coralRight)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearCacheConfirm = false }) {
+                    Text(tr(R.string.action_cancel))
+                }
+            },
+        )
     }
 }
 

@@ -2,6 +2,7 @@
 
 #include "Fft.h"
 #include "Smoother.h"
+#include "TrueRandom.h"
 
 #include <algorithm>
 #include <atomic>
@@ -10,7 +11,6 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
-#include <random>
 #include <vector>
 
 namespace dissolve::dsp {
@@ -398,7 +398,7 @@ inline std::shared_ptr<const ReverbIr> buildReverbIr(
         float sampleRate,
         float timeSec,
         float decayRate,
-        uint64_t seed = 0x517cc1b727220a95ULL) {
+        uint64_t seed = 0) {
     const float clampedTime = std::clamp(timeSec, 0.05f, 5.0f);
     const float clampedDecay = std::clamp(decayRate, 0.05f, 5.0f);
     const size_t irSamples = std::max<size_t>(
@@ -407,15 +407,14 @@ inline std::shared_ptr<const ReverbIr> buildReverbIr(
     std::vector<float> irL(irSamples);
     std::vector<float> irR(irSamples);
 
-    std::mt19937_64 rng(seed);
-    std::uniform_real_distribution<float> dist(-1.0f, 1.0f);
+    TrueRandomEngine rng(seed);
 
     double sumPower = 0.0;
     const double invLen = 1.0 / static_cast<double>(irSamples);
     for (size_t i = 0; i < irSamples; ++i) {
         const double env = std::pow(std::max(0.0, 1.0 - static_cast<double>(i) * invLen), clampedDecay);
-        const float l = static_cast<float>(dist(rng) * env);
-        const float r = static_cast<float>(dist(rng) * env);
+        const float l = static_cast<float>(static_cast<double>(rng.nextBipolar()) * env);
+        const float r = static_cast<float>(static_cast<double>(rng.nextBipolar()) * env);
         irL[i] = l;
         irR[i] = r;
         sumPower += static_cast<double>(l) * l + static_cast<double>(r) * r;

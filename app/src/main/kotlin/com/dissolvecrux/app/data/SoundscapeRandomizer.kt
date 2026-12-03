@@ -2,10 +2,12 @@ package com.dissolvecrux.app.data
 
 import com.dissolvecrux.app.audio.FilterNodeState
 import com.dissolvecrux.app.audio.MixerSceneState
+import com.dissolvecrux.app.audio.ParamMapping
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import kotlinx.serialization.Serializable
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.random.Random
@@ -19,7 +21,8 @@ enum class RandomizerArchetype {
 
 /**
  * Fully customizable configuration for randomizing a Soundscape or full Preset,
- * including granular enable flags and min/max ranges for sources, fine controls, and DSP FX.
+ * including granular enable flags and min/max ranges for sources, fine controls,
+ * material overlay stacking, and DSP FX.
  */
 @Serializable
 data class RandomizerConfig(
@@ -42,6 +45,9 @@ data class RandomizerConfig(
     val randomizeMaterialSubset: Boolean = true,
     val materialSubsetRatioMin: Float = 0.35f,
     val materialSubsetRatioMax: Float = 1.0f,
+    val randomizeMaterialOverlay: Boolean = false,
+    val materialOverlayCountMin: Int = 1,
+    val materialOverlayCountMax: Int = 4,
 
     // Per-source fine control randomization
     val randomizeVolume: Boolean = true,
@@ -262,11 +268,114 @@ object SoundscapeRandomizer {
         "Deep Slumber", "Echo Cloud", "Indigo Pulse", "Silk Texture",
     )
 
-    fun generatePresetName(isChinese: Boolean, rng: Random = Random.Default): String {
+    private val soundSetPool = AntiRepeatPool<String>()
+    private val filterTypePool = AntiRepeatPool<String>()
+    private val presetNameZhPool = AntiRepeatPool<String>()
+    private val presetNameEnPool = AntiRepeatPool<String>()
+    private val auditionPools = ConcurrentHashMap<String, AntiRepeatPool<String>>()
+
+    fun pickAuditionClip(
+        trackKey: String,
+        clips: List<AudioClipSpec>,
+        mode: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+        rng: Random = TrueRandom,
+    ): AudioClipSpec? {
+        if (clips.isEmpty()) return null
+        if (clips.size == 1) return clips.first()
+        val pool = auditionPools.computeIfAbsent(trackKey) { AntiRepeatPool() }
+        val chosenKey = pool.drawOne(clips.map { it.key }, mode, rng) ?: return clips.first()
+        return clips.firstOrNull { it.key == chosenKey } ?: clips.first()
+    }
+
+    fun generatePresetName(
+        isChinese: Boolean,
+        mode: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+        rng: Random = TrueRandom,
+    ): String {
         val pool = if (isChinese) poeticNamesZh else poeticNamesEn
-        val base = pool[rng.nextInt(pool.size)]
+        val selector = if (isChinese) presetNameZhPool else presetNameEnPool
+        val base = selector.drawOne(pool, mode, rng) ?: pool.first()
         val suffix = rng.nextInt(10, 99)
         return "$base #$suffix"
+    }
+
+    /**
+     * Generates a completely fresh, valid, acoustically balanced [RandomizerConfig]
+     * using OS CSPRNG [TrueRandom] for the "随机所有参数" button.
+     */
+    fun randomizeConfig(
+        hasFavorites: Boolean = false,
+        rng: Random = TrueRandom,
+    ): RandomizerConfig {
+        val (layerLo, layerHi) = randomIntRange(rng, 1, 3)
+        val (srcLo, srcHi) = randomIntRange(rng, 1, 8)
+
+        val allCats = SoundCategoryCatalog.assignablesForFolder.map { it.name }
+        val catCount = rng.nextInt(1, allCats.size + 1)
+        val pickedCats = allCats.shuffled(rng).take(catCount).toSet()
+
+        val (matRatioLo, matRatioHi) = randomFloatRange(rng, 0.05f, 1.0f)
+        val (overlayLo, overlayHi) = randomIntRange(rng, 1, SourceTrackState.MAX_MATERIAL_OVERLAY_COUNT)
+        val (volLo, volHi) = randomFloatRange(rng, 0.05f, 1.0f)
+        val (intLo, intHi) = randomLog2Range(rng, 0.25f, 120f)
+        val (pitchLo, pitchHi) = randomLog4Range(rng, 0.25f, 4.0f)
+        val (speedLo, speedHi) = randomLog4Range(rng, 0.25f, 4.0f)
+        val (panLo, panHi) = randomFloatRange(rng, -1.0f, 1.0f)
+
+        val (fltLo, fltHiRaw) = randomIntRange(rng, 0, 6)
+        val fltHi = fltHiRaw.coerceAtLeast(1)
+        val minPoolSize = fltHi.coerceIn(1, FilterNodeState.ALL_FILTER_TYPES.size)
+        val poolSize = rng.nextInt(minPoolSize, FilterNodeState.ALL_FILTER_TYPES.size + 1)
+        val pickedFilters = FilterNodeState.ALL_FILTER_TYPES.shuffled(rng).take(poolSize).toSet()
+
+        val (fxIntLo, fxIntHi) = randomFloatRange(rng, 0.05f, 1.0f)
+        val (revLo, revHi) = randomLog2Range(rng, 0.1f, 5.0f)
+        val (cutLo, cutHi) = randomLog2Range(rng, 80f, 10000f)
+        val (modLo, modHi) = randomLog2Range(rng, 0.02f, 1.0f)
+
+        return RandomizerConfig(
+            layerCountMin = layerLo,
+            layerCountMax = layerHi,
+            sourceCountMin = srcLo,
+            sourceCountMax = srcHi,
+            allowedCategories = pickedCats,
+            favoritesOnly = if (hasFavorites) rng.nextFloat() < 0.25f else false,
+            keepExistingSources = false,
+            randomizePlaybackMode = rng.nextBoolean(),
+            randomizeMaterialSubset = rng.nextFloat() < 0.80f,
+            materialSubsetRatioMin = matRatioLo,
+            materialSubsetRatioMax = matRatioHi,
+            randomizeMaterialOverlay = rng.nextBoolean(),
+            materialOverlayCountMin = overlayLo,
+            materialOverlayCountMax = overlayHi,
+            randomizeVolume = rng.nextFloat() < 0.88f,
+            volumeMin = volLo,
+            volumeMax = volHi,
+            randomizeInterval = rng.nextFloat() < 0.88f,
+            intervalMinSec = intLo,
+            intervalMaxSec = intHi,
+            randomizePitchRange = rng.nextFloat() < 0.88f,
+            pitchRangeMin = pitchLo,
+            pitchRangeMax = pitchHi,
+            randomizeLoopSpeed = rng.nextFloat() < 0.88f,
+            loopSpeedMin = speedLo,
+            loopSpeedMax = speedHi,
+            randomizePanRange = rng.nextFloat() < 0.88f,
+            panMin = panLo,
+            panMax = panHi,
+            randomizeFilters = rng.nextFloat() < 0.88f,
+            filterCountMin = fltLo.coerceAtMost(fltHi),
+            filterCountMax = fltHi,
+            allowedFilterTypes = pickedFilters,
+            fxIntensityMin = fxIntLo,
+            fxIntensityMax = fxIntHi,
+            reverbTimeMinSec = revLo,
+            reverbTimeMaxSec = revHi,
+            cutoffMinHz = cutLo,
+            cutoffMaxHz = cutHi,
+            modRateMinHz = modLo,
+            modRateMaxHz = modHi,
+        )
     }
 
     fun randomizeSoundscape(
@@ -274,7 +383,8 @@ object SoundscapeRandomizer {
         pack: SoundPack,
         favorites: Set<String>,
         config: RandomizerConfig,
-        rng: Random = Random.Default,
+        mode: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+        rng: Random = TrueRandom,
     ): SoundscapeState {
         val candidates = resolveCandidateSets(pack, favorites, config)
         val nextSources = if (config.keepExistingSources && current.sources.isNotEmpty()) {
@@ -286,7 +396,7 @@ object SoundscapeRandomizer {
             val lo = min(config.sourceCountMin, config.sourceCountMax).coerceAtLeast(1)
             val hi = max(config.sourceCountMin, config.sourceCountMax).coerceAtLeast(lo)
             val desiredCount = rng.nextInt(lo, hi + 1).coerceAtMost(candidates.size.coerceAtLeast(1))
-            val pickedSets = pickBalancedSets(candidates, desiredCount, rng)
+            val pickedSets = pickBalancedSets(candidates, desiredCount, mode, rng)
             pickedSets.map { set ->
                 val isInterval = if (config.randomizePlaybackMode) {
                     rng.nextBoolean()
@@ -313,7 +423,7 @@ object SoundscapeRandomizer {
         }
 
         val nextFilters = if (config.randomizeFilters) {
-            generateFilterChain(config, rng)
+            generateFilterChain(config, mode, rng)
         } else {
             current.filters
         }
@@ -334,7 +444,8 @@ object SoundscapeRandomizer {
         favorites: Set<String>,
         config: RandomizerConfig,
         isChinese: Boolean,
-        rng: Random = Random.Default,
+        mode: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+        rng: Random = TrueRandom,
     ): MixerSceneState {
         val loLayers = min(config.layerCountMin, config.layerCountMax).coerceIn(1, 3)
         val hiLayers = max(config.layerCountMin, config.layerCountMax).coerceIn(loLayers, 3)
@@ -352,6 +463,7 @@ object SoundscapeRandomizer {
                 pack = pack,
                 favorites = favorites,
                 config = config.copy(keepExistingSources = false),
+                mode = mode,
                 rng = rng,
             )
         }
@@ -390,22 +502,25 @@ object SoundscapeRandomizer {
     private fun pickBalancedSets(
         candidates: List<SoundSetDefinition>,
         count: Int,
+        mode: RandomAlgorithmMode,
         rng: Random,
     ): List<SoundSetDefinition> {
         if (candidates.size <= count) return candidates.shuffled(rng)
+        val byId = candidates.associateBy { it.id }
+        val chosenIds = LinkedHashSet<String>(count)
+
         // Prefer mixing at least 1 continuous looping bed when available + interval textures
-        val loops = candidates.filter { it.sourceType == SoundSourceType.LOOPING }.shuffled(rng)
-        val intervals = candidates.filter { it.sourceType == SoundSourceType.INTERVAL }.shuffled(rng)
-        val chosen = ArrayList<SoundSetDefinition>(count)
+        val loops = candidates.filter { it.sourceType == SoundSourceType.LOOPING }.map { it.id }
         if (loops.isNotEmpty() && count >= 2) {
-            chosen.add(loops.first())
+            soundSetPool.drawOne(loops, mode, rng)?.let { chosenIds.add(it) }
         }
-        val rest = (candidates - chosen.toSet()).shuffled(rng)
-        for (item in rest) {
-            if (chosen.size >= count) break
-            chosen.add(item)
+
+        val remainingIds = candidates.map { it.id }.filterNot { it in chosenIds }
+        val needed = (count - chosenIds.size).coerceAtLeast(0)
+        if (needed > 0 && remainingIds.isNotEmpty()) {
+            chosenIds.addAll(soundSetPool.draw(remainingIds, needed, mode, rng))
         }
-        return chosen
+        return chosenIds.mapNotNull { byId[it] }
     }
 
     private fun randomizeTrackParams(
@@ -461,19 +576,37 @@ object SoundscapeRandomizer {
             track = track.copy(selectedClipKeys = pickedKeys)
         }
 
+        if (config.randomizeMaterialOverlay && soundSet != null && soundSet.clips.size > 1) {
+            val oLo = min(config.materialOverlayCountMin, config.materialOverlayCountMax)
+                .coerceIn(1, SourceTrackState.MAX_MATERIAL_OVERLAY_COUNT)
+            val oHi = max(config.materialOverlayCountMin, config.materialOverlayCountMax)
+                .coerceIn(oLo, SourceTrackState.MAX_MATERIAL_OVERLAY_COUNT)
+            val a = rng.nextInt(oLo, oHi + 1)
+            val b = rng.nextInt(oLo, oHi + 1)
+            track = track.copy(
+                materialOverlayEnabled = rng.nextBoolean(),
+                materialOverlayMin = min(a, b),
+                materialOverlayMax = max(a, b),
+            )
+        } else {
+            // Default to single-random material playback when overlay randomization is off
+            track = track.copy(materialOverlayEnabled = false)
+        }
+
         return track
     }
 
     private fun generateFilterChain(
         config: RandomizerConfig,
+        mode: RandomAlgorithmMode,
         rng: Random,
     ): List<FilterNodeState> {
-        val pool = config.allowedFilterTypes.filter { it in FilterNodeState.ALL_FILTER_TYPES }
+        val allowed = config.allowedFilterTypes.filter { it in FilterNodeState.ALL_FILTER_TYPES }
             .ifEmpty { FilterNodeState.ALL_FILTER_TYPES }
-            .shuffled(rng)
-        val lo = min(config.filterCountMin, config.filterCountMax).coerceIn(0, pool.size)
-        val hi = max(config.filterCountMin, config.filterCountMax).coerceIn(lo, pool.size)
+        val lo = min(config.filterCountMin, config.filterCountMax).coerceIn(0, allowed.size)
+        val hi = max(config.filterCountMin, config.filterCountMax).coerceIn(lo, allowed.size)
         val count = if (hi == 0) 0 else rng.nextInt(lo, hi + 1)
+        val pickedTypes = filterTypePool.draw(allowed, count, mode, rng)
 
         val wetLo = min(config.fxIntensityMin, config.fxIntensityMax).coerceIn(0.05f, 1f)
         val wetHi = max(config.fxIntensityMin, config.fxIntensityMax).coerceIn(wetLo, 1f)
@@ -484,7 +617,7 @@ object SoundscapeRandomizer {
         val modLo = min(config.modRateMinHz, config.modRateMaxHz).coerceIn(0.02f, 1.0f)
         val modHi = max(config.modRateMinHz, config.modRateMaxHz).coerceIn(modLo, 1.0f)
 
-        return pool.take(count).map { type ->
+        return pickedTypes.map { type ->
             val id = "rnd_flt_${UUID.randomUUID()}"
             val intensity = rngFloat(rng, wetLo, wetHi)
             when (type) {
@@ -619,6 +752,34 @@ object SoundscapeRandomizer {
                 )
             }
         }
+    }
+
+    private fun randomIntRange(rng: Random, minBound: Int, maxBound: Int): Pair<Int, Int> {
+        val a = rng.nextInt(minBound, maxBound + 1)
+        val b = rng.nextInt(minBound, maxBound + 1)
+        return min(a, b) to max(a, b)
+    }
+
+    private fun randomFloatRange(rng: Random, minBound: Float, maxBound: Float): Pair<Float, Float> {
+        val a = rngFloat(rng, minBound, maxBound)
+        val b = rngFloat(rng, minBound, maxBound)
+        return min(a, b) to max(a, b)
+    }
+
+    private fun randomLog2Range(rng: Random, minBound: Float, maxBound: Float): Pair<Float, Float> {
+        val sMin = ParamMapping.log2Map(minBound, minBound, maxBound)
+        val sMax = ParamMapping.log2Map(maxBound, minBound, maxBound)
+        val a = ParamMapping.log2Unmap(rngFloat(rng, sMin, sMax), minBound, maxBound).coerceIn(minBound, maxBound)
+        val b = ParamMapping.log2Unmap(rngFloat(rng, sMin, sMax), minBound, maxBound).coerceIn(minBound, maxBound)
+        return min(a, b) to max(a, b)
+    }
+
+    private fun randomLog4Range(rng: Random, minBound: Float, maxBound: Float): Pair<Float, Float> {
+        val sMin = ParamMapping.log4Map(minBound)
+        val sMax = ParamMapping.log4Map(maxBound)
+        val a = ParamMapping.log4Unmap(rngFloat(rng, sMin, sMax)).coerceIn(minBound, maxBound)
+        val b = ParamMapping.log4Unmap(rngFloat(rng, sMin, sMax)).coerceIn(minBound, maxBound)
+        return min(a, b) to max(a, b)
     }
 
     private fun rngFloat(rng: Random, lo: Float, hi: Float): Float {
