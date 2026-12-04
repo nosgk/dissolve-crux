@@ -12,44 +12,474 @@ import android.opengl.GLES30
 import android.opengl.Matrix
 import android.util.Log
 import android.view.TextureView
+import com.dissolvecrux.app.ui.gastric3d.GastricMeshBuilder.Vec3
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.acos
 import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.sin
 
 /**
- * Lock-free live physics state snapshot bridged from `LivingGastricPhysicsEngine` into the
- * dedicated OpenGL ES 3.0 render thread with zero per-frame allocations.
+ * Lock-free live physics & audio-reactive motility state bridged from `LivingGastricPhysicsEngine`
+ * into the dedicated OpenGL ES 3.0 render thread with zero per-frame heap allocations.
  */
 internal class GastricRenderState {
+    // Existing core parameters (preserved for seamless compatibility)
     @Volatile var timeSec: Float = 0.6f
     @Volatile var clench: Float = 0.18f
     @Volatile var waveAmp: Float = 0.16f
     @Volatile var waveFreq: Float = 0.88f
-    @Volatile var fluidLevel: Float = 0.34f
+    @Volatile var fluidLevel: Float = 0.35f
     @Volatile var sloshTilt: Float = 0.0f
-    @Volatile var stationPos: Float = 2.0f
-    @Volatile var bodyZone: Float = 0.50f
-    @Volatile var lookYaw: Float = -0.14f
-    @Volatile var lookPitch: Float = -0.06f
+    @Volatile var stationPos: Float = 2.0f       // 0=Cardia, 1=Fundus, 2=Body, 3=Angle, 4=Antrum, 5=Pylorus
+    @Volatile var bodyZone: Float = 0.50f        // 0=Upper, 0.5=Mid, 1=Lower Gastric Body
+    @Volatile var lookYaw: Float = 0.0f          // Additive touch-drag yaw offset (radians; 0=canonical off-center)
+    @Volatile var lookPitch: Float = 0.0f        // Additive touch-drag pitch offset (radians)
     @Volatile var camShakeX: Float = 0.0f
     @Volatile var camShakeY: Float = 0.0f
     @Volatile var camRollRad: Float = 0.0f
     @Volatile var reverbWet: Float = 0.35f
-    @Volatile var bubbleActivity: Float = 0.30f
+    @Volatile var bubbleActivity: Float = 0.25f
     @Volatile var reducedMotion: Boolean = false
+
+    // Medical-education audio-reactive dynamics & 4-wall preset parameters
+    @Volatile var audioEnvelope: Float = 0.18f   // 0..1 smoothed broadband audio drive
+    @Volatile var rugaeAmplitude: Float = 0.22f  // 0..1 audio-reactive rugae breathing/heaving amplitude
+    @Volatile var peristalsisPhase: Float = 0.0f // Continuously advancing radians (~3 cpm slow wave + audio push)
+    @Volatile var pylorusAperture: Float = 0.65f // 0.0=completely closed stellate rosette .. 1.0=wide open revealing duodenum
+    @Volatile var bodyWallPreset: Int = 0        // 0=Panoramic, 1=Greater, 2=Lesser, 3=Anterior, 4=Posterior
+}
+
+/**
+ * Pure-JVM clinical endoscopic camera rig computing off-center 3D poses inside the true J-shaped
+ * gastric cavity across all 6 canonical stations (`0=CARDIA .. 5=PYLORUS`), Gastric Body sub-zones
+ * (`UPPER/MID/LOWER`) and 4-wall views (`PANORAMIC/GREATER/LESSER/ANTERIOR/POSTERIOR`), plus
+ * smooth wall-safe interpolation for Auto-Tour transitions.
+ */
+internal object GastricCameraRig {
+    const val STATION_CARDIA = 0
+    const val STATION_FUNDUS = 1
+    const val STATION_BODY = 2
+    const val STATION_ANGLE = 3
+    const val STATION_ANTRUM = 4
+    const val STATION_PYLORUS = 5
+
+    const val WALL_PANORAMIC = 0
+    const val WALL_GREATER = 1
+    const val WALL_LESSER = 2
+    const val WALL_ANTERIOR = 3
+    const val WALL_POSTERIOR = 4
+
+    /** Square 1:1 clinical wide-angle FOV (~104° H/V, ~126° diagonal before subtle lens barrel). */
+    const val FOV_Y_DEG = 104.0f
+    const val NEAR_PLANE = 0.05f
+    const val FAR_PLANE = 18.0f
+
+    data class CameraPose(
+        val eye: Vec3,
+        val target: Vec3,
+        val forward: Vec3,
+        val right: Vec3,
+        val up: Vec3,
+        val fovYDeg: Float,
+        val isRetroflexed: Boolean,
+        val scopeVisible: Boolean,
+    )
+
+    private data class BaseStationPose(
+        val eye: Vec3,
+        val forward: Vec3,
+        val up: Vec3,
+        val targetDist: Float,
+        val axialS: Float,
+        val gOffset: Float,
+        val aOffset: Float,
+        val isRetroflexed: Boolean,
+    )
+
+    /** Evaluates the canonical off-center clinical pose for an integer station `0..5`. */
+    fun evaluateStationPose(
+        stationIndex: Int,
+        bodyZone: Float = 0.50f,
+        bodyWallPreset: Int = WALL_PANORAMIC,
+    ): CameraPose {
+        val base = buildBaseStationPose(stationIndex.coerceIn(0, 5), bodyZone, bodyWallPreset)
+        return finalizePose(
+            eye = base.eye,
+            forward = base.forward,
+            upHint = base.up,
+            targetDist = base.targetDist,
+            lookYaw = 0f,
+            lookPitch = 0f,
+            shakeX = 0f,
+            shakeY = 0f,
+            rollRad = 0f,
+            isRetroflexed = base.isRetroflexed,
+            scopeVisible = (stationIndex == STATION_FUNDUS),
+        )
+    }
+
+    /**
+     * Evaluates the live interpolated endoscopic camera pose for any continuous `stationPos in [0..5]`
+     * (supporting both manual station viewing and smooth wall-safe Auto-Tour glides), then applies
+     * additive touch-drag inspection offsets (`lookYaw`, `lookPitch`) and organic handheld micro-motion.
+     */
+    fun evaluateLivePose(
+        stationPos: Float,
+        bodyZone: Float = 0.50f,
+        bodyWallPreset: Int = WALL_PANORAMIC,
+        lookYaw: Float = 0f,
+        lookPitch: Float = 0f,
+        shakeX: Float = 0f,
+        shakeY: Float = 0f,
+        rollRad: Float = 0f,
+    ): CameraPose {
+        val clamped = stationPos.coerceIn(0f, 5f)
+        val idx0 = min(clamped.toInt(), 4)
+        val idx1 = idx0 + 1
+        val frac = (clamped - idx0.toFloat()).coerceIn(0f, 1f)
+        val smoothT = frac * frac * (3f - 2f * frac)
+
+        val p0 = buildBaseStationPose(idx0, bodyZone, bodyWallPreset)
+        val p1 = buildBaseStationPose(idx1, bodyZone, bodyWallPreset)
+
+        // Wall-safe 3D camera path interpolation:
+        // - Cardia (0) <-> Fundus (1): quadratic Bezier threading straight through the Cardia Orifice!
+        // - Fundus (1) .. Pylorus (5): interpolate in J-stomach centerline-relative coordinates (s, gOff, aOff)
+        //   so the scope stays strictly inside the curved J-lumen throughout the Angular Incisura bend!
+        val eye = if (idx0 == STATION_CARDIA && idx1 == STATION_FUNDUS) {
+            val cj = GastricMeshBuilder.cardiaJunctionInfo()
+            val viaCardia = cj.center - cj.esoAxis * 0.24f
+            val omt = 1f - smoothT
+            p0.eye * (omt * omt) + viaCardia * (2f * omt * smoothT) + p1.eye * (smoothT * smoothT)
+        } else {
+            val sMid = p0.axialS + (p1.axialS - p0.axialS) * smoothT
+            val gMid = p0.gOffset + (p1.gOffset - p0.gOffset) * smoothT
+            val aMid = p0.aOffset + (p1.aOffset - p0.aOffset) * smoothT
+            val fMid = GastricMeshBuilder.evaluateCenterline(sMid)
+            fMid.pos + fMid.greaterDir * gMid + fMid.anteriorDir * aMid
+        }
+
+        // Spherical direction interpolation with anterior sweep hinge for the Fundus J-turn <-> Body swing
+        val fwd = slerpDirection(p0.forward, p1.forward, smoothT, hingeBias = Vec3(1f, 0.1f, 0f))
+        val upHint = slerpDirection(p0.up, p1.up, smoothT, hingeBias = Vec3(0f, 1f, 0f))
+        val targetDist = p0.targetDist + (p1.targetDist - p0.targetDist) * smoothT
+
+        val isRetro = if (smoothT < 0.5f) p0.isRetroflexed else p1.isRetroflexed
+        // Show retroflexed dark endoscope shaft ONLY when framing the Fundus retroflexion view
+        val scopeVisible = abs(clamped - STATION_FUNDUS.toFloat()) < 0.55f
+
+        return finalizePose(
+            eye = eye,
+            forward = fwd,
+            upHint = upHint,
+            targetDist = targetDist,
+            lookYaw = lookYaw,
+            lookPitch = lookPitch,
+            shakeX = shakeX,
+            shakeY = shakeY,
+            rollRad = rollRad,
+            isRetroflexed = isRetro,
+            scopeVisible = scopeVisible,
+        )
+    }
+
+    /** Convenience overload reading directly from a [GastricRenderState] snapshot. */
+    fun evaluateLivePose(state: GastricRenderState): CameraPose = evaluateLivePose(
+        stationPos = state.stationPos,
+        bodyZone = state.bodyZone,
+        bodyWallPreset = state.bodyWallPreset,
+        lookYaw = state.lookYaw,
+        lookPitch = state.lookPitch,
+        shakeX = state.camShakeX,
+        shakeY = state.camShakeY,
+        rollRad = state.camRollRad,
+    )
+
+    private fun buildBaseStationPose(
+        stationIndex: Int,
+        bodyZoneRaw: Float,
+        bodyWallPreset: Int,
+    ): BaseStationPose {
+        val bodyZone = bodyZoneRaw.coerceIn(0f, 1f)
+        return when (stationIndex) {
+            // 0) CARDIA (贲门 - Forward): Off-center distal esophagus view clearly showcasing the
+            //    irregular serrated Z-line (pale pearl squamous esophagus -> warm salmon gastric cardia)
+            //    and off-center cardiac rosette opening into the upper stomach.
+            STATION_CARDIA -> {
+                val cj = GastricMeshBuilder.cardiaJunctionInfo()
+                val eyeCenter = GastricMeshBuilder.evaluateEsophagusCenter(0.62f)
+                val eye = eyeCenter + cj.uAxis * 0.068f + cj.vAxis * 0.082f
+                val targetCenter = GastricMeshBuilder.evaluateEsophagusCenter(0.12f)
+                val target = targetCenter - cj.uAxis * 0.145f - cj.vAxis * 0.165f
+                val delta = target - eye
+                BaseStationPose(
+                    eye = eye,
+                    forward = delta.normalized(),
+                    up = cj.uAxis,
+                    targetDist = delta.length(),
+                    axialS = GastricMeshBuilder.CARDIA_AXIAL_S,
+                    gOffset = -0.85f,
+                    aOffset = 0.05f,
+                    isRetroflexed = false,
+                )
+            }
+
+            // 1) FUNDUS (胃底 - J-Turn Retroflexion): Classic clinical retroflexion inside Upper Body
+            //    looking cranially into the CLOSED blind Fundus dome (zero tunnel hole!), with the
+            //    strictly flat horizontal clear mucus lake pooling below and the dark retroflexed
+            //    endoscope shaft emerging cleanly from the Cardia Orifice in upper-right!
+            STATION_FUNDUS -> {
+                val sCam = 0.355f
+                val fCam = GastricMeshBuilder.evaluateCenterline(sCam)
+                val gOff = -0.18f // Gently above centerline (y ≈ -0.16, 0.82 units above horizontal mucus lake!)
+                val aOff = -0.20f // Slightly posterior so Cardia + scope frame cleanly in upper-right
+                val eye = fCam.pos + fCam.greaterDir * gOff + fCam.anteriorDir * aOff
+                val target = Vec3(-0.62f, -0.18f, -2.52f)
+                val delta = target - eye
+                BaseStationPose(
+                    eye = eye,
+                    forward = delta.normalized(),
+                    up = Vec3(0.06f, 0.998f, 0.0f).normalized(), // World +Y gravity up -> flat horizontal lake!
+                    targetDist = delta.length(),
+                    axialS = sCam,
+                    gOffset = gOff,
+                    aOffset = aOff,
+                    isRetroflexed = true,
+                )
+            }
+
+            // 2) GASTRIC BODY (胃体 - Forward Oblique J-Curve):
+            //    Moves along real Upper/Mid/Lower Body (`bodyZone`) and genuinely aims at all 4 walls
+            //    (Panoramic, Greater Curvature rugae, Lesser Curvature Magenstrasse, Anterior, Posterior).
+            STATION_BODY -> {
+                val sCam = 0.245f + 0.205f * bodyZone // Upper=0.274, Mid=0.348, Lower=0.425
+                val fCam = GastricMeshBuilder.evaluateCenterline(sCam)
+
+                val gOff: Float
+                val aOff: Float
+                val target: Vec3
+                val up: Vec3
+
+                when (bodyWallPreset) {
+                    WALL_GREATER -> {
+                        val fAim = GastricMeshBuilder.evaluateCenterline((sCam + 0.135f).coerceAtMost(0.62f))
+                        gOff = -0.34f // Back toward Lesser-Posterior to view Greater Curvature rugae obliquely
+                        aOff = -0.30f // Clearly off-center (shifts distant arch to upper-right, never left-right symmetric!)
+                        target = fAim.pos + fAim.greaterDir * 0.92f + fAim.anteriorDir * 0.62f
+                        up = (-fCam.greaterDir + fCam.anteriorDir * 0.08f + fCam.tangent * 0.18f).normalized()
+                    }
+                    WALL_LESSER -> {
+                        val fAim = GastricMeshBuilder.evaluateCenterline((sCam + 0.155f).coerceAtMost(0.64f))
+                        gOff = 0.24f // Safe clearance above horizontal fluid plane (-0.98)
+                        aOff = 0.10f
+                        target = fAim.pos - fAim.greaterDir * 0.84f - fAim.anteriorDir * 0.06f
+                        up = (-fCam.greaterDir - fCam.tangent * 0.14f).normalized()
+                    }
+                    WALL_ANTERIOR -> {
+                        val fAim = GastricMeshBuilder.evaluateCenterline((sCam + 0.135f).coerceAtMost(0.62f))
+                        gOff = -0.08f
+                        aOff = -0.28f // Back toward Posterior wall to frame Anterior wall (+X)
+                        target = fAim.pos + fAim.anteriorDir * 0.92f + fAim.greaterDir * 0.14f
+                        up = (-fCam.greaterDir).normalized()
+                    }
+                    WALL_POSTERIOR -> {
+                        val fAim = GastricMeshBuilder.evaluateCenterline((sCam + 0.135f).coerceAtMost(0.62f))
+                        gOff = -0.08f
+                        aOff = 0.28f // Back toward Anterior wall to frame Posterior wall (-X) & dependent pool
+                        target = fAim.pos - fAim.anteriorDir * 0.92f + fAim.greaterDir * 0.18f
+                        up = (-fCam.greaterDir).normalized()
+                    }
+                    else -> { // WALL_PANORAMIC: authentic off-center oblique J-sweep (NOT centered tunnel!)
+                        val fAim = GastricMeshBuilder.evaluateCenterline((sCam + 0.165f).coerceAtMost(0.64f))
+                        gOff = -0.26f // Off-center toward Lesser-Posterior quadrant
+                        aOff = -0.28f // Sweeps obliquely across bulging Greater-Anterior rugae; distal lumen sits upper-right!
+                        target = fAim.pos + fAim.greaterDir * 0.32f + fAim.anteriorDir * 0.68f
+                        up = (-fCam.greaterDir + fCam.anteriorDir * 0.10f).normalized()
+                    }
+                }
+
+                val eye = fCam.pos + fCam.greaterDir * gOff + fCam.anteriorDir * aOff
+                val delta = target - eye
+                BaseStationPose(
+                    eye = eye,
+                    forward = delta.normalized(),
+                    up = up,
+                    targetDist = delta.length(),
+                    axialS = sCam,
+                    gOffset = gOff,
+                    aOffset = aOff,
+                    isRetroflexed = false,
+                )
+            }
+
+            // 3) ANGULAR INCISURA (胃角切迹 - Clinical J-View / Crescent Arch):
+            //    Positioned in the Greater-Curvature pocket opposite the sharp J-bend looking obliquely
+            //    across the smooth rounded crescent Incisura arch that cleanly divides rugose Body from
+            //    smooth pale Antrum!
+            STATION_ANGLE -> {
+                val sCam = 0.615f
+                val fCam = GastricMeshBuilder.evaluateCenterline(sCam)
+                val gOff = 0.42f // Outward into Greater-Curvature J-elbow pocket
+                val aOff = 0.22f // Slightly Anterior for classic off-center diagonal crescent framing
+                val eye = fCam.pos + fCam.greaterDir * gOff + fCam.anteriorDir * aOff
+                val archLip = GastricMeshBuilder.evaluateSurfacePoint(GastricMeshBuilder.ANGULAR_INCISURA_S, PI.toFloat())
+                val target = archLip + Vec3(-0.08f, 0.22f, -0.18f)
+                val delta = target - eye
+                BaseStationPose(
+                    eye = eye,
+                    forward = delta.normalized(),
+                    up = Vec3(-0.18f, 0.95f, -0.25f).normalized(),
+                    targetDist = delta.length(),
+                    axialS = sCam,
+                    gOffset = gOff,
+                    aOffset = aOff,
+                    isRetroflexed = true,
+                )
+            }
+
+            // 4) ANTRUM (胃窦 - Forward Off-Center Funnel):
+            //    Smooth, flat pale peach-orange antral mucosa (ZERO coarse rugae, ZERO mucus lake)
+            //    with concentric annular peristaltic rings sweeping toward the off-center Pyloric Ring.
+            STATION_ANTRUM -> {
+                val sCam = 0.705f
+                val fCam = GastricMeshBuilder.evaluateCenterline(sCam)
+                val gOff = 0.18f
+                val aOff = 0.16f
+                val eye = fCam.pos + fCam.greaterDir * gOff + fCam.anteriorDir * aOff
+                val fAim = GastricMeshBuilder.evaluateCenterline(0.845f)
+                val target = fAim.pos - fAim.greaterDir * 0.22f - fAim.anteriorDir * 0.18f
+                val delta = target - eye
+                BaseStationPose(
+                    eye = eye,
+                    forward = delta.normalized(),
+                    up = (-fCam.greaterDir + fCam.anteriorDir * 0.22f).normalized(),
+                    targetDist = delta.length(),
+                    axialS = sCam,
+                    gOffset = gOff,
+                    aOffset = aOff,
+                    isRetroflexed = false,
+                )
+            }
+
+            // 5) PYLORUS (幽门 / 幽门口·幽门环 - Close Off-Center Sphincter & Lit Duodenal Bulb):
+            //    Frames smooth distal antrum + off-center muscular Pyloric Ring that opens wide to expose
+            //    the illuminated pale velvety Duodenal Bulb chamber and contracts completely closed into
+            //    a tight stellate rosette in sync with audio!
+            else -> {
+                val sCam = 0.795f
+                val fCam = GastricMeshBuilder.evaluateCenterline(sCam)
+                val gOff = 0.11f
+                val aOff = 0.09f
+                val eye = fCam.pos + fCam.greaterDir * gOff + fCam.anteriorDir * aOff
+                val fAim = GastricMeshBuilder.evaluateCenterline(0.878f)
+                val target = fAim.pos - fAim.greaterDir * 0.13f - fAim.anteriorDir * 0.10f
+                val delta = target - eye
+                BaseStationPose(
+                    eye = eye,
+                    forward = delta.normalized(),
+                    up = (-fCam.greaterDir + fCam.anteriorDir * 0.18f).normalized(),
+                    targetDist = delta.length(),
+                    axialS = sCam,
+                    gOffset = gOff,
+                    aOffset = aOff,
+                    isRetroflexed = false,
+                )
+            }
+        }
+    }
+
+    private fun finalizePose(
+        eye: Vec3,
+        forward: Vec3,
+        upHint: Vec3,
+        targetDist: Float,
+        lookYaw: Float,
+        lookPitch: Float,
+        shakeX: Float,
+        shakeY: Float,
+        rollRad: Float,
+        isRetroflexed: Boolean,
+        scopeVisible: Boolean,
+    ): CameraPose {
+        val baseFwd = forward.normalized()
+        val safeUpHint = if (abs(baseFwd.dot(upHint.normalized())) > 0.985f) {
+            Vec3(0f, 0f, 1f)
+        } else {
+            upHint.normalized()
+        }
+        val baseRight = baseFwd.cross(safeUpHint).normalized()
+        val baseUp = baseRight.cross(baseFwd).normalized()
+
+        // Apply additive user touch-drag yaw (around local up) and pitch (around local right)
+        val clampedYaw = lookYaw.coerceIn(-0.65f, 0.65f)
+        val clampedPitch = lookPitch.coerceIn(-0.48f, 0.48f)
+        val cy = cos(clampedYaw)
+        val sy = sin(clampedYaw)
+        val cp = cos(clampedPitch)
+        val sp = sin(clampedPitch)
+
+        val yawFwd = (baseFwd * cy + baseRight * sy).normalized()
+        val yawRight = (baseRight * cy - baseFwd * sy).normalized()
+        val finalFwd = (yawFwd * cp + baseUp * sp).normalized()
+        val pitchedUp = (baseUp * cp - yawFwd * sp).normalized()
+
+        // Apply subtle handheld endoscope roll around final forward axis
+        val cr = cos(rollRad)
+        val sr = sin(rollRad)
+        val finalRight = (yawRight * cr + pitchedUp * sr).normalized()
+        val finalUp = finalRight.cross(finalFwd).normalized()
+
+        // Tiny handheld micro-tremor clamped safely so the lens never clips nearby mucosa
+        val sx = shakeX.coerceIn(-0.035f, 0.035f)
+        val syOff = shakeY.coerceIn(-0.035f, 0.035f)
+        val finalEye = eye + finalRight * sx + finalUp * syOff
+        val finalTarget = finalEye + finalFwd * max(targetDist, 0.35f)
+
+        return CameraPose(
+            eye = finalEye,
+            target = finalTarget,
+            forward = finalFwd,
+            right = finalRight,
+            up = finalUp,
+            fovYDeg = FOV_Y_DEG,
+            isRetroflexed = isRetroflexed,
+            scopeVisible = scopeVisible,
+        )
+    }
+
+    private fun slerpDirection(aRaw: Vec3, bRaw: Vec3, t: Float, hingeBias: Vec3): Vec3 {
+        val a = aRaw.normalized()
+        val b = bRaw.normalized()
+        val d = a.dot(b).coerceIn(-1f, 1f)
+        if (d > 0.9995f) return (a * (1f - t) + b * t).normalized()
+        if (d < -0.92f) {
+            // Smooth 180-degree J-turn un-retroflexion hinge across the Anterior wall
+            val ortho = (hingeBias - a * hingeBias.dot(a)).normalized()
+            val angle = t * PI.toFloat()
+            return (a * cos(angle) + ortho * sin(angle)).normalized()
+        }
+        val theta = acos(d)
+        val sinTheta = max(sin(theta), 1e-5f)
+        val wA = sin((1f - t) * theta) / sinTheta
+        val wB = sin(t * theta) / sinTheta
+        return (a * wA + b * wB).normalized()
+    }
 }
 
 /**
  * Compose-friendly `TextureView` hosting a dedicated EGL 1.4 / OpenGL ES 3.0 multi-pass
- * gastroscopy renderer:
+ * clinical gastroscopy renderer:
  *
- *   Pass 1: 160x320 closed anatomical mucosa mesh -> offscreen `sceneFbo` (Color + Depth)
- *   Copy  : Fast `glBlitFramebuffer` of `sceneColorTex` -> `refractColorTex`
- *   Pass 2: 96x160 dynamic surface-tension meniscus fluid + Voronoi/real foam -> blends over `sceneFbo`
- *   Pass 3: Quarter-res low-threshold specular bright-pass + 2-pass wide Gaussian bloom blur
- *   Pass 4: Endoscopic objective lens post-processing (barrel distortion, vignette, bloom halation,
- *           peripheral lens moisture mist & bokeh water droplets, Filmic ACES tone mapping)
+ *   Pass 1: Watertight asymmetric 3D J-stomach mucosa (+ conditional retroflexed dark endoscope shaft)
+ *           -> offscreen `sceneFbo` (Color + 24-bit Depth)
+ *   Copy  : Fast `glBlitFramebuffer` of `sceneColorTex` -> `compositeColorTex`
+ *   Pass 2: Gravity-locked strictly horizontal clear mucus lake -> blends over `compositeFbo`
+ *           reading `sceneColorTex` + `sceneDepthTex` with zero FBO feedback loop
+ *   Pass 3: Quarter-res gentle biological specular bloom (extract + H/V separable Gaussian blur)
+ *   Pass 4: Square 1:1 clinical rounded-octagon endoscopic objective composite + filmic tone map
  */
 internal class GastricEndoscopyTextureView(
     context: Context,
@@ -117,9 +547,6 @@ private class GastricGlRenderThread(
 
     companion object {
         private const val TAG = "GastricGlRenderThread"
-        private const val NEAR_PLANE = 0.06f
-        private const val FAR_PLANE = 9.0f
-        private const val FOV_Y_DEG = 76.0f
     }
 
     private val lock = Object()
@@ -133,8 +560,9 @@ private class GastricGlRenderThread(
     private var eglContext: EGLContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface: EGLSurface = EGL14.EGL_NO_SURFACE
 
-    // GPU Meshes & PBR Textures
+    // GPU Meshes & 8-Texture Histological PBR Atlas
     private var mucosaMesh: GastricMeshBuilder.GpuMesh? = null
+    private var scopeMesh: GastricMeshBuilder.GpuMesh? = null
     private var fluidMesh: GastricMeshBuilder.GpuMesh? = null
     private var emptyVao: Int = 0
     private var textures: GastricTextureLoader.GastricPbrTextures? = null
@@ -146,19 +574,20 @@ private class GastricGlRenderThread(
     private var bloomBlurProgram = 0
     private var lensCompositeProgram = 0
 
-    // Cached Uniform Locations
+    // Cached Uniform Locations — Pass 1 (Mucosa & Retroflexed Scope)
     private var mLocViewProj = -1
     private var mLocTimeAudio = -1
-    private var mLocFluidCam = -1
+    private var mLocMotility = -1
+    private var mLocFluidInfo = -1
     private var mLocCamPos = -1
     private var mLocCamRight = -1
     private var mLocCamUp = -1
     private var mLocCamForward = -1
-    private var mLocReverbWet = -1
 
+    // Cached Uniform Locations — Pass 2 (Gravity-Locked Horizontal Mucus Lake)
     private var fLocViewProj = -1
     private var fLocTimeAudio = -1
-    private var fLocFluidCam = -1
+    private var fLocFluidInfo = -1
     private var fLocCamPos = -1
     private var fLocCamRight = -1
     private var fLocCamUp = -1
@@ -167,12 +596,13 @@ private class GastricGlRenderThread(
     private var fLocNearFar = -1
     private var fLocBubbleAct = -1
 
+    // Cached Uniform Locations — Passes 3 & 4 (Bloom & Clinical Lens Composite)
     private var beLocTexelSize = -1
     private var bbLocDirection = -1
     private var lcLocViewport = -1
     private var lcLocLensParams = -1
 
-    // Offscreen Render Targets (Scene Color+Depth, Refract Copy, Quarter-Res Bloom Ping-Pong)
+    // Offscreen Render Targets (Scene Color+Depth, Composite Copy, Quarter-Res Bloom Ping-Pong)
     private var rtWidth = 0
     private var rtHeight = 0
     private var bloomWidth = 0
@@ -193,6 +623,13 @@ private class GastricGlRenderThread(
     private val projMatrix = FloatArray(16)
     private val viewMatrix = FloatArray(16)
     private val viewProjMatrix = FloatArray(16)
+
+    // Smoothly damped camera pose for silky wall-preset switches inside Gastric Body
+    private var hasSmoothedPose = false
+    private var smoothEye = Vec3(0f, 0f, 0f)
+    private var smoothFwd = Vec3(0f, 0f, 1f)
+    private var smoothUp = Vec3(0f, 1f, 0f)
+    private var lastFrameNanos = 0L
 
     fun setPaused(isPaused: Boolean) {
         synchronized(lock) {
@@ -313,7 +750,6 @@ private class GastricGlRenderThread(
         val numConfigs = IntArray(1)
         var ok = EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0) && numConfigs[0] > 0
         if (!ok) {
-            // Fallback for EGL 1.4 drivers that expose ES3 contexts via ES2_BIT config flag
             val fallbackAttribs = intArrayOf(
                 EGL14.EGL_RED_SIZE, 8,
                 EGL14.EGL_GREEN_SIZE, 8,
@@ -361,7 +797,7 @@ private class GastricGlRenderThread(
     }
 
     // =========================================================================
-    // SHADERS, MESHES, PBR TEXTURES & OFFSCREEN FBO PIPELINE
+    // SHADERS, MESHES, 8-TEXTURE HISTOLOGICAL ATLAS & OFFSCREEN FBO PIPELINE
     // =========================================================================
 
     private fun initGlResources(): Boolean {
@@ -378,26 +814,29 @@ private class GastricGlRenderThread(
             return false
         }
 
-        // Cache uniform locations & bind fixed texture sampler slots once
+        // Cache uniform locations & bind fixed texture sampler slots once (strictly matching Contract #8)
         GLES30.glUseProgram(mucosaProgram)
         mLocViewProj = GLES30.glGetUniformLocation(mucosaProgram, "uViewProj")
         mLocTimeAudio = GLES30.glGetUniformLocation(mucosaProgram, "uTimeAudio")
-        mLocFluidCam = GLES30.glGetUniformLocation(mucosaProgram, "uFluidCam")
+        mLocMotility = GLES30.glGetUniformLocation(mucosaProgram, "uMotility")
+        mLocFluidInfo = GLES30.glGetUniformLocation(mucosaProgram, "uFluidInfo")
         mLocCamPos = GLES30.glGetUniformLocation(mucosaProgram, "uCamPos")
         mLocCamRight = GLES30.glGetUniformLocation(mucosaProgram, "uCamRight")
         mLocCamUp = GLES30.glGetUniformLocation(mucosaProgram, "uCamUp")
         mLocCamForward = GLES30.glGetUniformLocation(mucosaProgram, "uCamForward")
-        mLocReverbWet = GLES30.glGetUniformLocation(mucosaProgram, "uReverbWet")
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(mucosaProgram, "uAlbedoTex"), 0)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(mucosaProgram, "uNormalTex"), 1)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(mucosaProgram, "uHeightTex"), 2)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(mucosaProgram, "uRoughnessTex"), 3)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(mucosaProgram, "uFoamTex"), 4)
+        setSamplerIfPresent(mucosaProgram, "uAlbedoTex", 0)
+        setSamplerIfPresent(mucosaProgram, "uNormalTex", 1)
+        setSamplerIfPresent(mucosaProgram, "uHeightTex", 2)
+        setSamplerIfPresent(mucosaProgram, "uRoughnessTex", 3)
+        setSamplerIfPresent(mucosaProgram, "uFoamTex", 4)
+        setSamplerIfPresent(mucosaProgram, "uAntrumAlbedoTex", 7)
+        setSamplerIfPresent(mucosaProgram, "uEsophagusAlbedoTex", 8)
+        setSamplerIfPresent(mucosaProgram, "uDuodenumAlbedoTex", 9)
 
         GLES30.glUseProgram(fluidProgram)
         fLocViewProj = GLES30.glGetUniformLocation(fluidProgram, "uViewProj")
         fLocTimeAudio = GLES30.glGetUniformLocation(fluidProgram, "uTimeAudio")
-        fLocFluidCam = GLES30.glGetUniformLocation(fluidProgram, "uFluidCam")
+        fLocFluidInfo = GLES30.glGetUniformLocation(fluidProgram, "uFluidInfo")
         fLocCamPos = GLES30.glGetUniformLocation(fluidProgram, "uCamPos")
         fLocCamRight = GLES30.glGetUniformLocation(fluidProgram, "uCamRight")
         fLocCamUp = GLES30.glGetUniformLocation(fluidProgram, "uCamUp")
@@ -405,36 +844,42 @@ private class GastricGlRenderThread(
         fLocViewport = GLES30.glGetUniformLocation(fluidProgram, "uViewportSize")
         fLocNearFar = GLES30.glGetUniformLocation(fluidProgram, "uNearFar")
         fLocBubbleAct = GLES30.glGetUniformLocation(fluidProgram, "uBubbleActivity")
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(fluidProgram, "uSceneColorTex"), 5)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(fluidProgram, "uSceneDepthTex"), 6)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(fluidProgram, "uFoamTex"), 4)
+        setSamplerIfPresent(fluidProgram, "uFoamTex", 4)
+        setSamplerIfPresent(fluidProgram, "uSceneColorTex", 5)
+        setSamplerIfPresent(fluidProgram, "uSceneDepthTex", 6)
 
         GLES30.glUseProgram(bloomExtractProgram)
         beLocTexelSize = GLES30.glGetUniformLocation(bloomExtractProgram, "uTexelSize")
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(bloomExtractProgram, "uSceneTex"), 0)
+        setSamplerIfPresent(bloomExtractProgram, "uSceneTex", 0)
 
         GLES30.glUseProgram(bloomBlurProgram)
         bbLocDirection = GLES30.glGetUniformLocation(bloomBlurProgram, "uDirection")
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(bloomBlurProgram, "uInputTex"), 0)
+        setSamplerIfPresent(bloomBlurProgram, "uInputTex", 0)
 
         GLES30.glUseProgram(lensCompositeProgram)
         lcLocViewport = GLES30.glGetUniformLocation(lensCompositeProgram, "uViewportSize")
         lcLocLensParams = GLES30.glGetUniformLocation(lensCompositeProgram, "uLensParams")
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(lensCompositeProgram, "uSceneTex"), 0)
-        GLES30.glUniform1i(GLES30.glGetUniformLocation(lensCompositeProgram, "uBloomTex"), 1)
+        setSamplerIfPresent(lensCompositeProgram, "uSceneTex", 0)
+        setSamplerIfPresent(lensCompositeProgram, "uBloomTex", 1)
         GLES30.glUseProgram(0)
 
-        // Upload high-density 160x320 closed gastric cavity + 96x160 dynamic meniscus fluid meshes
-        mucosaMesh = GastricMeshBuilder.uploadToGpu(GastricMeshBuilder.buildClosedGastricCavityMesh())
-        fluidMesh = GastricMeshBuilder.uploadToGpu(GastricMeshBuilder.buildDynamicFluidMesh())
+        // Upload true asymmetric 3D J-stomach mucosa, retroflexed endoscope shaft & flat horizontal fluid lake
+        mucosaMesh = GastricMeshBuilder.uploadMucosaMesh(GastricMeshBuilder.buildClosedGastricCavityMesh())
+        scopeMesh = GastricMeshBuilder.uploadMucosaMesh(GastricMeshBuilder.buildEndoscopeShaftMesh())
+        fluidMesh = GastricMeshBuilder.uploadFluidMesh(GastricMeshBuilder.buildDynamicFluidMesh())
 
         val vaos = IntArray(1)
         GLES30.glGenVertexArrays(1, vaos, 0)
         emptyVao = vaos[0]
 
-        // Load all 5 seamless real-gastroscopy PBR textures from assets/textures/
+        // Load all 8 multi-zone histological PBR textures from assets/textures/
         textures = GastricTextureLoader.loadAll(appContext)
         return true
+    }
+
+    private fun setSamplerIfPresent(program: Int, name: String, unit: Int) {
+        val loc = GLES30.glGetUniformLocation(program, name)
+        if (loc >= 0) GLES30.glUniform1i(loc, unit)
     }
 
     private fun rebuildFramebuffers(width: Int, height: Int) {
@@ -444,7 +889,6 @@ private class GastricGlRenderThread(
         bloomWidth = max(rtWidth / 4, 2)
         bloomHeight = max(rtHeight / 4, 2)
 
-        // Try RGBA16F for true HDR pinpoint specular bloom, gracefully falling back to RGBA8
         if (useHalfFloatColor) {
             if (!createFboSet(rtWidth, rtHeight, bloomWidth, bloomHeight, halfFloat = true)) {
                 releaseFramebuffers()
@@ -514,8 +958,7 @@ private class GastricGlRenderThread(
         sceneDepthTex = allocDepthTex(w, h)
         sceneFbo = makeFbo(sceneColorTex, sceneDepthTex)
 
-        // Separate color-only composite FBO (no depth attachment!) eliminates any GLES 3.0
-        // depth-texture feedback loop when Fluid Pass samples both sceneColorTex and sceneDepthTex.
+        // Color-only composite FBO prevents GLES 3.0 depth-texture feedback loop during Fluid Pass
         compositeColorTex = allocColorTex(w, h)
         compositeFbo = makeFbo(compositeColorTex, 0)
 
@@ -541,6 +984,7 @@ private class GastricGlRenderThread(
     private fun releaseGlResources() {
         releaseFramebuffers()
         mucosaMesh?.release(); mucosaMesh = null
+        scopeMesh?.release(); scopeMesh = null
         fluidMesh?.release(); fluidMesh = null
         if (emptyVao != 0) {
             GLES30.glDeleteVertexArrays(1, intArrayOf(emptyVao), 0)
@@ -554,7 +998,7 @@ private class GastricGlRenderThread(
     }
 
     // =========================================================================
-    // 4-PASS REALISTIC ENDOSCOPY RENDERING PIPELINE
+    // 4-PASS CLINICAL WHITE-LIGHT ENDOSCOPY PIPELINE
     // =========================================================================
 
     private fun renderFrame(w: Int, h: Int) {
@@ -563,79 +1007,86 @@ private class GastricGlRenderThread(
         val fMesh = fluidMesh ?: return
 
         val timeSec = renderState.timeSec
-        val clench = renderState.clench
-        val waveAmp = renderState.waveAmp
+        val audioEnv = renderState.audioEnvelope.coerceIn(0f, 1f)
+        val rugaeAmp = renderState.rugaeAmplitude.coerceIn(0f, 1f)
+        val periPhase = renderState.peristalsisPhase
+        val pylorusAperture = renderState.pylorusAperture.coerceIn(0f, 1f)
+        val clench = renderState.clench.coerceIn(0f, 1f)
         val waveFreq = renderState.waveFreq
-        val fluidLevel = renderState.fluidLevel
-        val sloshTilt = renderState.sloshTilt
-        val stationPos = renderState.stationPos
-        val bodyZone = renderState.bodyZone
-        val lookYaw = renderState.lookYaw
-        val lookPitch = renderState.lookPitch
+        val reverbWet = renderState.reverbWet.coerceIn(0f, 1f)
+        val fluidLevel = renderState.fluidLevel.coerceIn(0f, 1f)
+        val fluidLevelY = GastricMeshBuilder.computeFluidLevelY(fluidLevel)
+        val stationPos = renderState.stationPos.coerceIn(0f, 5f)
+        val bodyZone = renderState.bodyZone.coerceIn(0f, 1f)
         val shakeX = renderState.camShakeX
         val shakeY = renderState.camShakeY
-        val rollRad = renderState.camRollRad
-        val reverbWet = renderState.reverbWet
-        val bubbleAct = renderState.bubbleActivity
+        val bubbleAct = renderState.bubbleActivity.coerceIn(0f, 1f)
 
-        // Build endoscope camera basis & view-projection matrix (looking down -Z)
-        val w2 = (1f - abs(stationPos - 2f)).coerceIn(0f, 1f)
-        val camX = shakeX + lookYaw * 0.22f * w2
-        val camY = 0.04f + shakeY + lookPitch * 0.16f * w2
-        val camZ = 0.0f
+        // Compute target off-center 3D endoscopic camera pose and softly damp wall-preset changes
+        val targetPose = GastricCameraRig.evaluateLivePose(renderState)
+        val nowNs = System.nanoTime()
+        val dt = if (lastFrameNanos == 0L) 0.016f else ((nowNs - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.06f)
+        lastFrameNanos = nowNs
 
-        val cp = cos(lookPitch)
-        val sp = sin(lookPitch)
-        val cy = cos(lookYaw)
-        val sy = sin(lookYaw)
-        val cr = cos(rollRad)
-        val sr = sin(rollRad)
-
-        // Forward vector starts at (0, 0, -1), pitch around X, yaw around Y
-        val fwdX = -sy * cp
-        val fwdY = sp
-        val fwdZ = -cy * cp
-
-        // Unrolled right & up
-        val r0x = cy
-        val r0y = 0f
-        val r0z = -sy
-        val u0x = sy * sp
-        val u0y = cp
-        val u0z = cy * sp
-
-        // Apply subtle handheld endoscope roll around forward axis
-        val rightX = r0x * cr + u0x * sr
-        val rightY = r0y * cr + u0y * sr
-        val rightZ = r0z * cr + u0z * sr
-        val upX = -r0x * sr + u0x * cr
-        val upY = -r0y * sr + u0y * cr
-        val upZ = -r0z * sr + u0z * cr
+        val camEye: Vec3
+        val camFwd: Vec3
+        val camUp: Vec3
+        val camRight: Vec3
+        if (!hasSmoothedPose || renderState.reducedMotion || (targetPose.eye - smoothEye).length() > 1.35f) {
+            smoothEye = targetPose.eye
+            smoothFwd = targetPose.forward
+            smoothUp = targetPose.up
+            hasSmoothedPose = true
+            camEye = targetPose.eye
+            camFwd = targetPose.forward
+            camRight = targetPose.right
+            camUp = targetPose.up
+        } else {
+            val alpha = (1f - kotlin.math.exp(-dt * 12f)).coerceIn(0.05f, 1f)
+            smoothEye = smoothEye * (1f - alpha) + targetPose.eye * alpha
+            smoothFwd = (smoothFwd * (1f - alpha) + targetPose.forward * alpha).normalized()
+            val rawUp = (smoothUp * (1f - alpha) + targetPose.up * alpha).normalized()
+            camRight = smoothFwd.cross(rawUp).normalized()
+            camUp = camRight.cross(smoothFwd).normalized()
+            smoothUp = camUp
+            camEye = smoothEye
+            camFwd = smoothFwd
+        }
 
         val aspect = w.toFloat() / max(h, 1).toFloat()
-        Matrix.perspectiveM(projMatrix, 0, FOV_Y_DEG, aspect, NEAR_PLANE, FAR_PLANE)
+        Matrix.perspectiveM(
+            projMatrix,
+            0,
+            GastricCameraRig.FOV_Y_DEG,
+            aspect,
+            GastricCameraRig.NEAR_PLANE,
+            GastricCameraRig.FAR_PLANE,
+        )
         Matrix.setLookAtM(
             viewMatrix,
             0,
-            camX, camY, camZ,
-            camX + fwdX, camY + fwdY, camZ + fwdZ,
-            upX, upY, upZ,
+            camEye.x, camEye.y, camEye.z,
+            camEye.x + camFwd.x, camEye.y + camFwd.y, camEye.z + camFwd.z,
+            camUp.x, camUp.y, camUp.z,
         )
         Matrix.multiplyMM(viewProjMatrix, 0, projMatrix, 0, viewMatrix, 0)
 
-        // Bind shared PBR texture slots 0..4 once for passes 1 & 2
+        // Bind all 8 multi-zone histological PBR textures to their exact contract units (0..4, 7..9)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.albedoTex)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.normalTex)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE2); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.heightTex)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE3); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.roughnessTex)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE4); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.foamTex)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE7); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.antrumAlbedoTex)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE8); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.esophagusAlbedoTex)
+        GLES30.glActiveTexture(GLES30.GL_TEXTURE9); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, tex.duodenumAlbedoTex)
 
         // ---------------------------------------------------------------------
-        // PASS 1: Closed 160x320 Gastric Mucosa Geometry -> sceneFbo
+        // PASS 1: 3D Asymmetric J-Stomach Mucosa + Optional Retroflexed Scope -> sceneFbo
         // ---------------------------------------------------------------------
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, sceneFbo)
         GLES30.glViewport(0, 0, w, h)
-        GLES30.glClearColor(0.012f, 0.003f, 0.004f, 1.0f)
+        GLES30.glClearColor(0.024f, 0.010f, 0.010f, 1.0f)
         GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT or GLES30.GL_DEPTH_BUFFER_BIT)
         GLES30.glEnable(GLES30.GL_DEPTH_TEST)
         GLES30.glDepthMask(true)
@@ -646,14 +1097,19 @@ private class GastricGlRenderThread(
 
         GLES30.glUseProgram(mucosaProgram)
         GLES30.glUniformMatrix4fv(mLocViewProj, 1, false, viewProjMatrix, 0)
-        GLES30.glUniform4f(mLocTimeAudio, timeSec, clench, waveAmp, waveFreq)
-        GLES30.glUniform4f(mLocFluidCam, fluidLevel, sloshTilt, stationPos, bodyZone)
-        GLES30.glUniform3f(mLocCamPos, camX, camY, camZ)
-        GLES30.glUniform3f(mLocCamRight, rightX, rightY, rightZ)
-        GLES30.glUniform3f(mLocCamUp, upX, upY, upZ)
-        GLES30.glUniform3f(mLocCamForward, fwdX, fwdY, fwdZ)
-        GLES30.glUniform1f(mLocReverbWet, reverbWet)
+        GLES30.glUniform4f(mLocTimeAudio, timeSec, audioEnv, rugaeAmp, periPhase)
+        GLES30.glUniform4f(mLocMotility, pylorusAperture, clench, waveFreq, reverbWet)
+        GLES30.glUniform4f(mLocFluidInfo, fluidLevelY, fluidLevel, stationPos, bodyZone)
+        GLES30.glUniform3f(mLocCamPos, camEye.x, camEye.y, camEye.z)
+        GLES30.glUniform3f(mLocCamRight, camRight.x, camRight.y, camRight.z)
+        GLES30.glUniform3f(mLocCamUp, camUp.x, camUp.y, camUp.z)
+        GLES30.glUniform3f(mLocCamForward, camFwd.x, camFwd.y, camFwd.z)
         mMesh.draw()
+
+        // Draw dark flexible retroflexed endoscope insertion shaft emerging from Cardia during Fundus J-turn
+        if (targetPose.scopeVisible) {
+            scopeMesh?.draw()
+        }
 
         // ---------------------------------------------------------------------
         // SNAPSHOT COPY: Blit sceneFbo color -> compositeFbo (zero depth-feedback loop!)
@@ -663,8 +1119,8 @@ private class GastricGlRenderThread(
         GLES30.glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GLES30.GL_COLOR_BUFFER_BIT, GLES30.GL_NEAREST)
 
         // ---------------------------------------------------------------------
-        // PASS 2: Dynamic 96x160 Surface-Tension Meniscus Fluid + Bubbly Foam -> compositeFbo
-        //         Reads sceneColorTex + sceneDepthTex cleanly with zero FBO feedback loop!
+        // PASS 2: Strictly Horizontal Gravity-Locked Clear Mucus Lake -> compositeFbo
+        //         Reads sceneColorTex(5) + sceneDepthTex(6) cleanly for exact 3D wall intersection!
         // ---------------------------------------------------------------------
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, compositeFbo)
         GLES30.glViewport(0, 0, w, h)
@@ -679,14 +1135,14 @@ private class GastricGlRenderThread(
 
         GLES30.glUseProgram(fluidProgram)
         GLES30.glUniformMatrix4fv(fLocViewProj, 1, false, viewProjMatrix, 0)
-        GLES30.glUniform4f(fLocTimeAudio, timeSec, clench, waveAmp, waveFreq)
-        GLES30.glUniform4f(fLocFluidCam, fluidLevel, sloshTilt, stationPos, bodyZone)
-        GLES30.glUniform3f(fLocCamPos, camX, camY, camZ)
-        GLES30.glUniform3f(fLocCamRight, rightX, rightY, rightZ)
-        GLES30.glUniform3f(fLocCamUp, upX, upY, upZ)
-        GLES30.glUniform3f(fLocCamForward, fwdX, fwdY, fwdZ)
+        GLES30.glUniform4f(fLocTimeAudio, timeSec, audioEnv, rugaeAmp, periPhase)
+        GLES30.glUniform4f(fLocFluidInfo, fluidLevelY, fluidLevel, stationPos, bodyZone)
+        GLES30.glUniform3f(fLocCamPos, camEye.x, camEye.y, camEye.z)
+        GLES30.glUniform3f(fLocCamRight, camRight.x, camRight.y, camRight.z)
+        GLES30.glUniform3f(fLocCamUp, camUp.x, camUp.y, camUp.z)
+        GLES30.glUniform3f(fLocCamForward, camFwd.x, camFwd.y, camFwd.z)
         GLES30.glUniform2f(fLocViewport, w.toFloat(), h.toFloat())
-        GLES30.glUniform2f(fLocNearFar, NEAR_PLANE, FAR_PLANE)
+        GLES30.glUniform2f(fLocNearFar, GastricCameraRig.NEAR_PLANE, GastricCameraRig.FAR_PLANE)
         GLES30.glUniform1f(fLocBubbleAct, bubbleAct)
         fMesh.draw()
 
@@ -695,14 +1151,13 @@ private class GastricGlRenderThread(
         GLES30.glActiveTexture(GLES30.GL_TEXTURE6); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
 
         // ---------------------------------------------------------------------
-        // PASS 3: Quarter-Res Specular Bloom (Extract -> Blur H -> Blur V)
+        // PASS 3: Quarter-Res Gentle Biological Specular Bloom (Extract -> H -> V)
         // ---------------------------------------------------------------------
         GLES30.glDisable(GLES30.GL_DEPTH_TEST)
         GLES30.glDisable(GLES30.GL_BLEND)
         GLES30.glDisable(GLES30.GL_CULL_FACE)
         GLES30.glBindVertexArray(emptyVao)
 
-        // 3a) Bright-pass highlight extract from compositeColorTex -> bloomFboA
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
         GLES30.glViewport(0, 0, bloomWidth, bloomHeight)
         GLES30.glUseProgram(bloomExtractProgram)
@@ -710,21 +1165,20 @@ private class GastricGlRenderThread(
         GLES30.glUniform2f(beLocTexelSize, 1.0f / w.toFloat(), 1.0f / h.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-        // 3b) Horizontal wide-radius Gaussian blur: bloomFboA -> bloomFboB
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboB)
         GLES30.glUseProgram(bloomBlurProgram)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
         GLES30.glUniform2f(bbLocDirection, 1.85f / bloomWidth.toFloat(), 0.0f)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
-        // 3c) Vertical wide-radius Gaussian blur: bloomFboB -> bloomFboA
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, bloomFboA)
+        GLES30.glUseProgram(bloomBlurProgram)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexB)
         GLES30.glUniform2f(bbLocDirection, 0.0f, 1.85f / bloomHeight.toFloat())
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 
         // ---------------------------------------------------------------------
-        // PASS 4: Endoscopic Objective Lens Post-Processing -> Screen
+        // PASS 4: Square 1:1 Clinical Rounded-Octagon Endoscopic Lens Composite
         // ---------------------------------------------------------------------
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, w, h)

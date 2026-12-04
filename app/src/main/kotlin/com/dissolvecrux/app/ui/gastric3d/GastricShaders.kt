@@ -1,42 +1,49 @@
 package com.dissolvecrux.app.ui.gastric3d
 
 /**
- * Complete OpenGL ES 3.00 (`#version 300 es`) shader suite for realistic 3D living gastroscopy:
+ * Medically faithful OpenGL ES 3.00 (`#version 300 es`) shader suite for living white-light
+ * upper GI endoscopy (EGD) inside an asymmetric 3D J-shaped gastric cavity:
  *
  * 1. `MUCOSA_VERT` + `MUCOSA_FRAG`:
- *    - 160x320 closed anatomical gastric cavity across all 6 clinical landmarks (Cardia, Fundus,
- *      Body Greater/Lesser curvature, Gastric Angle incisura arch, Antral annular peristalsis,
- *      Pyloric sphincter).
- *    - Seamless 3D Triplanar sampling of `mucosa_height.png` (VTF) + Domain-Warped 3D FBM folds.
- *    - Strict <= 20% local lumen radius inward peristaltic displacement clamp + orifice guard.
- *    - Real-time central-difference smooth vertex normal & Laplacian curvature recomputation.
- *    - Curvature-driven congested-crimson valley / warm-pink ridge blending, hemoglobin Wrap SSS
- *      + thickness translucency, dual-layer wet mucus clearcoat pinpoint speculars, supraline
- *      capillary wetting & crevice foam, and coaxial endoscope inverse-square point lighting
- *      with global ambient < 0.06.
+ *    - Consumes the true asymmetric 3D J-stomach manifold (`aPosition`, `aNormal`, `aTangent`,
+ *      `aInwardAndUV`, `aAnatomy`, `aHistology`) plus optional retroflexed endoscope shaft
+ *      (`aHistology.w > 0.5`).
+ *    - Audio-reactive tortuous parallel/Y-branching rugae undulation strictly gated by
+ *      `rugaeWeight` (peaking along Greater Curvature & Fundus, tapering cleanly to 0.0 in
+ *      Lesser Curvature Magenstrasse, Angular Incisura arch, and smooth Antrum).
+ *    - Smooth concentric antral annular peristalsis + complete pyloric sphincter contraction
+ *      from wide-open circular ring (`pylorusAperture = 1.0`, exposing illuminated velvety
+ *      Duodenal Bulb) to fully sealed stellate rosette (`pylorusAperture = 0.0`, `r ≈ 0.008`).
+ *    - Analytical tangent-frame normal recomputation + seam-free `textureGrad` anatomical UV
+ *      & Triplanar polar cap blending across 4 distinct histological zones + sharp serrated
+ *      flame-tongue Z-line (Squamocolumnar Junction).
+ *    - White-light clinical color balance (healthy salmon-pink Body/Fundus with subtle RAC &
+ *      honeycomb capillaries, smooth pale peach-orange Antrum/Angle, pale pearl-pink squamous
+ *      Esophagus with palisade vessels, paler warm cream-pink velvety villous Duodenal Bulb),
+ *      chromatic wrap Subsurface Scattering (SSS), dual-LED coaxial inverse-square lighting,
+ *      rosy intracavity bounce, and restrained moist-mucosa specular (zero plastic slabs).
  *
  * 2. `FLUID_VERT` + `FLUID_FRAG`:
- *    - High-subdivision 96x160 dynamic liquid basin mesh with surface-tension capillary meniscus
- *      climb into surrounding mucosal rugae crevices.
- *    - Screen-space depth meniscus feathering + real screen-space mucosa refraction + Beer-Lambert
- *      translucent amber-bile absorption.
- *    - Real `foam_bubble.png` fused with multi-layer animated Voronoi cellular bubble domes &
- *      lacy shoreline foam clusters + coaxial pinpoint bubble glints.
+ *    - Strictly horizontal gravity-locked (`y = uFluidInfo.x`) clear healthy fasting mucus lake
+ *      with subtle audio-reactive capillary surface ripples (`|ripple| <= 0.011`).
+ *    - Clear nearly colorless / faint opalescent Beer-Lambert transmittance with screen-space
+ *      refraction of submerged rugae, Fresnel intracavity reflection, luminous wet capillary
+ *      meniscus shoreline rim, and delicate translucent white micro-foam bubbles clustered softly
+ *      along the gastric wall intersection.
  *
  * 3. `POST_VERT` + `BLOOM_EXTRACT_FRAG` + `BLOOM_BLUR_FRAG` + `LENS_COMPOSITE_FRAG`:
- *    - Quarter-res low-threshold wide-radius specular bloom halation.
- *    - Ultra-wide-angle barrel distortion, aperture vignette, peripheral lens moisture mist &
- *      drifting out-of-focus micro-water bokeh droplets, ACES filmic tone mapping.
+ *    - Quarter-res gentle biological specular bloom (smooth high-threshold knee, low mix).
+ *    - Square 1:1 clinical rounded-octagon (beveled square) endoscopic optical mask with subtle
+ *      isotropic wide-angle barrel distortion and hue-preserving filmic tone mapping.
  */
 internal object GastricShaders {
 
     /**
-     * Shared anatomical centerline, station blending, domain-warped FBM, and fluid horizon helpers
-     * embedded into mucosa & fluid shaders so wall geometry, meniscus climb, and supraline wetness
-     * remain tightly synchronized.
+     * Shared deterministic procedural noise helpers (strict GLSL ES 3.00 float precision).
      */
-    private const val SHARED_ANATOMY_GLSL = """
+    private const val SHARED_NOISE_GLSL = """
 const float PI = 3.14159265359;
+const float TWO_PI = 6.28318530718;
 
 float hash21(vec2 p) {
     p = fract(p * vec2(123.34, 456.21));
@@ -47,12 +54,12 @@ float hash21(vec2 p) {
 float vnoise2(vec2 p) {
     vec2 i = floor(p);
     vec2 f = fract(p);
-    f = f * f * (3.0 - 2.0 * f);
+    vec2 u = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
     float a = hash21(i);
     float b = hash21(i + vec2(1.0, 0.0));
     float c = hash21(i + vec2(0.0, 1.0));
     float d = hash21(i + vec2(1.0, 1.0));
-    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 
 float vnoise3(vec3 p) {
@@ -64,431 +71,332 @@ float vnoise3(vec3 p) {
     return mix(a, b, fz);
 }
 
-// Fast 2-octave Domain-Warped 3D FBM for organic fleshy mucosa undulation
-float dwFbm3(vec3 p, float time) {
-    vec3 w = vec3(
-        vnoise3(p * 0.85 + vec3(1.7, 3.2, -time * 0.06)) - 0.5,
-        vnoise3(p * 0.85 + vec3(5.3, 1.4, time * 0.05)) - 0.5,
-        vnoise3(p * 0.85 + vec3(2.9, 6.1, 4.3)) - 0.5
-    ) * 0.85;
-    vec3 q = p + w;
-    float n1 = vnoise3(q * 1.45);
-    float n2 = vnoise3(q * 2.95 + vec3(11.3, 7.1, 5.7));
-    return n1 * 0.66 + n2 * 0.34;
-}
-
-float plumpFoldWave(float phase, float sharpness) {
-    float s = sin(phase);
-    float v = sqrt(s * s + sharpness);
-    float lo = sqrt(sharpness);
-    float hi = sqrt(1.0 + sharpness);
-    return clamp((v - lo) / (hi - lo), 0.0, 1.0);
-}
-
-float wStation(float s, float idx) {
-    float t = clamp(1.0 - abs(s - idx), 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
-}
-
-vec2 spineOffset(float sDist, float s, float bodyZone) {
-    float w0 = wStation(s, 0.0);
-    float w1 = wStation(s, 1.0);
-    float w2 = wStation(s, 2.0);
-    float w3 = wStation(s, 3.0);
-    float w4 = wStation(s, 4.0);
-    float w5 = wStation(s, 5.0);
-
-    float z = max(sDist, 0.0);
-    float zOff = (bodyZone - 0.5) * 1.15;
-    vec2 c0 = vec2(0.28 * z, -0.05 * z);
-    vec2 c1 = vec2(0.18 * z + 0.07 * sin(z * 0.72), 0.05 * z - 0.05 * z * z);
-    vec2 c2 = vec2(-0.18 * z + 0.07 * z * z + 0.11 * sin(z * 0.68 + zOff), -0.035 * z * z - 0.035 * z + 0.06 * (bodyZone - 0.5) * z);
-    vec2 c3 = vec2(-0.32 * z - 0.05 * z * z, -0.04 * z);
-    vec2 c4 = vec2(-0.14 * z + 0.05 * sin(z * 0.80), -0.10 * z - 0.025 * z * z);
-    vec2 c5 = vec2(-0.10 * z, -0.12 * z);
-    return w0 * c0 + w1 * c1 + w2 * c2 + w3 * c3 + w4 * c4 + w5 * c5;
-}
-
-vec2 stationEllipticity(float s) {
-    float w1 = wStation(s, 1.0);
-    float w2 = wStation(s, 2.0);
-    float w4 = wStation(s, 4.0);
-    // Returns (rxScale, ryScale) multiplying radius along X and Y
-    float rx = 1.0 + 0.15 * w1 + 0.10 * w2 - 0.03 * w4;
-    float ry = 1.0 - 0.04 * w1 - 0.06 * w2 - 0.03 * w4;
-    return vec2(rx, ry);
-}
-
-float stationMaxDepth(float s) {
-    float w0 = wStation(s, 0.0);
-    float w1 = wStation(s, 1.0);
-    float w5 = wStation(s, 5.0);
-    return mix(4.55, 3.45, clamp(w0 + w1 + w5, 0.0, 1.0));
-}
-
-float stationBaseRadius(float sDist, float s, float bodyZone, float time, float clench) {
-    float w0 = wStation(s, 0.0);
-    float w1 = wStation(s, 1.0);
-    float w2 = wStation(s, 2.0);
-    float w3 = wStation(s, 3.0);
-    float w4 = wStation(s, 4.0);
-    float w5 = wStation(s, 5.0);
-
-    float z = max(sDist, 0.0);
-    // Smooth muscular radial contraction is built smoothly into base radius (zero self-intersection!)
-    float rad0 = mix(1.14, 0.34, smoothstep(0.15, 2.60, z)) * (1.0 - 0.12 * clench);
-    float domeArg = clamp((z - 0.25) / 3.25, 0.0001, 0.999);
-    float rad1 = 1.40 * sqrt(clamp(1.0 - pow(domeArg, 2.2), 0.14, 1.0));
-    float zoneScale = mix(1.08, 0.94, bodyZone);
-    float rad2 = (1.30 * zoneScale - 0.075 * z) * (1.0 - 0.12 * clench);
-    float rad3 = (1.26 - 0.095 * z) * (1.0 - 0.11 * clench);
-    float rad4 = mix(1.20, 0.38, smoothstep(0.08, 3.85, z)) * (1.0 - 0.12 * clench);
-    float pyloricCycle = 0.5 + 0.5 * sin(time * 1.05);
-    float pyloricOpen = clamp(0.24 + 0.16 * pyloricCycle - 0.10 * clench, 0.17, 0.42);
-    float rad5 = mix(1.14, pyloricOpen, smoothstep(0.12, 2.55, z));
-
-    return max(0.16, w0 * rad0 + w1 * rad1 + w2 * rad2 + w3 * rad3 + w4 * rad4 + w5 * rad5);
-}
-
-// Base height Y of the dynamic rising gastric fluid surface
-float fluidBaseY(float x, float zWorld, vec4 uTimeAudio, vec4 uFluidCam) {
-    float time = uTimeAudio.x;
-    float waveAmp = uTimeAudio.z;
-    float waveFreq = uTimeAudio.w;
-    float fluidLevel = uFluidCam.x;
-    float sloshTilt = uFluidCam.y;
-    float s = uFluidCam.z;
-
-    float w0 = wStation(s, 0.0);
-    float w1 = wStation(s, 1.0);
-    float w2 = wStation(s, 2.0);
-    float w3 = wStation(s, 3.0);
-    float w4 = wStation(s, 4.0);
-    float w5 = wStation(s, 5.0);
-
-    float sDist = -zWorld;
-    float stationBias = -0.34 * w0 + 0.38 * w1 + 0.07 * w2 - 0.01 * w3 + 0.04 * w4 - 0.14 * w5;
-    float baseH = -0.96 + fluidLevel * 0.56 + stationBias;
-
-    // Gentle viscous multi-harmonic sloshing waves driven by live audio
-    float waveA = 0.014 + 0.024 * waveAmp;
-    float t = time * (1.20 + 0.55 * waveFreq);
-    float ripples = sin(x * 2.9 + sDist * 1.85 + t) * waveA
-                  + cos(x * 4.6 - sDist * 3.10 - t * 1.12) * waveA * 0.42;
-    float swell = (vnoise2(vec2(x * 2.0 + time * 0.11, sDist * 2.0 - time * 0.14)) - 0.5) * 0.028;
-    return baseH + x * sloshTilt + ripples + swell;
+float fbm2(vec2 p) {
+    float s = 0.0;
+    s += 0.62 * vnoise2(p);
+    s += 0.28 * vnoise2(p * 2.03 + vec2(7.3, 4.1));
+    s += 0.10 * vnoise2(p * 4.07 + vec2(13.1, 9.7));
+    return s;
 }
 """
 
     // =========================================================================
-    // 1. MUCOSA VERTEX SHADER (160x320 CLOSED CAVITY + VTF HEIGHT + NORMAL RECALC)
+    // 1. MUCOSA & RETROFLEXED SCOPE VERTEX SHADER
+    //    (AUDIO-REACTIVE RUGAE + ANTRAL PERISTALSIS + COMPLETE PYLORIC CLOSURE)
     // =========================================================================
     val MUCOSA_VERT = """#version 300 es
 precision highp float;
 
-layout(location = 0) in vec3 aParam; // x=cosTheta, y=sinTheta, z=axialV in [0..1]
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec4 aTangent;      // xyz = unit axial tangent (+s), w = localRadius
+layout(location = 3) in vec4 aInwardAndUV;  // xyz = unit radial vector toward centerline C(s), w = theta [0, 2pi)
+layout(location = 4) in vec4 aAnatomy;      // x=axialS, y=rugaeWeight, z=rugaeCrest, w=pylorusMask
+layout(location = 5) in vec4 aHistology;    // x=zLineCoord, y=antrumWeight, z=duodenumWeight, w=scopeFlag
 
 uniform mat4 uViewProj;
-uniform vec4 uTimeAudio; // x=time, y=clench, z=waveAmp, w=waveFreq
-uniform vec4 uFluidCam;  // x=fluidLevel, y=sloshTilt, z=station(0..5), w=bodyZone(0..1)
+uniform vec4 uTimeAudio; // x=timeSec, y=audioEnvelope, z=rugaeAmplitude, w=peristalsisPhase
+uniform vec4 uMotility;  // x=pylorusAperture(0..1), y=clench, z=waveFreq, w=reverbWet
+uniform vec4 uFluidInfo; // x=fluidLevelY, y=fluidLevel, z=stationPos, w=bodyZone
 uniform sampler2D uHeightTex;
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
+out vec3 vAxialTangent;
+out vec3 vThetaTangent;
 out vec3 vRestPos;
 out vec3 vRestNormal;
-out float vCurvature;    // 0=deep crevice valley .. 1=plump raised rugae ridge crown
-out float vThickness;    // thin fold edge translucency factor for SSS
-out float vAxialDist;    // axial distance sDist along stomach lumen
+out vec2 vCosSinTheta;
+out vec4 vAnatomy;   // x=axialS, y=rugaeWeight, z=dynamicCrest(0..1), w=pylorusMask
+out vec4 vHistology; // x=zLineCoord, y=antrumWeight, z=duodenumWeight, w=scopeFlag
+out vec2 vDynamics;  // x=sssThickness(0..1), y=pylorusRosetteCrest(0..1)
 
-$SHARED_ANATOMY_GLSL
-
-// Seamless 3D Triplanar sampling of mucosa_height.png in vertex shader (zero UV seam!)
-float sampleTriplanarHeight(vec3 p, vec3 n) {
-    vec3 w = pow(abs(n) + 0.001, vec3(4.0));
-    w /= (w.x + w.y + w.z);
-    float sc = 0.46;
-    float hx = textureLod(uHeightTex, p.yz * sc, 1.0).r;
-    float hy = textureLod(uHeightTex, p.xz * sc, 1.0).r;
-    float hz = textureLod(uHeightTex, p.xy * sc, 1.0).r;
-    return hx * w.x + hy * w.y + hz * w.z;
-}
-
-struct EvalResult {
-    vec3 pos;
-    vec3 restPos;
-    vec3 restNorm;
-    float inwardDisp;
-    float crest;
-    float localR;
-};
-
-// Evaluates displaced 3D stomach wall point for any (cosT, sinT, axialV)
-// Guarantees strict C-infinity 2π-periodicity and <= 20% local radius inward displacement clamp!
-EvalResult evalGastricSurface(float cT, float sT, float axialV, bool includeHeightTex) {
-    float time = uTimeAudio.x;
-    float clench = uTimeAudio.y;
-    float waveAmp = uTimeAudio.z;
-    float waveFreq = uTimeAudio.w;
-    float s = uFluidCam.z;
-    float bodyZone = uFluidCam.w;
-
-    float w0 = wStation(s, 0.0);
-    float w1 = wStation(s, 1.0);
-    float w2 = wStation(s, 2.0);
-    float w3 = wStation(s, 3.0);
-    float w4 = wStation(s, 4.0);
-    float w5 = wStation(s, 5.0);
-
-    float maxD = stationMaxDepth(s);
-    float sDist = mix(-0.22, maxD, axialV);
-    vec2 spXY = spineOffset(sDist, s, bodyZone);
-    vec2 ell = stationEllipticity(s);
-
-    // Smooth ellipsoidal dome closure across the final 12% of axialV -> completely watertight cavity!
-    float capT = clamp((axialV - 0.88) / 0.12, 0.0, 1.0);
-    float domeScale = sqrt(max(1.0 - capT * capT, 0.0));
-    float poleGuard = smoothstep(1.0, 0.86, axialV);
-
-    float baseR = stationBaseRadius(sDist, s, bodyZone, time, clench);
-    // Fundus concave bottom mucus lake basin depression
-    float basinExp = w1 * smoothstep(-0.04, -0.82, sT) * 0.22 * poleGuard;
-    float rx = (baseR + basinExp) * ell.x * domeScale;
-    float ry = (baseR + basinExp) * ell.y * domeScale;
-    float localR = max(0.001, length(vec2(rx * cT, ry * sT)));
-
-    // Undeformed anatomical rest coordinate (anchors Triplanar PBR textures naturally to living tissue!)
-    vec3 restPos = vec3(spXY.x + rx * cT, spXY.y + ry * sT, -sDist);
-    vec3 restNorm = normalize(vec3(-cT / max(ell.x, 0.1), -sT / max(ell.y, 0.1), capT * 0.65));
-
-    // Periodic angle without seam discontinuity (strictly harmonic sin/cos + 3D noise on restPos)
-    float ang = atan(sT, cT);
-    float periSpeed = time * (1.10 + 0.62 * waveFreq);
-    float dwWarp = (dwFbm3(restPos * 0.78 + vec3(1.3, 2.4, 0.0), time) - 0.5) * 1.45;
-    float orificeGuard = smoothstep(0.20, 0.62, baseR) * poleGuard;
-
-    float foldRaw = 0.0;
-    float crestAccum = 0.0;
-    float crestW = 0.0;
-
-    // 0) CARDIA: Radial swollen rosette cushions framing off-center cardiac orifice
-    if (w0 > 0.001) {
-        float radF = plumpFoldWave(ang * 4.0 + dwWarp * 0.85 + sDist * 0.42, 0.032);
-        float ringF = plumpFoldWave(sDist * 2.25 + dwWarp * 0.55 - time * 0.42, 0.036);
-        float comb = radF * 0.62 + ringF * 0.38;
-        foldRaw += w0 * comb * (0.145 + 0.035 * waveAmp) * orificeGuard;
-        crestAccum += w0 * comb;
-        crestW += w0;
-    }
-
-    // 1) FUNDUS: Vaulted cushioned dome arching down into deep mucus lake basin
-    if (w1 > 0.001) {
-        float leftWall = smoothstep(0.45, -0.45, cT * 0.72 - sT * 0.35);
-        float cushA = plumpFoldWave(ang * 3.0 + sDist * 0.85 + dwWarp * 0.75, 0.040);
-        float cushB = dwFbm3(restPos * 1.25 + vec3(3.1, -1.2, 0.0), time);
-        float comb = mix(cushA, cushB, 0.42);
-        foldRaw += w1 * comb * (0.095 + 0.065 * leftWall) * orificeGuard;
-        crestAccum += w1 * (0.28 + 0.72 * comb);
-        crestW += w1;
-    }
-
-    // 2) GASTRIC BODY: Signature thick meandering longitudinal rugae along Greater Curvature!
-    if (w2 > 0.001) {
-        float greaterMask = smoothstep(0.62, -0.42, sT * 0.65 + cT * 0.55);
-        float zoneRich = mix(0.86, 1.14, 1.0 - abs(bodyZone - 0.48));
-        float meander = sin(sDist * (1.20 + 0.32 * waveFreq) - periSpeed * 0.62) * (0.32 + 0.24 * waveAmp);
-        float primRugae = plumpFoldWave(ang * 4.0 + dwWarp + meander + sDist * 0.44, 0.025);
-        float secRugae = plumpFoldWave(ang * 8.0 - dwWarp * 0.75 + sDist * 0.82 - meander * 0.60, 0.038);
-        float transWave = plumpFoldWave(sDist * (1.65 + 0.32 * waveFreq) - periSpeed * 0.68 + dwWarp * 0.30, 0.050);
-
-        float rugaeShape = primRugae * 0.68 + secRugae * 0.20 + transWave * 0.12;
-        float thick = (0.105 + 0.115 * greaterMask) * zoneRich * (0.88 + 0.22 * waveAmp);
-        foldRaw += w2 * (primRugae * thick + secRugae * 0.036 * greaterMask + transWave * (0.038 + 0.036 * waveAmp)) * orificeGuard;
-        crestAccum += w2 * mix(0.66, rugaeShape, 0.42 + 0.58 * greaterMask);
-        crestW += w2;
-    }
-
-    // 3) GASTRIC ANGLE: Sculpted smooth crescent Incisura Angularis arch on lesser curvature side
-    if (w3 > 0.001) {
-        float leftFolds = plumpFoldWave(ang * 4.0 + sDist * 0.78 + dwWarp * 0.80, 0.030);
-        float ringSq = plumpFoldWave(sDist * 1.85 - periSpeed * 0.65, 0.052);
-        // Smooth organic anatomical arch bulge at upper-right lesser curvature (cosT > 0.2, sDist ~ 1.45)
-        float archAng = smoothstep(-0.15, 0.82, cT * 0.90 + sT * 0.38);
-        float archZ = exp(-pow((sDist - 1.55) / 0.62, 2.0));
-        float archSway = 1.0 + 0.10 * sin(time * 0.95) * (0.4 + waveAmp);
-        float incisuraBulge = archAng * archZ * (0.175 + 0.045 * clench) * archSway;
-        foldRaw += w3 * (leftFolds * 0.095 * (1.0 - archAng * 0.65) + ringSq * (0.042 + 0.032 * waveAmp) + incisuraBulge) * orificeGuard;
-        crestAccum += w3 * clamp(mix(0.32 + 0.68 * leftFolds, 0.88, archAng * archZ), 0.0, 1.0);
-        crestW += w3;
-    }
-
-    // 4) GASTRIC ANTRUM: Prominent traveling annular muscular peristaltic contraction rings!
-    if (w4 > 0.001) {
-        float orgTilt = 0.26 * sin(ang * 2.0 + 0.6) + 0.15 * cos(ang * 3.0 - 0.5) + dwWarp * 0.38;
-        float ringPhase = sDist * (2.60 + 0.42 * waveFreq) - periSpeed * 0.70 + orgTilt;
-        float ringBulge = plumpFoldWave(ringPhase, 0.024);
-        float longiFull = plumpFoldWave(ang * 4.0 + orgTilt * 0.45, 0.055);
-        foldRaw += w4 * (ringBulge * (0.145 + 0.058 * waveAmp + 0.038 * clench) + longiFull * 0.030) * orificeGuard;
-        crestAccum += w4 * ringBulge;
-        crestW += w4;
-    }
-
-    // 5) PYLORUS: Swollen muscular sphincter cushions converging into rhythmic pyloric valve
-    if (w5 > 0.001) {
-        float nearValve = smoothstep(0.25, 2.15, sDist);
-        float twist = sin(sDist * 1.15 + time * 0.36) * 0.26;
-        float lobesA = plumpFoldWave(ang * 3.0 + twist + dwWarp * 0.72, 0.028);
-        float lobesB = plumpFoldWave(ang * 5.0 - twist * 0.55 + sDist * 0.60, 0.036);
-        float antralRing = plumpFoldWave(sDist * 2.35 - periSpeed * 0.62 + dwWarp * 0.32, 0.030);
-        float comb = lobesA * 0.56 + lobesB * 0.20 + antralRing * 0.24;
-        float valveGuard = smoothstep(0.24, 0.72, baseR) * poleGuard;
-        foldRaw += w5 * ((lobesA * 0.135 + lobesB * 0.035) * valveGuard * (0.52 + 0.48 * nearValve)
-                   + antralRing * (0.095 + 0.032 * waveAmp) * (0.48 + 0.52 * (1.0 - nearValve)));
-        crestAccum += w5 * (comb * valveGuard);
-        crestW += w5;
-    }
-
-    // Secondary organic mucosal cushions + Triplanar mucosa_height.png displacement
-    float macroNoise = (dwFbm3(restPos * 1.65 + vec3(4.1, 1.9, 0.0), time) - 0.5) * 0.048 * orificeGuard;
-    float heightTexDisp = 0.0;
-    if (includeHeightTex && poleGuard > 0.001) {
-        float hTex = sampleTriplanarHeight(restPos, restNorm);
-        heightTexDisp = (hTex - 0.46) * 0.062 * orificeGuard;
-    }
-
-    // STRICT ANTI-SELF-INTERSECTION GUARANTEE:
-    // Softly saturate high-contraction inward motion and strictly clamp maximum inward indentation
-    // to <= 20% of local lumen radius (0.20 * localR) so adjacent triangles can NEVER fold or invert!
-    float maxAllowedInward = 0.20 * localR;
-    float rawTotal = foldRaw + macroNoise + heightTexDisp;
-    float softInward = (rawTotal >= 0.0)
-        ? (maxAllowedInward * (rawTotal / (rawTotal + maxAllowedInward * 0.52)))
-        : max(rawTotal, -0.045 * localR);
-    float inwardDisp = clamp(softInward, -0.045 * localR, maxAllowedInward);
-
-    // Apply radial inward displacement smoothly toward the centerline
-    vec2 radialDir = vec2(cT, sT);
-    vec2 dispXY = vec2(rx * cT, ry * sT) - radialDir * inwardDisp;
-    vec3 finalPos = vec3(spXY + dispXY, -sDist);
-
-    float crest = (crestW > 0.001) ? clamp(crestAccum / crestW, 0.0, 1.0) : 0.65;
-
-    EvalResult res;
-    res.pos = finalPos;
-    res.restPos = restPos;
-    res.restNorm = restNorm;
-    res.inwardDisp = inwardDisp;
-    res.crest = crest;
-    res.localR = localR;
-    return res;
-}
+$SHARED_NOISE_GLSL
 
 void main() {
-    float cT = aParam.x;
-    float sT = aParam.y;
-    float axialV = aParam.z;
+    float theta = aInwardAndUV.w;
+    float cT = cos(theta);
+    float sT = sin(theta);
+    vec3 N0 = (length(aNormal) > 1e-5) ? normalize(aNormal) : vec3(0.0, 1.0, 0.0);
 
-    float maxD = stationMaxDepth(uFluidCam.z);
-    vAxialDist = mix(-0.22, maxD, axialV);
+    vec3 T_ax_raw = aTangent.xyz - N0 * dot(aTangent.xyz, N0);
+    vec3 T_axial = (length(T_ax_raw) > 1e-4)
+        ? normalize(T_ax_raw)
+        : normalize(cross(N0, (abs(N0.y) < 0.9) ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 T_theta = normalize(cross(N0, T_axial));
 
-    // Special handling for the exact distal closing pole vertex (cT == 0, sT == 0, axialV == 1)
-    if (axialV >= 0.999) {
-        vec2 spEnd = spineOffset(maxD, uFluidCam.z, uFluidCam.w);
-        vec3 polePos = vec3(spEnd, -maxD);
-        vWorldPos = polePos;
-        vRestPos = polePos;
-        vWorldNormal = vec3(0.0, 0.0, 1.0);
-        vRestNormal = vec3(0.0, 0.0, 1.0);
-        vCurvature = 0.35;
-        vThickness = 0.25;
-        gl_Position = uViewProj * vec4(polePos, 1.0);
+    // Rigid retroflexed endoscope insertion shaft (zero mucosal deformation)
+    if (aHistology.w > 0.5) {
+        vWorldPos = aPosition;
+        vWorldNormal = N0;
+        vAxialTangent = T_axial;
+        vThetaTangent = T_theta;
+        vRestPos = aPosition;
+        vRestNormal = N0;
+        vCosSinTheta = vec2(cT, sT);
+        vAnatomy = aAnatomy;
+        vHistology = aHistology;
+        vDynamics = vec2(0.0, 0.0);
+        gl_Position = uViewProj * vec4(aPosition, 1.0);
         return;
     }
 
-    EvalResult center = evalGastricSurface(cT, sT, axialV, true);
+    float timeSec   = uTimeAudio.x;
+    float audioEnv  = clamp(uTimeAudio.y, 0.0, 1.0);
+    float rugaeAmp  = clamp(uTimeAudio.z, 0.0, 1.0);
+    float periPhase = uTimeAudio.w;
 
-    // Real-time smooth vertex normal & Laplacian curvature recomputation via central differences!
-    // Step sizes match 160x320 grid spacing so adjacent vertex displacement slopes stay silky-smooth.
-    float dTheta = 0.03927; // 2*PI / 160
-    float cd = cos(dTheta);
-    float sd = sin(dTheta);
-    float cPlus  = cT * cd - sT * sd;
-    float sPlus  = sT * cd + cT * sd;
-    float cMinus = cT * cd + sT * sd;
-    float sMinus = sT * cd - cT * sd;
+    float aperture  = clamp(uMotility.x, 0.0, 1.0); // 0=closed stellate rosette .. 1=wide open
+    float clench    = clamp(uMotility.y, 0.0, 1.0);
+    float closure   = 1.0 - aperture;
 
-    float dv = 0.0034;
-    float vPlus  = min(axialV + dv, 0.998);
-    float vMinus = max(axialV - dv, 0.0);
+    float axialS      = aAnatomy.x;
+    float localR      = max(aTangent.w, 0.025);
+    float poleSmooth  = smoothstep(0.03, 0.11, localR);
+    float rugaeW      = clamp(aAnatomy.y, 0.0, 1.0) * poleSmooth;
+    float baseCrest   = clamp(aAnatomy.z, 0.0, 1.0);
+    float pylorusMask = clamp(aAnatomy.w, 0.0, 1.0);
+    float antrumW     = clamp(aHistology.y, 0.0, 1.0);
 
-    // Central differences include Triplanar mucosa_height.png for smooth lighting continuity
-    EvalResult pUPlus  = evalGastricSurface(cPlus,  sPlus,  axialV, true);
-    EvalResult pUMinus = evalGastricSurface(cMinus, sMinus, axialV, true);
-    EvalResult pVPlus  = evalGastricSurface(cT,     sT,     vPlus,  true);
-    EvalResult pVMinus = evalGastricSurface(cT,     sT,     vMinus, true);
+    vec3 inwardDir = (length(aInwardAndUV.xyz) > 1e-4) ? normalize(aInwardAndUV.xyz) : N0;
 
-    vec3 tTheta = pUPlus.pos - pUMinus.pos;
-    vec3 tAxial = pVPlus.pos - pVMinus.pos;
-    vec3 smoothN = cross(tTheta, tAxial);
-    float nLen = length(smoothN);
-    smoothN = (nLen > 1e-6) ? (smoothN / nLen) : center.restNorm;
+    // Approximate centerline arc-length scale (world units per unit axialS along J-stomach)
+    const float AXIAL_ARC_SCALE = 8.2;
 
-    // Extra fail-safe: ensure normal consistently faces inward toward lumen centerline
-    if (dot(smoothN, center.restNorm) < 0.0) {
-        smoothN = -smoothN;
+    // -------------------------------------------------------------------------
+    // 1) AUDIO-REACTIVE TORTUOUS PARALLEL / Y-BRANCHING RUGAE UNDULATION
+    //    Strictly gated by rugaeW -> 0.0 in Lesser Curvature, Angle, Antrum,
+    //    Pylorus, Duodenum, and Esophagus!
+    // -------------------------------------------------------------------------
+    float rugaeDisp = 0.0;
+    float dRugaeDs = 0.0;
+    float dRugaeDt = 0.0;
+    float rugaeCrestBoost = 0.0;
+
+    if (rugaeW > 0.002) {
+        // Organic slow longitudinal peristaltic heave synchronized with audio envelope
+        float travelArg = axialS * 14.5 - periPhase * 0.82 + 0.55 * sT;
+        float travelWave = sin(travelArg);
+        float dTravelDs = 14.5 * cos(travelArg);
+        float dTravelDt = 0.55 * cT * cos(travelArg);
+
+        // Primary heaving rides directly on the baked Greater Curvature & Fundus rugae crests
+        float crestSigned = baseCrest - 0.36; // negative in troughs, positive on fold crowns
+        float heaveAmp = (0.042 + 0.115 * rugaeAmp + 0.042 * audioEnv) * min(localR, 1.15);
+        float primaryHeave = rugaeW * crestSigned * heaveAmp * (0.64 + 0.36 * travelWave);
+
+        // Subtle tortuous parallel & Y-branching secondary fold breathing (strictly 2pi-periodic!)
+        float slowBreath = timeSec * 0.12;
+        float meander = 0.28 * sin(axialS * 17.0 + 0.45 * cT + slowBreath)
+                      + 0.14 * cos(axialS * 29.0 - 0.35 * sT - slowBreath * 0.7);
+        float dMeanderDs = 0.28 * 17.0 * cos(axialS * 17.0 + 0.45 * cT + slowBreath)
+                         - 0.14 * 29.0 * sin(axialS * 29.0 - 0.35 * sT - slowBreath * 0.7);
+        float branchMix = 0.5 + 0.5 * sin(axialS * 13.5 + 1.2 * cT);
+        float phA = 8.0 * theta + meander;
+        float phB = 12.0 * theta - meander * 0.72;
+        float foldA = 0.5 + 0.5 * cos(phA);
+        float foldB = 0.5 + 0.5 * cos(phB);
+        float branchFold = mix(foldA, foldB, branchMix * 0.45);
+        float dBranchDt = mix(-4.0 * sin(phA), -6.0 * sin(phB), branchMix * 0.45);
+        float dBranchDs = mix(-0.5 * sin(phA) * dMeanderDs, 0.36 * sin(phB) * dMeanderDs, branchMix * 0.45);
+
+        float secAmp = (0.012 + 0.024 * rugaeAmp) * localR * rugaeW;
+        float secondaryWave = (branchFold - 0.45) * secAmp;
+
+        // Subtle VTF height-map longitudinal rugae micro-relief (V = longitudinal axis)
+        vec2 hUV = vec2((theta / TWO_PI) * 3.0, axialS * 5.5);
+        float h0 = textureLod(uHeightTex, hUV, 1.0).r;
+        float hU = textureLod(uHeightTex, hUV + vec2(0.012, 0.0), 1.0).r;
+        float hV = textureLod(uHeightTex, hUV + vec2(0.0, 0.012), 1.0).r;
+        float texAmp = (0.018 + 0.022 * rugaeAmp) * min(localR, 1.15) * rugaeW;
+        float texDisp = (h0 - 0.5) * texAmp;
+
+        rugaeDisp = primaryHeave + secondaryWave + texDisp;
+        dRugaeDs = rugaeW * crestSigned * heaveAmp * 0.36 * dTravelDs
+                 + dBranchDs * secAmp
+                 + ((hV - h0) / 0.012) * 5.5 * texAmp;
+        dRugaeDt = rugaeW * crestSigned * heaveAmp * 0.36 * dTravelDt
+                 + dBranchDt * secAmp
+                 + ((hU - h0) / 0.012) * (3.0 / TWO_PI) * texAmp;
+
+        rugaeCrestBoost = rugaeW * clamp((rugaeAmp * 0.18 + audioEnv * 0.10) * (0.5 + 0.5 * travelWave) + (branchFold - 0.45) * 0.16, -0.10, 0.25);
     }
 
-    // Discrete curvature Laplacian + anatomical crest prominence -> valley(0) vs plump ridge(1)
-    float lap = (pUPlus.inwardDisp + pUMinus.inwardDisp + pVPlus.inwardDisp + pVMinus.inwardDisp) * 0.25 - center.inwardDisp;
-    float lapRidge = clamp(0.5 - lap * 28.0, 0.0, 1.0);
-    float normDisp = clamp(center.inwardDisp / max(center.localR * 0.18, 0.02), 0.0, 1.0);
+    // -------------------------------------------------------------------------
+    // 2) SMOOTH CONCENTRIC ANTRAL ANNULAR PERISTALSIS (ZERO COARSE RUGAE!)
+    //    Clean traveling concentric constriction wave moving from Angularis
+    //    (s ≈ 0.64) toward the Pyloric Ring (s ≈ 0.855).
+    // -------------------------------------------------------------------------
+    float antralDisp = 0.0;
+    float dAntralDs = 0.0;
+    float antralRingCrest = 0.0;
 
-    vWorldPos = center.pos;
+    float antrumWaveMask = antrumW * smoothstep(0.60, 0.67, axialS) * smoothstep(0.865, 0.79, axialS);
+    if (antrumWaveMask > 0.002) {
+        // Very faint natural circumferential eccentricity (keeps concentric clinical ring feel)
+        float ringPhase = axialS * 34.0 - periPhase * 1.12 + 0.12 * sin(theta + 0.5);
+        float sRing = 0.5 + 0.5 * sin(ringPhase);
+        float ringProfile = sRing * sRing; // broad relaxed trough, plump smooth muscular wave ring
+        float dRingDs = sRing * cos(ringPhase) * 34.0;
+
+        float antralAmp = (0.048 + 0.095 * audioEnv + 0.056 * clench) * localR * antrumWaveMask;
+        antralDisp = ringProfile * antralAmp;
+        dAntralDs = dRingDs * antralAmp;
+        antralRingCrest = ringProfile * antrumWaveMask * (0.36 + 0.44 * audioEnv + 0.25 * clench);
+    }
+
+    // Strict anti-self-intersection clamp for non-sphincter mucosal undulations (<= 20% localR)
+    float maxSafeMucosa = 0.20 * localR;
+    float mucosaInward = clamp(rugaeDisp + antralDisp, -0.075 * localR, maxSafeMucosa);
+
+    // -------------------------------------------------------------------------
+    // 3) COMPLETE PYLORIC SPHINCTER OPEN / CLOSE + STELLATE ROSETTE FOLDS
+    //    aperture = 1.0 -> clean open circular/elliptical ring (Duodenal Bulb visible)
+    //    aperture = 0.0 -> complete concentric closure to r ≈ 0.008 stellate rosette
+    // -------------------------------------------------------------------------
+    float radialSphincter = 0.0;
+    float dSphincterDs = 0.0;
+    float rosetteRadial = 0.0;
+    float dRosetteDt = 0.0;
+    float rosetteAxialPuff = 0.0;
+    float rosetteFoldVis = 0.0;
+    float remR = localR;
+
+    if (pylorusMask > 0.001) {
+        const float PYLORUS_S = 0.855;
+        const float PYLORUS_SIGMA = 0.038;
+        const float MIN_CLOSED_R = 0.008;
+
+        float maxCloseDisp = max(localR - MIN_CLOSED_R, 0.0);
+        radialSphincter = maxCloseDisp * closure * pylorusMask;
+        remR = max(localR - radialSphincter, MIN_CLOSED_R);
+
+        // Analytical Gaussian derivative of pylorusMask along axialS for accurate funnel lighting
+        float dsPyl = axialS - PYLORUS_S;
+        float dMaskDs = (-2.0 * dsPyl / (PYLORUS_SIGMA * PYLORUS_SIGMA)) * pylorusMask;
+        dSphincterDs = maxCloseDisp * closure * dMaskDs;
+
+        // Converging stellate rosette pleats emerge smoothly as closure progresses (0 when open!)
+        float rosetteDrive = smoothstep(0.10, 0.92, closure);
+        if (rosetteDrive > 0.001) {
+            float pAng1 = 7.0 * theta + 0.30 * sin(2.0 * theta) + 0.18 * sin(axialS * 42.0);
+            float pAng2 = 11.0 * theta - 0.22 * cos(3.0 * theta);
+            float pleatWave = 0.68 * (0.5 + 0.5 * cos(pAng1)) + 0.32 * (0.5 + 0.5 * cos(pAng2));
+            float dPleatDt = -0.34 * sin(pAng1) * (7.0 + 0.60 * cos(2.0 * theta))
+                             -0.16 * sin(pAng2) * (11.0 + 0.66 * sin(3.0 * theta));
+
+            // Strongest on converging pyloric shoulders, tapering safely to 0 at r -> 0.008 pinch
+            float shoulderEnv = pylorusMask * smoothstep(0.010, 0.13, remR);
+            float pleatAmp = 0.24 * remR * rosetteDrive * shoulderEnv;
+            rosetteRadial = (pleatWave - 0.36) * pleatAmp;
+            dRosetteDt = dPleatDt * pleatAmp;
+
+            // Slight proximal mucosal lip cushion puffing toward the antrum camera (-T_axial)
+            float antralSide = 1.0 - smoothstep(-0.01, 0.055, dsPyl);
+            rosetteAxialPuff = (pleatWave - 0.28) * 0.048 * rosetteDrive * pylorusMask * antralSide;
+            rosetteFoldVis = rosetteDrive * pylorusMask * pleatWave;
+        }
+    }
+
+    // Combine mucosal wave (fading gracefully inside sphincter core) + pyloric closure
+    float totalInward = mucosaInward * (1.0 - pylorusMask * 0.85) + radialSphincter + rosetteRadial;
+    totalInward = min(totalInward, max(localR - 0.006, 0.0));
+
+    vec3 displacedPos = aPosition + inwardDir * totalInward - T_axial * rosetteAxialPuff;
+
+    // -------------------------------------------------------------------------
+    // 4) ANALYTICAL TANGENT-FRAME NORMAL RECOMPUTATION (SMOOTH, ZERO FACETING)
+    // -------------------------------------------------------------------------
+    float mucosaScale = 1.0 - pylorusMask * 0.85;
+    float dInwardDs = (dRugaeDs + dAntralDs) * mucosaScale + dSphincterDs;
+    float dInwardDt = dRugaeDt * mucosaScale + dRosetteDt;
+
+    float slopeS = clamp(dInwardDs / AXIAL_ARC_SCALE, -1.45, 1.45);
+    float slopeT = clamp(dInwardDt / max(remR, 0.055), -1.45, 1.45);
+
+    vec3 smoothN = normalize(N0 - T_axial * slopeS - T_theta * slopeT);
+    if (dot(smoothN, N0) < 0.15) {
+        smoothN = normalize(mix(N0, smoothN, 0.62));
+    }
+
+    // Re-orthogonalize tangent basis to the recomputed smooth normal for fragment normal mapping
+    vec3 outTax = T_axial - smoothN * dot(T_axial, smoothN);
+    outTax = (length(outTax) > 1e-4) ? normalize(outTax) : T_axial;
+    vec3 outTth = normalize(cross(smoothN, outTax));
+
+    // Dynamic mucosal ridge/valley prominence & SSS translucency thickness
+    float dynCrest = clamp(
+        mix(0.50, baseCrest + rugaeCrestBoost, rugaeW)
+        + antralRingCrest * 0.34
+        + (rosetteFoldVis - 0.35 * closure * pylorusMask) * 0.45,
+        0.0,
+        1.0
+    );
+    float sssThickness = clamp(
+        rugaeW * smoothstep(0.30, 0.92, dynCrest) * 0.85
+        + antralRingCrest * 0.45
+        + rosetteFoldVis * 0.55
+        + 0.18,
+        0.0,
+        1.0
+    );
+
+    vWorldPos = displacedPos;
     vWorldNormal = smoothN;
-    vRestPos = center.restPos;
-    vRestNormal = center.restNorm;
-    vCurvature = clamp(center.crest * 0.58 + normDisp * 0.24 + lapRidge * 0.18, 0.0, 1.0);
-    // Raised narrow fold crests are optically thinner -> glow warmer under subsurface scattering!
-    vThickness = clamp(smoothstep(0.28, 0.92, vCurvature) * (0.55 + 0.45 * lapRidge), 0.0, 1.0);
+    vAxialTangent = outTax;
+    vThetaTangent = outTth;
+    vRestPos = aPosition;
+    vRestNormal = N0;
+    vCosSinTheta = vec2(cT, sT);
+    vAnatomy = vec4(axialS, rugaeW, dynCrest, pylorusMask);
+    vHistology = aHistology;
+    vDynamics = vec2(sssThickness, rosetteFoldVis);
 
-    gl_Position = uViewProj * vec4(center.pos, 1.0);
+    gl_Position = uViewProj * vec4(displacedPos, 1.0);
 }
 """
 
     // =========================================================================
-    // 2. MUCOSA FRAGMENT SHADER (TRIPLANAR PBR + SSS + DUAL-LAYER WET CLEARCOAT)
+    // 2. MUCOSA & RETROFLEXED SCOPE FRAGMENT SHADER
+    //    (4 HISTOLOGICAL ZONES + SERRATED Z-LINE + CHROMATIC SSS + COAXIAL LEDS)
     // =========================================================================
     val MUCOSA_FRAG = """#version 300 es
 precision highp float;
 
 in vec3 vWorldPos;
 in vec3 vWorldNormal;
+in vec3 vAxialTangent;
+in vec3 vThetaTangent;
 in vec3 vRestPos;
 in vec3 vRestNormal;
-in float vCurvature;
-in float vThickness;
-in float vAxialDist;
+in vec2 vCosSinTheta;
+in vec4 vAnatomy;   // x=axialS, y=rugaeWeight, z=dynamicCrest(0..1), w=pylorusMask
+in vec4 vHistology; // x=zLineCoord, y=antrumWeight, z=duodenumWeight, w=scopeFlag
+in vec2 vDynamics;  // x=sssThickness, y=pylorusRosetteCrest
 
 uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamForward;
-uniform vec4 uTimeAudio; // x=time, y=clench, z=waveAmp, w=waveFreq
-uniform vec4 uFluidCam;  // x=fluidLevel, y=sloshTilt, z=station, w=bodyZone
-uniform float uReverbWet;
+uniform vec4 uTimeAudio; // x=timeSec, y=audioEnvelope, z=rugaeAmplitude, w=peristalsisPhase
+uniform vec4 uMotility;  // x=pylorusAperture(0..1), y=clench, z=waveFreq, w=reverbWet
+uniform vec4 uFluidInfo; // x=fluidLevelY, y=fluidLevel, z=stationPos, w=bodyZone
 
-uniform sampler2D uAlbedoTex;
-uniform sampler2D uNormalTex;
-uniform sampler2D uHeightTex;
-uniform sampler2D uRoughnessTex;
-uniform sampler2D uFoamTex;
+uniform sampler2D uAlbedoTex;          // Unit 0: Healthy salmon-pink Body/Fundus + RAC
+uniform sampler2D uNormalTex;          // Unit 1: Parallel branching rugae normal (along V)
+uniform sampler2D uHeightTex;          // Unit 2: Rugae micro-relief height (along V)
+uniform sampler2D uRoughnessTex;       // Unit 3: Moist mucosa roughness [0.22..0.46]
+uniform sampler2D uFoamTex;            // Unit 4: Delicate white translucent meniscus foam RGBA
+uniform sampler2D uAntrumAlbedoTex;    // Unit 7: Ultra-smooth pale peach Antrum/Angle
+uniform sampler2D uEsophagusAlbedoTex; // Unit 8: Pale pearl-pink squamous Esophagus + palisade vessels
+uniform sampler2D uDuodenumAlbedoTex;  // Unit 9: Cream-pink velvety Duodenal Bulb (RGB=albedo, A=villi height)
 
 layout(location = 0) out vec4 fragColor;
 
-$SHARED_ANATOMY_GLSL
+$SHARED_NOISE_GLSL
 
 vec3 triplanarWeights(vec3 n) {
-    vec3 w = pow(abs(n) + 0.001, vec3(4.5));
+    vec3 w = pow(abs(n) + 0.001, vec3(4.0));
     return w / (w.x + w.y + w.z);
 }
 
@@ -499,6 +407,13 @@ vec3 sampleTriplanarColor(sampler2D tex, vec3 p, vec3 w, float scale) {
     return cx * w.x + cy * w.y + cz * w.z;
 }
 
+vec4 sampleTriplanarRgba(sampler2D tex, vec3 p, vec3 w, float scale) {
+    vec4 cx = texture(tex, p.yz * scale);
+    vec4 cy = texture(tex, p.xz * scale);
+    vec4 cz = texture(tex, p.xy * scale);
+    return cx * w.x + cy * w.y + cz * w.z;
+}
+
 float sampleTriplanarScalar(sampler2D tex, vec3 p, vec3 w, float scale) {
     float sx = texture(tex, p.yz * scale).r;
     float sy = texture(tex, p.xz * scale).r;
@@ -506,8 +421,7 @@ float sampleTriplanarScalar(sampler2D tex, vec3 p, vec3 w, float scale) {
     return sx * w.x + sy * w.y + sz * w.z;
 }
 
-// Whiteout Triplanar Normal Mapping: blends tangent-space mucosa_normal.png seamlessly
-// onto the recomputed smooth deformed vertex normal with ZERO UV seam artifacts!
+// Whiteout Triplanar Normal Mapping for pole caps and isotropic micro-detail (zero UV pinch!)
 vec3 sampleTriplanarNormal(sampler2D normTex, vec3 p, vec3 restN, vec3 worldN, vec3 w, float scale, float strength) {
     vec3 tnx = texture(normTex, p.yz * scale).xyz * 2.0 - 1.0;
     vec3 tny = texture(normTex, p.xz * scale).xyz * 2.0 - 1.0;
@@ -518,7 +432,6 @@ vec3 sampleTriplanarNormal(sampler2D normTex, vec3 p, vec3 restN, vec3 worldN, v
     tnz.xy *= strength;
 
     vec3 sn = sign(restN + 1e-5);
-    // Orient swizzled tangent perturbation consistently with axis sign
     vec3 nx = vec3(worldN.x, worldN.y + tnx.x * sn.x, worldN.z + tnx.y);
     vec3 ny = vec3(worldN.x + tny.x, worldN.y, worldN.z + tny.y * sn.y);
     vec3 nz = vec3(worldN.x + tnz.x * sn.z, worldN.y + tnz.y, worldN.z);
@@ -526,9 +439,9 @@ vec3 sampleTriplanarNormal(sampler2D normTex, vec3 p, vec3 restN, vec3 worldN, v
     return normalize(nx * w.x + ny * w.y + nz * w.z);
 }
 
-// GGX Microfacet Specular Distribution + Smith Visibility
+// GGX Microfacet Specular with Smith-Schlick Visibility (energy-conserving biological film)
 float ggxSpec(float ndh, float ndv, float ndl, float rough) {
-    float a = max(rough * rough, 0.0006);
+    float a = max(rough * rough, 0.0012);
     float a2 = a * a;
     float denom = ndh * ndh * (a2 - 1.0) + 1.0;
     float D = a2 / (PI * denom * denom + 1e-5);
@@ -536,69 +449,25 @@ float ggxSpec(float ndh, float ndv, float ndl, float rough) {
     k = (k * k) * 0.125;
     float gv = ndv / (ndv * (1.0 - k) + k + 1e-5);
     float gl = ndl / (ndl * (1.0 - k) + k + 1e-5);
-    return (D * gv * gl) / max(4.0 * ndv * ndl, 0.002);
+    return (D * gv * gl) / max(4.0 * ndv * ndl, 0.003);
 }
 
 void main() {
-    float time = uTimeAudio.x;
-    float s = uFluidCam.z;
-    float fluidLevel = uFluidCam.x;
+    float timeSec  = uTimeAudio.x;
+    float aperture = clamp(uMotility.x, 0.0, 1.0);
+    float reverbWet = clamp(uMotility.w, 0.0, 1.0);
+    float fluidLevelY = uFluidInfo.x;
+    float fluidLevel  = clamp(uFluidInfo.y, 0.0, 1.0);
 
     vec3 geomN = normalize(vWorldNormal);
-    vec3 restN = normalize(vRestNormal);
-    vec3 triW = triplanarWeights(restN);
+    if (!gl_FrontFacing) {
+        geomN = -geomN;
+    }
 
-    // 1) Seamless 3D Triplanar PBR texture sampling anchored to rest-frame living tissue
-    float macroScale = 0.56;
-    float microScale = 1.65;
-    vec3 texAlbedoSrgb = sampleTriplanarColor(uAlbedoTex, vRestPos, triW, macroScale);
-    vec3 texAlbedo = pow(max(texAlbedoSrgb, vec3(0.001)), vec3(2.2));
-
-    float texHeight = sampleTriplanarScalar(uHeightTex, vRestPos, triW, macroScale);
-    float texMicroH = sampleTriplanarScalar(uHeightTex, vRestPos + vec3(0.37, 0.71, 0.19), triW, microScale);
-    float texRough = sampleTriplanarScalar(uRoughnessTex, vRestPos, triW, macroScale);
-
-    // Combine macro rugae normal + fine areae gastricae micro-granule normal
-    vec3 macroN = sampleTriplanarNormal(uNormalTex, vRestPos, restN, geomN, triW, macroScale, 0.85);
-    vec3 detailN = sampleTriplanarNormal(uNormalTex, vRestPos + vec3(0.41, 0.19, 0.63), restN, macroN, triW, microScale, 0.42);
-    vec3 N = normalize(detailN);
-
-    // 2) Curvature-driven dynamic biological mucosa coloration:
-    //    - Deep valleys darken to congested dark crimson/venous red
-    //    - Raised ridge crowns warm into plump translucent light rosy-flesh
-    float fineRelief = clamp(vCurvature * 0.76 + texHeight * 0.18 + texMicroH * 0.06, 0.0, 1.0);
-    float valleyAo = mix(0.28, 1.0, smoothstep(0.04, 0.66, fineRelief));
-
-    vec3 deepCrimson = texAlbedo * vec3(0.42, 0.15, 0.17) + vec3(0.045, 0.005, 0.007);
-    vec3 plumpCrown = mix(texAlbedo * vec3(1.12, 1.04, 1.00), vec3(0.76, 0.29, 0.25), 0.24);
-    vec3 mucosaAlbedo = mix(deepCrimson, plumpCrown, smoothstep(0.10, 0.84, fineRelief));
-
-    // Subtle anatomical tone shift (Fundus/Cardia slightly richer vascular crimson; Antrum/Angle gently paler rosy)
-    float w3 = wStation(s, 3.0);
-    float w4 = wStation(s, 4.0);
-    mucosaAlbedo = mix(mucosaAlbedo, mucosaAlbedo * vec3(1.04, 1.08, 1.06), (w3 + w4) * 0.35);
-
-    // 3) Supraline capillary wetness & residual clinging crevice foam above fluid surface
-    float localFluidY = fluidBaseY(vWorldPos.x, vWorldPos.z, uTimeAudio, uFluidCam);
-    float hAboveFluid = vWorldPos.y - localFluidY;
-    float wetBand = exp(-max(hAboveFluid, 0.0) * 6.5) * smoothstep(-0.08, 0.01, hAboveFluid);
-    float submergedFlag = smoothstep(0.02, -0.04, hAboveFluid);
-
-    // Freshly wetted mucosa darkens slightly due to internal total reflection in the mucus film
-    mucosaAlbedo *= mix(1.0, 0.82, clamp(wetBand * 0.75 + submergedFlag * 0.35, 0.0, 0.85));
-
-    // Residual clinging foam pockets & mucus strands nestled inside low rugae crevices above waterline
-    float inCrevice = 1.0 - smoothstep(0.08, 0.42, fineRelief);
-    vec4 foamTap = texture(uFoamTex, vRestPos.xz * 1.15 + vec2(time * 0.008, -time * 0.006));
-    float strandNoise = smoothstep(0.56, 0.86, vnoise3(vRestPos * 6.5 + vec3(0.0, time * 0.04, 0.0)));
-    float clingFoam = inCrevice * foamTap.a * (0.28 * smoothstep(0.75, 0.02, max(hAboveFluid, 0.0)) + 0.55 * wetBand)
-                    * (0.35 + 0.65 * fluidLevel) * (1.0 - submergedFlag);
-    float mucusStrand = inCrevice * strandNoise * wetBand * 0.42;
-
-    // 4) Endoscopic Coaxial Point Lights bound directly to camera (primary + tiny companion fiber-optic guide)
+    // Coaxial dual-LED white endoscope light guides flanking the objective lens
     vec3 V = normalize(uCamPos - vWorldPos);
-    vec3 lightPos1 = uCamPos + uCamRight * 0.024 + uCamUp * 0.018 + uCamForward * 0.015;
-    vec3 lightPos2 = uCamPos - uCamRight * 0.022 - uCamUp * 0.014 + uCamForward * 0.015;
+    vec3 lightPos1 = uCamPos + uCamRight * 0.032 + uCamUp * 0.022 + uCamForward * 0.015;
+    vec3 lightPos2 = uCamPos - uCamRight * 0.032 - uCamUp * 0.018 + uCamForward * 0.015;
 
     vec3 toL1 = lightPos1 - vWorldPos;
     float d1 = length(toL1);
@@ -608,232 +477,433 @@ void main() {
     float d2 = length(toL2);
     vec3 L2 = toL2 / max(d2, 0.001);
 
-    // Steep physical inverse-square falloff -> bright wet foreground, dark deep crimson pylorus shadow
-    float atten1 = 1.72 / (0.22 + 0.30 * d1 + 1.38 * d1 * d1);
-    float atten2 = 0.58 / (0.24 + 0.32 * d2 + 1.42 * d2 * d2);
-    vec3 lightTint = vec3(1.00, 0.96, 0.93);
+    // Physical inverse-square coaxial LED attenuation + smooth near-field dual-guide parallax / ALC
+    // floor (calms close-up Antrum/Pylorus LED glare while keeping mid/far Fundus/Body/Angle unchanged!)
+    float nearFloor1 = 0.58 * exp(-d1 * d1 * 2.0);
+    float nearFloor2 = 0.58 * exp(-d2 * d2 * 2.0);
+    float atten1 = 1.35 / (1.0 + 0.24 * d1 + 0.42 * d1 * d1 + nearFloor1);
+    float atten2 = 0.63 / (1.0 + 0.24 * d2 + 0.42 * d2 * d2 + nearFloor2);
+    vec3 ledTint = vec3(1.00, 0.985, 0.968); // 5600K clinical xenon / white-LED
 
+    // =========================================================================
+    // A) RETROFLEXED ENDOSCOPE INSERTION TUBE (MATTE-SATIN BIOPOLYMER SHEATH)
+    // =========================================================================
+    if (vHistology.w > 0.5) {
+        vec3 N = geomN;
+        float ndv = max(dot(N, V), 0.001);
+        float ndl1 = max(dot(N, L1), 0.0);
+        float ndl2 = max(dot(N, L2), 0.0);
+        vec3 H1 = normalize(L1 + V);
+        vec3 H2 = normalize(L2 + V);
+        float ndh1 = max(dot(N, H1), 0.0);
+        float ndh2 = max(dot(N, H2), 0.0);
+
+        // Dark flexible graphite-black insertion shaft with subtle printed depth marker rings
+        float shaftS = vAnatomy.x;
+        float ringMod = fract(shaftS * 5.0);
+        float depthRing = smoothstep(0.03, 0.015, abs(ringMod - 0.5)) * smoothstep(0.06, 0.14, shaftS);
+        vec3 polymerAlbedo = mix(vec3(0.022, 0.024, 0.029), vec3(0.24, 0.25, 0.27), depthRing * 0.65);
+
+        float oneMinusNdv = max(0.0, 1.0 - ndv);
+        float fres = 0.04 + 0.96 * pow(oneMinusNdv, 5.0);
+        float satinSpec1 = ggxSpec(ndh1, ndv, max(ndl1, 0.04), 0.34) * fres * ndl1;
+        float satinSpec2 = ggxSpec(ndh2, ndv, max(ndl2, 0.04), 0.34) * fres * ndl2;
+        float wetCoat1 = ggxSpec(ndh1, ndv, max(ndl1, 0.04), 0.13) * fres * ndl1 * 0.22;
+
+        // Warm rosy intracavity bounce illuminating the scope shaft silhouette cleanly
+        vec3 cavityBounce = vec3(0.30, 0.14, 0.12) * (0.14 + 0.28 * pow(oneMinusNdv, 2.2));
+        vec3 scopeCol = polymerAlbedo * (0.28 + (ndl1 * atten1 + ndl2 * atten2) * ledTint)
+                      + vec3(0.92, 0.93, 0.96) * min((satinSpec1 + wetCoat1) * atten1 + satinSpec2 * atten2, 0.85)
+                      + cavityBounce * (0.45 / (1.0 + 0.22 * d1 * d1));
+
+        fragColor = vec4(max(scopeCol, vec3(0.0)), 1.0);
+        return;
+    }
+
+    // =========================================================================
+    // B) SEAM-FREE ANATOMICAL UV (U=theta, V=axialS) + POLAR TRIPLANAR BLEND
+    // =========================================================================
+    vec2 cs = normalize(vCosSinTheta);
+    float theta = atan(cs.y, cs.x);
+
+    // Exact branch-cut-free screen-space derivatives of theta: d(atan(y,x)) = x*dy - y*dx
+    vec2 dcs_dx = dFdx(cs);
+    vec2 dcs_dy = dFdy(cs);
+    float dTheta_dx = cs.x * dcs_dx.y - cs.y * dcs_dx.x;
+    float dTheta_dy = cs.x * dcs_dy.y - cs.y * dcs_dy.x;
+
+    float axialS      = vAnatomy.x;
+    float rugaeW      = clamp(vAnatomy.y, 0.0, 1.0);
+    float dynCrest    = clamp(vAnatomy.z, 0.0, 1.0);
+    float pylorusMask = clamp(vAnatomy.w, 0.0, 1.0);
+    float antrumW     = clamp(vHistology.y, 0.0, 1.0);
+    float duodW       = clamp(vHistology.z, 0.0, 1.0);
+    float sssThick    = clamp(vDynamics.x, 0.0, 1.0);
+    float rosetteFold = clamp(vDynamics.y, 0.0, 1.0);
+
+    // Integer U repeat guarantees exact periodic wrap across theta = -pi / +pi
+    const float U_REP = 3.0;
+    const float V_SCALE = 5.5;
+    vec2 anatUV = vec2((theta / TWO_PI) * U_REP, axialS * V_SCALE);
+    vec2 dAnat_dx = vec2(dTheta_dx * (U_REP / TWO_PI), dFdx(axialS * V_SCALE));
+    vec2 dAnat_dy = vec2(dTheta_dy * (U_REP / TWO_PI), dFdy(axialS * V_SCALE));
+
+    vec3 restN = normalize(vRestNormal);
+    vec3 triW = triplanarWeights(restN);
+
+    // Smooth polar transition to Triplanar at Fundus dome pole & Duodenal cap (not Esophagus sleeve)
+    float isEsophNear = 1.0 - smoothstep(1.2, 2.5, vHistology.x);
+    float nearFundusPole = (1.0 - isEsophNear) * (1.0 - smoothstep(0.02, 0.11, abs(axialS)));
+    float nearDuodPole = smoothstep(0.92, 0.985, axialS);
+    float poleTriBlend = clamp(max(nearFundusPole, nearDuodPole), 0.0, 1.0);
+
+    // Orthonormal tangent basis aligned to U (+T_theta) and V (+T_axial)
+    vec3 T_ax = normalize(vAxialTangent - geomN * dot(vAxialTangent, geomN));
+    vec3 T_th = normalize(cross(geomN, T_ax));
+
+    // =========================================================================
+    // C) 4 DISTINCT HISTOLOGICAL TISSUE ZONES + SHARP SERRATED Z-LINE (齿状线)
+    // =========================================================================
+
+    // 1) Sharp irregular flame/tongue-shaped serrated Z-line (Squamocolumnar Junction)
+    float zTongue = 0.055 * sin(theta * 5.0 + 0.4)
+                  + 0.032 * sin(theta * 8.0 - 1.1)
+                  + 0.018 * cos(theta * 13.0 + 0.7)
+                  + 0.014 * (vnoise2(cs * 4.2 + vec2(2.3, 1.7)) - 0.5);
+    float zFlame = pow(max(0.0, 0.5 + 0.5 * sin(theta * 6.0 + 1.85)), 2.2) * 0.044;
+    float zSigned = vHistology.x - (zTongue + zFlame);
+    float esophMask = 1.0 - smoothstep(-0.014, 0.014, zSigned);
+    // Faint rose-hyperemic mucosal junction lip right along the Z-line edge
+    float zRimU = zSigned / 0.024;
+    float zRim = exp(-(zRimU * zRimU)) * (1.0 - smoothstep(1.2, 2.6, abs(vHistology.x)));
+
+    // 2) ZONE BODY & FUNDUS: Healthy warm salmon-pink mucosa + subtle RAC + parallel rugae
+    //    Sample smooth antrum albedo first so flat Lesser Curvature Magenstrasse (rugaeW -> 0)
+    //    stays genuinely smooth without painted-on rugae shading!
+    vec3 antrumSrgb = sampleTriplanarColor(uAntrumAlbedoTex, vRestPos, triW, 0.58);
+    vec3 antrumAlbedo = pow(max(antrumSrgb, vec3(0.002)), vec3(2.2));
+    float antrumMottle = (fbm2(vRestPos.xz * 2.1 + vRestPos.xy * 1.4) - 0.5) * 0.05;
+    antrumAlbedo *= (1.0 + antrumMottle);
+
+    vec3 bodyAlbAnat = textureGrad(uAlbedoTex, anatUV, dAnat_dx, dAnat_dy).rgb;
+    vec3 bodyAlbTri  = sampleTriplanarColor(uAlbedoTex, vRestPos, triW, 0.52);
+    vec3 bodyAlbSrgb = mix(bodyAlbAnat, bodyAlbTri, poleTriBlend);
+    vec3 bodyTexLin  = pow(max(bodyAlbSrgb, vec3(0.002)), vec3(2.2));
+    // Smooth Lesser Curvature retains warm salmon body tone without directional rugae stripes
+    vec3 smoothBodyLin = antrumAlbedo * vec3(0.97, 0.89, 0.89);
+    vec3 bodyAlbedo    = mix(smoothBodyLin, bodyTexLin, smoothstep(0.02, 0.38, rugaeW));
+
+    float hAnat = textureGrad(uHeightTex, anatUV, dAnat_dx, dAnat_dy).r;
+    float hTri  = sampleTriplanarScalar(uHeightTex, vRestPos, triW, 0.52);
+    float texHeight = mix(0.5, mix(hAnat, hTri, poleTriBlend), smoothstep(0.02, 0.35, rugaeW));
+
+    float roughAnat = textureGrad(uRoughnessTex, anatUV, dAnat_dx, dAnat_dy).r;
+    float roughTri  = sampleTriplanarScalar(uRoughnessTex, vRestPos, triW, 0.52);
+    float texRough  = clamp(mix(roughTri, mix(roughAnat, roughTri, poleTriBlend), smoothstep(0.02, 0.35, rugaeW)), 0.22, 0.46);
+
+    // Healthy white-light valley/crown modeling (warm rose-salmon valleys, soft peach crowns — NO dark crimson raw meat!)
+    float relief = clamp(dynCrest * 0.78 + texHeight * 0.22, 0.0, 1.0);
+    vec3 valleyTint = bodyAlbedo * vec3(0.84, 0.69, 0.67);
+    vec3 crownTint  = bodyAlbedo * vec3(1.07, 1.04, 1.01);
+    vec3 bodyColor  = mix(valleyTint, crownTint, smoothstep(0.14, 0.84, relief));
+
+    // Close-range subtle RAC collecting venule + pale honeycomb capillary reinforcement (3D seam-free!)
+    float racDistFade = 1.0 - smoothstep(0.95, 2.35, d1);
+    float racFine = vnoise3(vRestPos * 24.0 + vec3(1.7, 3.1, 0.9));
+    float racMod  = vnoise3(vRestPos * 10.5 + vec3(5.3, 2.1, 4.7));
+    float racVenule = smoothstep(0.76, 0.94, racFine) * smoothstep(0.48, 0.82, racMod);
+    bodyColor = mix(bodyColor, bodyColor * vec3(0.88, 0.58, 0.58), racVenule * 0.16 * racDistFade * (1.0 - antrumW));
+    // Warm salmon-orange gastric cardia tint immediately below the serrated Z-line for crisp SCJ contrast
+    float cardiaGastricBand = smoothstep(0.0, 0.035, zSigned) * (1.0 - smoothstep(0.18, 0.85, zSigned));
+    bodyColor = mix(bodyColor, bodyColor * vec3(1.06, 0.91, 0.82), cardiaGastricBand * 0.55);
+
+    // Body/Fundus normal: directional parallel branching rugae normal strictly scaled by rugaeW
+    vec3 tnAnat = textureGrad(uNormalTex, anatUV, dAnat_dx, dAnat_dy).xyz * 2.0 - 1.0;
+    float rugaeNormStr = smoothstep(0.02, 0.40, rugaeW) * 0.52;
+    vec3 bodyNormAnat = normalize(T_th * (tnAnat.x * rugaeNormStr) + T_ax * (tnAnat.y * rugaeNormStr) + geomN * max(tnAnat.z, 0.25));
+    vec3 bodyNormTri  = sampleTriplanarNormal(uNormalTex, vRestPos, restN, geomN, triW, 0.52, rugaeNormStr);
+    vec3 bodyN = normalize(mix(bodyNormAnat, bodyNormTri, poleTriBlend));
+
+    // Delicate isotropic velvet micro-grain for smooth mucosal areas (no cross-hatched rugae stripes!)
+    vec3 velvetPerturb = (vec3(
+        vnoise3(vRestPos * 18.0 + vec3(0.7, 1.3, 2.1)),
+        vnoise3(vRestPos * 18.0 + vec3(4.1, 2.9, 0.5)),
+        vnoise3(vRestPos * 18.0 + vec3(7.3, 5.1, 3.7))
+    ) - 0.5) * 0.035;
+    bodyN = normalize(bodyN + velvetPerturb);
+
+    // 3) ZONE ANGULAR INCISURA & SMOOTH ANTRUM: Ultra-smooth flat pale peach-orange mucosa (ZERO rugae!)
+    // Calibrate warm natural salmon-peach richness so close-up smooth Antrum & Pylorus never wash pastel
+    antrumAlbedo *= vec3(0.96, 0.89, 0.86);
+    // Subtle organic depth modeling across concentric traveling antral peristaltic waves
+    float antralWaveRegion = smoothstep(0.60, 0.68, axialS) * smoothstep(0.85, 0.77, axialS);
+    float antralWaveCrest = clamp((dynCrest - 0.50) * 2.8, 0.0, 1.0);
+    vec3 antralTroughTint = vec3(0.92, 0.84, 0.81);
+    vec3 antralCrestTint  = vec3(1.03, 0.99, 0.96);
+    antrumAlbedo *= mix(vec3(1.0), mix(antralTroughTint, antralCrestTint, antralWaveCrest), antralWaveRegion * 0.85);
+    // Rich converging stellate rosette crease contrast ONLY when pyloric sphincter contracts closed
+    float closure = 1.0 - aperture;
+    float rosetteGroove = clamp(closure * pylorusMask * (1.0 - rosetteFold), 0.0, 1.0);
+    float flCrease = clamp(0.5 + 0.5 * sin(18.0 * theta + 0.35 * sin(3.0 * theta)), 0.0, 1.0);
+    float fineLipCrease = flCrease * flCrease * flCrease * closure * smoothstep(0.28, 0.92, pylorusMask);
+    float totalPylCrease = clamp(rosetteGroove * 0.85 + fineLipCrease * 0.28, 0.0, 1.0);
+    antrumAlbedo *= mix(vec3(1.0), vec3(0.75, 0.52, 0.49), totalPylCrease * 0.82);
+    vec3 antrumN = normalize(geomN + velvetPerturb * 0.45);
+
+    // 4) ZONE DUODENAL BULB (behind Pyloric Ring): Paler warm cream-pink velvety villous mucosa
+    vec2 duodUV = anatUV * 0.90;
+    vec2 dDuod_dx = dAnat_dx * 0.90;
+    vec2 dDuod_dy = dAnat_dy * 0.90;
+    vec4 duodTapAnat = textureGrad(uDuodenumAlbedoTex, duodUV, dDuod_dx, dDuod_dy);
+    vec4 duodTapTri  = sampleTriplanarRgba(uDuodenumAlbedoTex, vRestPos, triW, 0.95);
+    vec4 duodTap     = mix(duodTapAnat, duodTapTri, poleTriBlend);
+    vec3 duodAlbedo  = pow(max(duodTap.rgb, vec3(0.002)), vec3(2.2));
+
+    // Derive fine velvety intestinal villi micro-normal from alpha channel height gradients
+    float vH0 = duodTap.a;
+    float vHU = textureGrad(uDuodenumAlbedoTex, duodUV + vec2(0.0025, 0.0), dDuod_dx, dDuod_dy).a;
+    float vHV = textureGrad(uDuodenumAlbedoTex, duodUV + vec2(0.0, 0.0025), dDuod_dx, dDuod_dy).a;
+    vec2 villiSlope = vec2(vH0 - vHU, vH0 - vHV) * 4.4 * (1.0 - poleTriBlend * 0.5);
+    vec3 duodN = normalize(geomN + T_th * villiSlope.x + T_ax * villiSlope.y);
+    // Soft velvety villi highlight tint on crests
+    duodAlbedo *= mix(0.93, 1.07, smoothstep(0.25, 0.80, vH0));
+
+    // 5) ZONE ESOPHAGUS (above serrated Z-line): Pale pearl-pink squamous epithelium + palisade vessels
+    vec2 esophUV = vec2((theta / TWO_PI) * 2.0, vHistology.x * 2.4);
+    vec2 dEsoph_dx = vec2(dTheta_dx * (2.0 / TWO_PI), dFdx(vHistology.x * 2.4));
+    vec2 dEsoph_dy = vec2(dTheta_dy * (2.0 / TWO_PI), dFdy(vHistology.x * 2.4));
+    vec3 esophSrgb = textureGrad(uEsophagusAlbedoTex, esophUV, dEsoph_dx, dEsoph_dy).rgb;
+    vec3 esophAlbedo = pow(max(esophSrgb, vec3(0.002)), vec3(2.2));
+    // Subtle longitudinal palisade vessel reinforcement right above the Z-line (strictly 2pi-periodic!)
+    float palisadeZone = smoothstep(0.0, -0.05, zSigned) * smoothstep(-0.55, -0.08, zSigned);
+    float palisadeWarp = vnoise3(vec3(cs * 2.4, vHistology.x * 5.0)) * 2.2;
+    float palisadeStreak = pow(max(0.0, sin(theta * 24.0 + palisadeWarp)), 6.0);
+    esophAlbedo = mix(esophAlbedo, esophAlbedo * vec3(0.95, 0.80, 0.80), palisadeStreak * palisadeZone * 0.16);
+    vec3 esophN = normalize(geomN + velvetPerturb * 0.35);
+
+    // Blend all 4 histological tissue zones smoothly (except crisp serrated Z-line!)
+    float gastricAntrumMix = clamp(antrumW, 0.0, 1.0);
+    float gastricDuodMix   = clamp(duodW, 0.0, 1.0);
+
+    vec3 mucosaAlbedo = mix(bodyColor, antrumAlbedo, gastricAntrumMix);
+    mucosaAlbedo = mix(mucosaAlbedo, duodAlbedo, gastricDuodMix);
+    // Crisp squamocolumnar junction (Z-line) overrides above the serrated boundary
+    mucosaAlbedo = mix(mucosaAlbedo, esophAlbedo, esophMask);
+    // Subtle salmon-rose capillary margin right along the serrated Z-line
+    mucosaAlbedo = mix(mucosaAlbedo, mucosaAlbedo * vec3(1.02, 0.80, 0.78), zRim * 0.36);
+
+    vec3 N = normalize(mix(bodyN, antrumN, gastricAntrumMix));
+    N = normalize(mix(N, duodN, gastricDuodMix));
+    N = normalize(mix(N, esophN, esophMask));
+
+    // Zone-specific moist biological roughness (velvety duodenum is softer; smooth antrum/esophagus slightly sleeker)
+    float baseRough = mix(texRough, 0.28, gastricAntrumMix * 0.75);
+    baseRough = mix(baseRough, 0.44, gastricDuodMix);
+    baseRough = mix(baseRough, 0.25, esophMask);
+
+    // =========================================================================
+    // D) SUPRALINE CAPILLARY WETTING & CLINGING WHITE MICRO-FOAM NEAR LAKE
+    //    Strictly confined to dependent Fundus/Body mucus pool (NEVER Antrum/Cardia/Pylorus!)
+    // =========================================================================
+    float inPoolAnatomy = smoothstep(-0.02, 0.04, axialS)
+                        * smoothstep(0.60, 0.48, axialS)
+                        * smoothstep(0.6, 1.4, vHistology.x)
+                        * (1.0 - gastricAntrumMix)
+                        * (1.0 - gastricDuodMix);
+    float hAboveFluid = vWorldPos.y - fluidLevelY;
+    float wetBand = exp(-max(hAboveFluid, 0.0) * 8.5) * smoothstep(-0.06, 0.01, hAboveFluid) * inPoolAnatomy;
+    float submergedFlag = smoothstep(0.015, -0.035, hAboveFluid) * inPoolAnatomy;
+
+    // Gentle optical wetting near shoreline meniscus (slight sheen increase, no dark mud)
+    mucosaAlbedo *= mix(1.0, 0.93, clamp(wetBand * 0.65 + submergedFlag * 0.25, 0.0, 0.70));
+
+    // Delicate white micro-foam clinging sparsely inside rugae valleys right above the waterline
+    float inCrevice = (1.0 - smoothstep(0.12, 0.44, relief)) * rugaeW;
+    vec4 foamTap = texture(uFoamTex, vRestPos.xz * 1.45 + vec2(timeSec * 0.006, -timeSec * 0.005));
+    float clingFoam = inCrevice * foamTap.a * wetBand * (0.28 + 0.52 * fluidLevel) * (1.0 - submergedFlag);
+
+    // =========================================================================
+    // E) BIOLOGICAL CHROMATIC WRAP SSS + COAXIAL LIGHTING + MOIST SPECULAR
+    // =========================================================================
     float ndv = max(dot(N, V), 0.001);
-    float ndl1 = max(dot(N, L1), 0.0);
-    float ndl2 = max(dot(N, L2), 0.0);
     float rawNdl1 = dot(N, L1);
     float rawNdl2 = dot(N, L2);
+    float ndl1 = max(rawNdl1, 0.0);
+    float ndl2 = max(rawNdl2, 0.0);
 
-    // 5) Biological Pseudo-Subsurface Scattering:
-    //    - Chromatic Wrap Lighting (red hemoglobin scatters widest into shadow terminator)
-    //    - Thickness-based backlit/grazing edge translucency glowing warm orange-red
-    float wrap = 0.48;
-    float wrap1 = clamp((rawNdl1 + wrap) / (1.0 + wrap), 0.0, 1.0);
-    float wrap2 = clamp((rawNdl2 + wrap) / (1.0 + wrap), 0.0, 1.0);
-    float scatterZone1 = smoothstep(-0.35, 0.35, rawNdl1) * (1.0 - smoothstep(0.15, 0.85, rawNdl1));
-    float scatterZone2 = smoothstep(-0.35, 0.35, rawNdl2) * (1.0 - smoothstep(0.15, 0.85, rawNdl2));
+    // Gentle valley ambient occlusion (preserves healthy pink depth without dark crimson trenches)
+    float valleyAo = mix(0.68, 1.0, smoothstep(0.08, 0.68, relief));
+    float antrumAo = (1.0 - totalPylCrease * 0.42) * (1.0 - (1.0 - antralWaveCrest) * 0.08 * antralWaveRegion);
+    valleyAo = mix(valleyAo, antrumAo, gastricAntrumMix);
+    valleyAo = mix(valleyAo, 0.94, esophMask);
+    valleyAo = mix(valleyAo, 0.92, gastricDuodMix);
 
-    vec3 sssTint = vec3(0.95, 0.22, 0.13);
-    float grazingRim = pow(1.0 - ndv, 2.35) * (0.30 + 0.70 * vThickness);
-    float backTrans1 = (pow(clamp(dot(V, -L1 + N * 0.48), 0.0, 1.0), 2.1) + grazingRim * 0.52) * vThickness;
-    float backTrans2 = (pow(clamp(dot(V, -L2 + N * 0.48), 0.0, 1.0), 2.1) + grazingRim * 0.35) * vThickness;
+    // Chromatic Wrap Subsurface Scattering: warm red/peach scatters wider around curved folds
+    vec3 wrapRGB = mix(vec3(0.56, 0.36, 0.26), vec3(0.46, 0.34, 0.28), esophMask * 0.6 + gastricDuodMix * 0.5);
+    vec3 wrap1 = clamp((vec3(rawNdl1) + wrapRGB) / (vec3(1.0) + wrapRGB), 0.0, 1.0);
+    vec3 wrap2 = clamp((vec3(rawNdl2) + wrapRGB) / (vec3(1.0) + wrapRGB), 0.0, 1.0);
 
-    vec3 diff1 = mucosaAlbedo * (ndl1 * 0.62 + wrap1 * 0.38) + sssTint * (scatterZone1 * 0.20 + backTrans1 * 0.34);
-    vec3 diff2 = mucosaAlbedo * (ndl2 * 0.62 + wrap2 * 0.38) + sssTint * (scatterZone2 * 0.16 + backTrans2 * 0.24);
+    // Warm peach-coral translucency bleeding through thin rugae crests and grazing edges
+    vec3 sssTint = mix(vec3(0.92, 0.43, 0.31), vec3(0.96, 0.64, 0.48), gastricAntrumMix * 0.50 + gastricDuodMix * 0.72 + esophMask * 0.65);
+    float oneMinusNdv = max(0.0, 1.0 - ndv);
+    float grazingRim = pow(oneMinusNdv, 2.65) * (0.25 + 0.75 * sssThick);
+    float b1 = (rawNdl1 - 0.08) / 0.38;
+    float b2 = (rawNdl2 - 0.08) / 0.38;
+    float band1 = exp(-(b1 * b1));
+    float band2 = exp(-(b2 * b2));
+    vec3 sss1 = sssTint * (band1 * 0.10 + grazingRim * 0.13 * wrap1.r) * (0.55 + 0.45 * sssThick);
+    vec3 sss2 = sssTint * (band2 * 0.08 + grazingRim * 0.09 * wrap2.r) * (0.55 + 0.45 * sssThick);
 
-    // 6) Dual-Layer Wet Mucus Specular Model:
-    //    Bottom Layer: Moist muscular tissue broad specular
-    //    Top Layer   : Transparent glossy mucus clearcoat -> dense sharp needle-pinpoint white glints!
-    float wetBoost = 0.90 + uReverbWet * 0.25 + wetBand * 0.45 + mucusStrand * 0.55;
-    float baseRough = clamp(mix(0.30, 0.54, texRough) - wetBand * 0.08, 0.20, 0.62);
+    vec3 diff1 = mucosaAlbedo * mix(vec3(ndl1), wrap1, 0.62) + sss1;
+    vec3 diff2 = mucosaAlbedo * mix(vec3(ndl2), wrap2, 0.62) + sss2;
 
-    // Perturb clearcoat normal with fine liquid-film micro-ripples & real micro-granules
-    // so specular highlights break up into authentic crisp needle-pinpoint reflections!
-    vec3 microPerturb = (vec3(
-        vnoise3(vRestPos * 14.5 + vec3(time * 0.06, 0.0, 0.0)),
-        vnoise3(vRestPos * 14.5 + vec3(4.7, time * 0.05, 1.9)),
-        vnoise3(vRestPos * 14.5 + vec3(9.1, 2.3, -time * 0.05))
-    ) - 0.5) * 0.14;
-    vec3 coatN = normalize(mix(N, detailN, 0.65) + microPerturb);
-    float cNdv = max(dot(coatN, V), 0.001);
-    float cNdl1 = max(dot(coatN, L1), 0.0);
-    float cNdl2 = max(dot(coatN, L2), 0.0);
+    // Restrained Dual-Layer Moist Mucus Film Specular (NO dead-white plastic slabs!)
+    float wetFilmBoost = (0.88 + reverbWet * 0.18 + wetBand * 0.35) * (1.0 - gastricDuodMix * 0.52);
+    float roughBase = clamp(baseRough - wetBand * 0.06, 0.20, 0.52);
+
+    // Fine liquid-film micro-ripple perturbation breaks specular into tiny natural endoscopic micro-glints
+    vec3 microRipple = (vec3(
+        vnoise3(vRestPos * 16.5 + vec3(timeSec * 0.04, 0.0, 0.0)),
+        vnoise3(vRestPos * 16.5 + vec3(4.3, timeSec * 0.035, 2.1)),
+        vnoise3(vRestPos * 16.5 + vec3(8.7, 1.9, -timeSec * 0.035))
+    ) - 0.5) * mix(0.085, 0.045, gastricAntrumMix + esophMask);
+    vec3 coatN = normalize(N + microRipple);
 
     vec3 H1 = normalize(L1 + V);
     vec3 H2 = normalize(L2 + V);
     float ndh1 = max(dot(N, H1), 0.0);
     float ndh2 = max(dot(N, H2), 0.0);
+    float cNdv = max(dot(coatN, V), 0.001);
+    float cNdl1 = max(dot(coatN, L1), 0.0);
+    float cNdl2 = max(dot(coatN, L2), 0.0);
     float cNdh1 = max(dot(coatN, H1), 0.0);
     float cNdh2 = max(dot(coatN, H2), 0.0);
 
-    float fresnelBase = 0.028 + (1.0 - 0.028) * pow(1.0 - ndv, 5.0);
-    float fresnelCoat = 0.024 + (1.0 - 0.024) * pow(1.0 - cNdv, 5.0);
+    // Mucus film IOR ≈ 1.35 -> F0 ≈ 0.022
+    float fresBase = 0.022 + (1.0 - 0.022) * pow(oneMinusNdv, 5.0);
+    float fresCoat = 0.022 + (1.0 - 0.022) * pow(max(0.0, 1.0 - cNdv), 5.0);
 
-    // Layer 1: Broad moist flesh sheen
-    float broadSpec1 = ggxSpec(ndh1, ndv, max(ndl1, 0.05), baseRough) * fresnelBase * ndl1 * 0.48;
-    float broadSpec2 = ggxSpec(ndh2, ndv, max(ndl2, 0.05), baseRough) * fresnelBase * ndl2 * 0.42;
+    // Layer 1: Broad gentle moist sheen (tamed slightly on close-up smooth Antrum/Pylorus to avoid pastel glare)
+    float antrumCloseCalm = mix(1.0, 0.56, gastricAntrumMix * smoothstep(1.25, 0.35, d1));
+    float broad1 = ggxSpec(ndh1, ndv, max(ndl1, 0.05), roughBase) * fresBase * ndl1 * 0.22 * antrumCloseCalm;
+    float broad2 = ggxSpec(ndh2, ndv, max(ndl2, 0.05), roughBase) * fresBase * ndl2 * 0.18 * antrumCloseCalm;
 
-    // Layer 2: Glossy wet mucus clearcoat + crisp micro-facet pinpoint sparkle
-    float coatRough = clamp(mix(0.032, 0.115, texRough * texRough) - wetBand * 0.020, 0.022, 0.13);
-    float microWetMask = smoothstep(0.32, 0.80, vnoise3(vRestPos * 10.0 + vec3(1.1, 3.3, time * 0.04)));
-    float coatSpec1 = ggxSpec(cNdh1, cNdv, max(cNdl1, 0.04), coatRough) * (0.35 + 0.95 * fresnelCoat) * cNdl1;
-    float coatSpec2 = ggxSpec(cNdh2, cNdv, max(cNdl2, 0.04), coatRough) * (0.35 + 0.95 * fresnelCoat) * cNdl2;
-    float pinGlint = (pow(cNdh1, 240.0) * cNdl1 + pow(cNdh2, 240.0) * cNdl2 * 0.82) * (0.85 + 2.6 * microWetMask) * wetBoost;
+    // Layer 2: Restrained crisp pinpoint mucus glints (strictly energy-capped!)
+    float coatRough = clamp(mix(0.075, 0.14, roughBase) - wetBand * 0.02, 0.055, 0.18);
+    float glintMask = smoothstep(0.36, 0.82, vnoise3(vRestPos * 11.5 + vec3(1.3, 2.9, timeSec * 0.03)));
+    float coatCalm = mix(1.0, 0.68, gastricAntrumMix * smoothstep(1.15, 0.35, d1));
+    float coat1 = ggxSpec(cNdh1, cNdv, max(cNdl1, 0.05), coatRough) * (0.28 + 0.72 * fresCoat) * cNdl1 * 0.082 * coatCalm;
+    float coat2 = ggxSpec(cNdh2, cNdv, max(cNdl2, 0.05), coatRough) * (0.28 + 0.72 * fresCoat) * cNdl2 * 0.062 * coatCalm;
+    float microPin = (pow(cNdh1, 260.0) * cNdl1 + pow(cNdh2, 260.0) * cNdl2 * 0.72) * (0.35 + 1.05 * glintMask) * coatCalm;
 
-    vec3 spec1 = vec3(1.0, 0.92, 0.88) * broadSpec1 + vec3(1.0, 0.99, 0.98) * min(coatSpec1 * 0.24 * wetBoost + pinGlint * 1.45, 3.6);
-    vec3 spec2 = vec3(1.0, 0.92, 0.88) * broadSpec2 + vec3(1.0, 0.99, 0.98) * min(coatSpec2 * 0.22 * wetBoost, 2.2);
+    vec3 spec1 = vec3(1.0, 0.96, 0.94) * broad1 + vec3(1.0, 0.99, 0.98) * min((coat1 + microPin * 0.58) * wetFilmBoost, 0.88);
+    vec3 spec2 = vec3(1.0, 0.96, 0.94) * broad2 + vec3(1.0, 0.99, 0.98) * min(coat2 * wetFilmBoost, 0.50);
 
-    // Subtle warm bounce glow from gastric fluid onto adjacent lower wall
-    float fluidBounce = exp(-abs(hAboveFluid) * 3.8) * 0.085 * atten1 * valleyAo;
+    // Soft warm rosy intracavity multiple-scattering bounce (prevents pitch-black cavity clipping!)
+    float bounceFalloff = 0.42 + 0.58 / (1.0 + 0.16 * d1 * d1);
+    vec3 intracavityBounce = mucosaAlbedo * vec3(0.16, 0.11, 0.10) * valleyAo * bounceFalloff;
 
-    // STRICT GLOBAL AMBIENT < 0.06 (average luminance ~0.022 -> deep realistic shadows!)
-    vec3 ambient = mucosaAlbedo * vec3(0.040, 0.015, 0.017) * valleyAo;
+    // Duodenal bulb optical transmission fill when pyloric ring opens (so students clearly see the
+    // velvety duodenal bulb chamber behind the open pylorus rather than a black void!)
+    float duodOpenBeam = gastricDuodMix * smoothstep(0.08, 0.65, aperture);
+    vec3 duodFill = mucosaAlbedo * vec3(0.28, 0.23, 0.20) * duodOpenBeam * (0.55 + 0.45 * ndv);
 
-    vec3 color = ambient
-        + (diff1 * valleyAo + spec1) * lightTint * atten1
-        + (diff2 * valleyAo + spec2) * lightTint * atten2
-        + vec3(0.62, 0.44, 0.14) * fluidBounce;
+    vec3 color = intracavityBounce
+               + duodFill
+               + (diff1 * valleyAo + spec1) * ledTint * atten1
+               + (diff2 * valleyAo + spec2) * ledTint * atten2;
 
-    // Composite clinging supraline foam & glossy mucus film in deep crevices
-    vec3 foamLit = pow(max(foamTap.rgb, vec3(0.01)), vec3(2.2)) * (0.04 + 0.92 * (atten1 + atten2 * 0.5)) * lightTint;
-    color = mix(color, foamLit, clamp(clingFoam * 0.78, 0.0, 0.72));
-    color += vec3(0.95, 0.94, 0.92) * mucusStrand * pow(cNdh1, 80.0) * atten1 * 0.9;
+    // Composite delicate white clinging meniscus foam inside low rugae valleys near lake
+    vec3 foamCol = pow(max(foamTap.rgb, vec3(0.01)), vec3(2.2)) * vec3(0.96, 0.97, 0.99) * (0.14 + 0.86 * (atten1 + atten2 * 0.5)) * ledTint;
+    color = mix(color, foamCol, clamp(clingFoam * 0.62, 0.0, 0.55));
 
-    // Natural endoscopic depth darkness in the far pylorus/distal cavity
-    float deepShadow = smoothstep(1.45, 4.35, d1);
-    color = mix(color, vec3(0.014, 0.003, 0.004), deepShadow * 0.78);
+    // Gentle atmospheric depth falloff in very distant folds (keeps rosy warmth, never harsh black)
+    float farFade = smoothstep(3.2, 8.5, d1) * (1.0 - duodOpenBeam * 0.72);
+    color = mix(color, vec3(0.036, 0.016, 0.015), farFade * 0.55);
 
     fragColor = vec4(max(color, vec3(0.0)), 1.0);
 }
 """
 
     // =========================================================================
-    // 3. DYNAMIC MENISCUS FLUID VERTEX SHADER (96x160 SURFACE-TENSION MESH)
+    // 3. GRAVITY-LOCKED HORIZONTAL MUCUS LAKE VERTEX SHADER
+    //    (STRICTLY FLAT PLANE y = uFluidInfo.x + SUBTLE CAPILLARY RIPPLES)
     // =========================================================================
     val FLUID_VERT = """#version 300 es
 precision highp float;
 
-layout(location = 0) in vec2 aFluidUV; // x=uFrac in [-1..1], y=vFrac in [0..1]
+layout(location = 0) in vec4 aFluidPosUV; // x=worldX, y=0.0(flat), z=worldZ, w=shorelineHint(0..1)
 
 uniform mat4 uViewProj;
-uniform vec4 uTimeAudio; // x=time, y=clench, z=waveAmp, w=waveFreq
-uniform vec4 uFluidCam;  // x=fluidLevel, y=sloshTilt, z=station, w=bodyZone
+uniform vec4 uTimeAudio; // x=timeSec, y=audioEnvelope, z=rugaeAmplitude, w=peristalsisPhase
+uniform vec4 uFluidInfo; // x=fluidLevelY, y=fluidLevel, z=stationPos, w=bodyZone
 
 out vec3 vWorldPos;
 out vec3 vWorldNormal;
-out float vWallProximity; // 1.0 at mucosal wall meniscus contact .. 0.0 in deep open pool center
-out float vMeniscusLift;
-
-$SHARED_ANATOMY_GLSL
-
-struct FluidEval {
-    vec3 pos;
-    float wallProx;
-    float lift;
-};
-
-FluidEval evalFluidPoint(float uFrac, float vFrac) {
-    float time = uTimeAudio.x;
-    float clench = uTimeAudio.y;
-    float s = uFluidCam.z;
-    float bodyZone = uFluidCam.w;
-
-    float maxD = stationMaxDepth(s) * 0.95;
-    float sDist = mix(0.04, maxD, vFrac);
-    float zWorld = -sDist;
-
-    vec2 spXY = spineOffset(sDist, s, bodyZone);
-    vec2 ell = stationEllipticity(s);
-    float baseR = stationBaseRadius(sDist, s, bodyZone, time, clench);
-    float w1 = wStation(s, 1.0);
-    float rx = (baseR + w1 * 0.14) * ell.x;
-    float ry = (baseR + w1 * 0.18) * ell.y;
-
-    // Estimate fluid height at centerline to compute the exact horizontal chord width of the basin
-    float yCenter = fluidBaseY(spXY.x, zWorld, uTimeAudio, uFluidCam);
-    float dyNorm = clamp((yCenter - spXY.y) / max(ry, 0.12), -0.96, 0.85);
-    // Horizontal half-width inside lumen at yCenter (+4% tuck into wall so depth-feathered meniscus seals seamlessly)
-    float halfChord = rx * sqrt(max(1.0 - dyNorm * dyNorm, 0.06)) * 1.04;
-
-    float xWorld = spXY.x + uFrac * halfChord;
-    float yWave = fluidBaseY(xWorld, zWorld, uTimeAudio, uFluidCam);
-
-    // Distance from left/right walls & distal dome wall
-    float sideClear = max(0.0, 1.0 - abs(uFrac)) * halfChord;
-    float farClear = max(0.0, 1.0 - vFrac) * 0.85;
-    float wallClear = min(sideClear, farClear);
-
-    // SURFACE-TENSION CAPILLARY MENISCUS ALGORITHM:
-    // Fluid climbs smoothly upward where it wets mucosal wall and creeps even higher into
-    // adjacent rugae fold crevices, eliminating any straight-line hard geometric clip!
-    float rugaeCreviceWick = 0.55 + 0.45 * vnoise2(vec2(xWorld * 3.4, sDist * 2.8 - time * 0.08));
-    float meniscusRise = (0.062 + 0.052 * rugaeCreviceWick) * exp(-wallClear / 0.135);
-
-    // Also pull outer rim vertices gently along the wall curve so meniscus hugs circular cavity smoothly
-    float wallProx = exp(-wallClear / 0.16);
-    vec3 pos = vec3(xWorld, yWave + meniscusRise, zWorld);
-
-    FluidEval fe;
-    fe.pos = pos;
-    fe.wallProx = clamp(wallProx, 0.0, 1.0);
-    fe.lift = meniscusRise;
-    return fe;
-}
+out float vShoreHint;
 
 void main() {
-    float u = aFluidUV.x;
-    float v = aFluidUV.y;
+    float t = uTimeAudio.x;
+    float audioEnv = clamp(uTimeAudio.y, 0.0, 1.0);
+    float baseY = uFluidInfo.x;
 
-    FluidEval c = evalFluidPoint(u, v);
+    vec2 p = aFluidPosUV.xz;
 
-    // Recompute smooth fluid surface + curved meniscus normal via central differences
-    float du = 0.022;
-    float dv = 0.008;
-    FluidEval pUPlus  = evalFluidPoint(min(u + du, 1.0), v);
-    FluidEval pUMinus = evalFluidPoint(max(u - du, -1.0), v);
-    FluidEval pVPlus  = evalFluidPoint(u, min(v + dv, 1.0));
-    FluidEval pVMinus = evalFluidPoint(u, max(v - dv, 0.0));
+    // Strictly horizontal gravity-locked plane with delicate audio-reactive capillary ripples
+    // (NEVER convex upward dome/bulge; |ripple| strictly <= 0.011 world units!)
+    float amp = 0.0022 + 0.0052 * audioEnv;
+    float arg1 = p.x * 7.2 + p.y * 5.4 + t * 2.05;
+    float arg2 = p.x * 11.4 - p.y * 8.6 - t * 2.65;
+    vec2 radialP = p - vec2(0.0, -1.65);
+    float radDist = max(length(radialP), 0.05);
+    float arg3 = radDist * 13.0 - t * 2.35;
 
-    vec3 tU = pUPlus.pos - pUMinus.pos;
-    vec3 tV = pVPlus.pos - pVMinus.pos;
-    vec3 n = cross(tU, tV);
-    float nLen = length(n);
-    n = (nLen > 1e-6) ? (n / nLen) : vec3(0.0, 1.0, 0.0);
-    if (n.y < 0.0) n = -n;
+    float ripple = (sin(arg1) * 0.45 + cos(arg2) * 0.30 + sin(arg3) * 0.25) * amp;
+    ripple = clamp(ripple, -0.011, 0.011);
 
-    vWorldPos = c.pos;
-    vWorldNormal = n;
-    vWallProximity = c.wallProx;
-    vMeniscusLift = c.lift;
+    // Exact analytical surface derivatives for crisp glassy water reflections
+    float drdx = (cos(arg1) * 7.2 * 0.45 - sin(arg2) * 11.4 * 0.30 + cos(arg3) * 13.0 * (radialP.x / radDist) * 0.25) * amp;
+    float drdz = (cos(arg1) * 5.4 * 0.45 + sin(arg2) * 8.6 * 0.30 + cos(arg3) * 13.0 * (radialP.y / radDist) * 0.25) * amp;
 
-    gl_Position = uViewProj * vec4(c.pos, 1.0);
+    vec3 worldPos = vec3(p.x, baseY + ripple, p.y);
+    vec3 worldN = normalize(vec3(-drdx, 1.0, -drdz));
+
+    vWorldPos = worldPos;
+    vWorldNormal = worldN;
+    vShoreHint = clamp(aFluidPosUV.w, 0.0, 1.0);
+
+    gl_Position = uViewProj * vec4(worldPos, 1.0);
 }
 """
 
     // =========================================================================
-    // 4. REAL BUBBLY FOAM GASTRIC FLUID FRAGMENT SHADER
-    //    (SCREEN-SPACE REFRACTION + DEPTH MENISCUS FEATHER + VORONOI + REAL FOAM)
+    // 4. CLEAR HEALTHY FASTING MUCUS LAKE FRAGMENT SHADER
+    //    (CLEAR OPALESCENT BEER-LAMBERT + MENISCUS RIM + DELICATE WHITE FOAM)
     // =========================================================================
     val FLUID_FRAG = """#version 300 es
 precision highp float;
 
 in vec3 vWorldPos;
 in vec3 vWorldNormal;
-in float vWallProximity;
-in float vMeniscusLift;
+in float vShoreHint;
 
 uniform vec3 uCamPos;
 uniform vec3 uCamRight;
 uniform vec3 uCamUp;
 uniform vec3 uCamForward;
 uniform vec2 uViewportSize;
-uniform vec2 uNearFar;   // x=near, y=far
-uniform vec4 uTimeAudio; // x=time, y=clench, z=waveAmp, w=waveFreq
-uniform vec4 uFluidCam;  // x=fluidLevel, y=sloshTilt, z=station, w=bodyZone
+uniform vec2 uNearFar;   // x=near(0.05), y=far(18.0)
+uniform vec4 uTimeAudio; // x=timeSec, y=audioEnvelope, z=rugaeAmplitude, w=peristalsisPhase
+uniform vec4 uFluidInfo; // x=fluidLevelY, y=fluidLevel, z=stationPos, w=bodyZone
 uniform float uBubbleActivity;
 
-uniform sampler2D uSceneColorTex;
-uniform sampler2D uSceneDepthTex;
-uniform sampler2D uFoamTex;
+uniform sampler2D uFoamTex;       // Unit 4: Delicate translucent white meniscus micro-foam RGBA
+uniform sampler2D uSceneColorTex; // Unit 5: Pre-fluid mucosa color snapshot
+uniform sampler2D uSceneDepthTex; // Unit 6: Pre-fluid mucosa depth buffer
 
 layout(location = 0) out vec4 fragColor;
 
-$SHARED_ANATOMY_GLSL
+$SHARED_NOISE_GLSL
 
 float linearizeDepth(float depth01) {
     float zNdc = depth01 * 2.0 - 1.0;
@@ -842,158 +912,157 @@ float linearizeDepth(float depth01) {
     return (2.0 * zn * zf) / max(zf + zn - zNdc * (zf - zn), 0.0001);
 }
 
-// Multi-scale animated Voronoi cellular bubble domes:
-// Returns vec4(domeHeight, gradX, gradZ, rimMask)
-vec4 voronoiBubbleDomes(vec2 xz, float scale, float time) {
+// Delicate tiny translucent micro-bubble rim field (glassy pearl rings, NEVER flat opaque yellow dots!)
+vec3 microBubbleField(vec2 xz, float scale, float time) {
     vec2 g = xz * scale;
     vec2 cell = floor(g);
     vec2 f = g - cell;
-    float bestH = 0.0;
-    vec2 bestGrad = vec2(0.0);
-    float bestRim = 0.0;
+    float rim = 0.0;
+    vec2 slope = vec2(0.0);
 
     for (int oz = -1; oz <= 1; oz++) {
         for (int ox = -1; ox <= 1; ox++) {
             vec2 c = cell + vec2(float(ox), float(oz));
             float h1 = hash21(c);
-            float h2 = hash21(c + vec2(19.3, 43.1));
-            float h3 = hash21(c + vec2(57.7, 13.9));
-            if (h3 > 0.30) {
-                vec2 jitter = vec2(float(ox), float(oz))
-                    + vec2(0.16 + 0.68 * h1, 0.16 + 0.68 * h2)
-                    + vec2(sin(time * 0.72 + h2 * 6.28), cos(time * 0.64 + h1 * 6.28)) * 0.065;
-                vec2 d = f - jitter;
-                float rad = 0.17 + 0.31 * pow(h3, 1.30);
-                float d2 = dot(d, d);
-                float r2 = rad * rad;
-                if (d2 < r2) {
-                    float u2 = d2 / r2;
-                    float dome = sqrt(max(0.0, 1.0 - u2));
-                    if (dome > bestH) {
-                        bestH = dome;
-                        bestGrad = d / (max(0.24, dome) * rad);
-                        bestRim = smoothstep(0.60, 0.96, sqrt(max(u2, 0.0001)));
+            float h2 = hash21(c + vec2(17.3, 31.7));
+            float h3 = hash21(c + vec2(53.1, 11.9));
+            if (h3 > 0.42) {
+                vec2 center = vec2(float(ox), float(oz))
+                            + vec2(0.18 + 0.64 * h1, 0.18 + 0.64 * h2)
+                            + vec2(sin(time * 0.55 + h2 * TWO_PI), cos(time * 0.48 + h1 * TWO_PI)) * 0.04;
+                vec2 d = f - center;
+                float rad = 0.10 + 0.20 * pow(h3, 1.8);
+                float dist = length(d);
+                if (dist < rad) {
+                    float rNorm = dist / max(rad, 0.001);
+                    float dome = sqrt(max(0.0, 1.0 - rNorm * rNorm));
+                    float rDiff = (rNorm - 0.84) / 0.14;
+                    float ring = exp(-(rDiff * rDiff));
+                    if (ring > rim) {
+                        rim = ring;
+                        slope = (d / max(rad * max(dome, 0.30), 0.001)) * 0.45;
                     }
                 }
             }
         }
     }
-    return vec4(bestH, bestGrad.x, bestGrad.y, bestRim);
+    return vec3(rim, slope.x, slope.y);
 }
 
 void main() {
-    float time = uTimeAudio.x;
-    float s = uFluidCam.z;
-    float w1 = wStation(s, 1.0);
+    float timeSec = uTimeAudio.x;
+    float audioEnv = clamp(uTimeAudio.y, 0.0, 1.0);
 
     vec2 screenUV = clamp(gl_FragCoord.xy / max(uViewportSize, vec2(1.0)), vec2(0.001), vec2(0.999));
     float sceneDepthRaw = texture(uSceneDepthTex, screenUV).r;
     float zMucosa = linearizeDepth(sceneDepthRaw);
-    float zFluid = linearizeDepth(gl_FragCoord.z);
+    float zFluid  = linearizeDepth(gl_FragCoord.z);
 
-    // Exact submerged liquid thickness along camera ray (zero hard straight clipping edge!)
+    // Exact submerged depth along camera ray cleanly clips horizontal lake against curved 3D wall
     float subDepth = zMucosa - zFluid;
-    if (subDepth <= 0.0005) discard;
+    if (subDepth <= 0.0004) discard;
 
-    // Smooth capillary contact feathering at wall meniscus boundary
-    float edgeFeather = smoothstep(0.0, 0.055, subDepth);
+    // Smooth optical feathering right at wall contact
+    float edgeFeather = smoothstep(0.0, 0.042, subDepth);
 
-    // 1) Multi-layer animated Voronoi cellular bubble domes + real extracted foam_bubble.png
-    vec2 flowA = vWorldPos.xz * vec2(1.0, 1.0) + vec2(time * 0.032, -time * 0.024);
-    vec2 flowB = vWorldPos.xz * vec2(1.65, 1.65) + vec2(-time * 0.022, time * 0.028);
-    vec2 warp = vec2(
-        vnoise2(vWorldPos.xz * 2.2 + vec2(time * 0.09, 0.0)) - 0.5,
-        vnoise2(vWorldPos.xz * 2.2 + vec2(3.7, -time * 0.08)) - 0.5
-    ) * 0.14;
+    // 1) Delicate animated capillary micro-ripples + tiny translucent micro-bubbles near wall
+    vec2 flowWarp = vec2(
+        vnoise2(vWorldPos.xz * 2.8 + vec2(timeSec * 0.08, 0.0)) - 0.5,
+        vnoise2(vWorldPos.xz * 2.8 + vec2(4.1, -timeSec * 0.07)) - 0.5
+    ) * 0.09;
 
-    vec4 foamTexA = texture(uFoamTex, flowA * 0.82 + warp);
-    vec4 foamTexB = texture(uFoamTex, flowB * 1.18 - warp * 0.7);
-    float realFoamMask = clamp(max(foamTexA.a * 0.85, foamTexB.a * 0.72) + foamTexA.a * foamTexB.a * 0.35, 0.0, 1.0);
-    vec3 realFoamColor = pow(max(mix(foamTexA.rgb, foamTexB.rgb, 0.42), vec3(0.01)), vec3(2.2));
+    float capWaveX = (vnoise2(vWorldPos.xz * 12.5 + vec2(timeSec * 0.55, -timeSec * 0.35)) - 0.5) * (0.045 + 0.045 * audioEnv);
+    float capWaveZ = (vnoise2(vWorldPos.xz * 12.5 + vec2(-timeSec * 0.42, timeSec * 0.50) + vec2(5.2, 3.1)) - 0.5) * (0.045 + 0.045 * audioEnv);
 
-    vec4 bubBig = voronoiBubbleDomes(vWorldPos.xz + warp * 0.35, 4.2, time);
-    vec4 bubMed = voronoiBubbleDomes(vWorldPos.xz + vec2(2.7, 4.1) - warp * 0.25, 9.6, time * 1.18);
+    // Meniscus wall proximity (exact depth-based shoreline + mesh hint)
+    float shoreMeniscus = clamp(exp(-subDepth * 7.2) * 0.96 + vShoreHint * 0.28, 0.0, 1.0);
+    vec3 microBub = microBubbleField(vWorldPos.xz + flowWarp * 0.25, 11.5, timeSec);
 
-    float bubAct = clamp(0.55 + 0.55 * uBubbleActivity + 0.40 * w1, 0.45, 1.35);
-    vec2 bubbleSlope = (bubBig.yz * 0.65 + bubMed.yz * 0.42) * bubAct * edgeFeather;
-    vec3 N = normalize(vWorldNormal + vec3(-bubbleSlope.x, 0.0, -bubbleSlope.y));
+    vec3 N = normalize(vWorldNormal + vec3(capWaveX - microBub.y * shoreMeniscus * 0.35, 0.0, capWaveZ - microBub.z * shoreMeniscus * 0.35));
 
-    // 2) Real screen-space refraction of the submerged pink gastric mucosa behind the fluid!
-    vec2 refractOff = N.xz * clamp(subDepth * 0.045 + (bubBig.x + bubMed.x * 0.5) * 0.014, 0.002, 0.028) * edgeFeather;
+    // 2) Screen-space refraction of submerged salmon-pink gastric rugae underneath clear mucus
+    vec2 refractOff = N.xz * clamp(subDepth * 0.032 + 0.003, 0.0015, 0.020) * edgeFeather;
     vec2 refractUV = clamp(screenUV + refractOff, vec2(0.002), vec2(0.998));
-    // Verify refracted sample isn't accidentally pulling dry foreground wall in front of the fluid
     float refractDepth = linearizeDepth(texture(uSceneDepthTex, refractUV).r);
     vec2 safeUV = (refractDepth >= zFluid) ? refractUV : screenUV;
     vec3 refractedMucosa = texture(uSceneColorTex, safeUV).rgb;
 
-    // 3) Endoscopic coaxial point lights with steep inverse-square attenuation
+    // 3) Coaxial dual-LED white endoscope lighting
     vec3 V = normalize(uCamPos - vWorldPos);
-    vec3 lightPos1 = uCamPos + uCamRight * 0.024 + uCamUp * 0.018 + uCamForward * 0.015;
-    vec3 lightPos2 = uCamPos - uCamRight * 0.022 - uCamUp * 0.014 + uCamForward * 0.015;
+    vec3 lightPos1 = uCamPos + uCamRight * 0.032 + uCamUp * 0.022 + uCamForward * 0.015;
+    vec3 lightPos2 = uCamPos - uCamRight * 0.032 - uCamUp * 0.018 + uCamForward * 0.015;
+
     vec3 toL1 = lightPos1 - vWorldPos;
     float d1 = length(toL1);
     vec3 L1 = toL1 / max(d1, 0.001);
+
     vec3 toL2 = lightPos2 - vWorldPos;
     float d2 = length(toL2);
     vec3 L2 = toL2 / max(d2, 0.001);
 
-    float atten1 = 1.72 / (0.22 + 0.30 * d1 + 1.38 * d1 * d1);
-    float atten2 = 0.58 / (0.24 + 0.32 * d2 + 1.42 * d2 * d2);
+    float nearFloor1 = 0.58 * exp(-d1 * d1 * 2.0);
+    float nearFloor2 = 0.58 * exp(-d2 * d2 * 2.0);
+    float atten1 = 1.35 / (1.0 + 0.24 * d1 + 0.42 * d1 * d1 + nearFloor1);
+    float atten2 = 0.63 / (1.0 + 0.24 * d2 + 0.42 * d2 * d2 + nearFloor2);
     float attenTotal = atten1 + atten2 * 0.55;
+    vec3 ledTint = vec3(1.00, 0.985, 0.968);
 
-    // 4) Translucent viscous gastric bile-mucus fluid Beer-Lambert absorption
-    //    (thin meniscus edge stays crystal-clear saliva-amber; deeper basin deepens naturally!)
-    float depthFrac = clamp(subDepth * 1.25, 0.0, 1.0);
-    float swirl = vnoise2(vWorldPos.xz * 3.2 + vec2(time * 0.14, -time * 0.16));
-    vec3 shallowTint = vec3(0.74, 0.58, 0.19);
-    vec3 deepTint = vec3(0.24, 0.16, 0.038);
-    vec3 volumeCol = mix(shallowTint, deepTint, smoothstep(0.0, 0.85, depthFrac)) * (0.86 + 0.26 * swirl) * attenTotal;
+    // 4) Clear Nearly Colorless / Faint Opalescent Healthy Fasting Mucus (Beer-Lambert)
+    //    NO yellow-green bile reflux! Submerged pink rugae stay softly visible through clear fluid.
+    vec3 beerAbsorption = vec3(0.30, 0.26, 0.22); // clear slightly cool-pearl optical path
+    vec3 transmittance = exp(-beerAbsorption * subDepth * 1.15);
+    float opalescence = (1.0 - transmittance.g) * 0.16;
+    vec3 clearScatter = vec3(0.76, 0.78, 0.80) * attenTotal * opalescence;
 
-    // Physical Fresnel & exponential Beer-Lambert transmittance
+    vec3 fluidCol = refractedMucosa * transmittance + clearScatter;
+
+    // Physical Fresnel reflection of surrounding warm salmon-pink gastric dome & skylight
     float ndv = max(dot(N, V), 0.001);
-    float fresnel = 0.025 + (1.0 - 0.025) * pow(1.0 - ndv, 4.5);
-    vec3 transmittance = exp(-vec3(1.15, 1.55, 3.10) * subDepth * 1.65);
-    float fluidBlend = clamp((1.0 - smoothstep(0.0, 0.95, transmittance.g)) * 0.86 + fresnel * 0.35, 0.0, 0.90) * edgeFeather;
-    vec3 fluidCol = mix(refractedMucosa * mix(vec3(1.0), vec3(0.95, 0.88, 0.62), edgeFeather * 0.65), volumeCol, fluidBlend);
+    float fresnel = 0.022 + (1.0 - 0.022) * pow(max(0.0, 1.0 - ndv), 4.8);
+    vec3 cavityRefl = vec3(0.62, 0.37, 0.33) * (0.18 + 0.62 * attenTotal);
+    fluidCol = mix(fluidCol, cavityRefl, clamp(fresnel * 0.58 * edgeFeather, 0.0, 0.52));
 
-    // Refracted dark bubble base ring + bright curved glassy meniscus dome crown
-    float bubbleShadowRim = clamp((bubBig.w * bubBig.x * 0.58 + bubMed.w * bubMed.x * 0.44) * bubAct * edgeFeather, 0.0, 0.54);
-    fluidCol *= (1.0 - vec3(0.50, 0.58, 0.70) * bubbleShadowRim);
-    float bubbleCrownSheen = smoothstep(0.32, 0.88, bubBig.x) * (0.35 + 0.65 * bubBig.w) * edgeFeather;
-    fluidCol += vec3(0.32, 0.30, 0.24) * bubbleCrownSheen * attenTotal * 0.55;
-
-    // 5) Dense lacy white/creamy micro-foam clusters hugging curved meniscus shorelines + floating rafts
-    float shoreMeniscus = clamp(exp(-subDepth * 7.8) * 0.95 + vWallProximity * 0.78, 0.0, 1.15);
-    float raftField = smoothstep(0.42, 0.78, vnoise2(vWorldPos.xz * 2.4 + vec2(-time * 0.07, time * 0.09)));
-    float bubbleRingFoam = clamp((bubBig.w * 0.55 + bubMed.w * 0.75) * bubAct, 0.0, 1.0);
-    float clearDomeCenter = 1.0 - smoothstep(0.48, 0.86, bubBig.x);
-
-    float foamWeight = clamp(
-        (shoreMeniscus * 0.92 + raftField * (0.42 + 0.42 * uBubbleActivity) * clearDomeCenter)
-        * (0.28 + 0.72 * max(realFoamMask, bubbleRingFoam * 0.75)),
-        0.0,
-        0.92
-    ) * smoothstep(0.0, 0.016, subDepth);
-
-    vec3 foamLit = realFoamColor * vec3(1.00, 0.96, 0.88) * (0.035 + 0.96 * attenTotal);
-    fluidCol = mix(fluidCol, foamLit, foamWeight * 0.84);
-
-    // 6) Sharp twin fiber-optic specular glints on viscous surface & bulging bubble crowns
+    // 5) Luminous Wet Capillary Meniscus Rim along the curved gastric wall shoreline
     vec3 H1 = normalize(L1 + V);
     vec3 H2 = normalize(L2 + V);
     float ndh1 = max(dot(N, H1), 0.0);
     float ndh2 = max(dot(N, H2), 0.0);
-    float domeGlintBoost = 0.85 + 2.6 * (bubBig.x + bubMed.x * 0.85);
-    float specPin = (pow(ndh1, 180.0) * atten1 + pow(ndh2, 180.0) * atten2 * 1.1) * 1.85 * domeGlintBoost;
-    float specBroad = (pow(ndh1, 24.0) * atten1 + pow(ndh2, 22.0) * atten2) * (0.12 + 0.25 * fresnel);
-    fluidCol += vec3(1.0, 0.98, 0.92) * min(specPin + specBroad, 3.8);
 
-    // Subtle deep-cavity distance shadow matching mucosa pass
-    float deepShadow = smoothstep(1.50, 4.35, d1);
-    fluidCol = mix(fluidCol, vec3(0.014, 0.004, 0.004), deepShadow * 0.76);
+    float mDiff = (subDepth - 0.018) / 0.020;
+    float meniscusRim = exp(-(mDiff * mDiff));
+    float meniscusHighlight = meniscusRim * (0.22 + 0.52 * fresnel + 0.40 * pow(ndh1, 22.0)) * attenTotal;
+    fluidCol += vec3(0.97, 0.98, 1.00) * min(meniscusHighlight, 0.72);
 
-    // Smooth meniscus alpha blends seamlessly over mucosa FBO without any straight clipping line!
-    float finalAlpha = clamp(max(edgeFeather, foamWeight * 0.92), 0.0, 1.0);
+    // 6) Delicate Translucent White Micro-Foam Bubbles clustered softly near the wall meniscus
+    vec2 foamUVa = vWorldPos.xz * 1.15 + flowWarp + vec2(timeSec * 0.012, -timeSec * 0.009);
+    vec2 foamUVb = vWorldPos.xz * 1.85 - flowWarp * 0.75 + vec2(-timeSec * 0.009, timeSec * 0.011);
+    vec4 fTapA = texture(uFoamTex, foamUVa);
+    vec4 fTapB = texture(uFoamTex, foamUVb);
+    float texFoamAlpha = clamp(max(fTapA.a * 0.82, fTapB.a * 0.65) + fTapA.a * fTapB.a * 0.25, 0.0, 1.0);
+    vec3 texFoamCol = pow(max(mix(fTapA.rgb, fTapB.rgb, 0.45), vec3(0.02)), vec3(2.2));
+
+    float bubAct = clamp(0.45 + 0.55 * uBubbleActivity, 0.35, 1.15);
+    float wispyOpen = smoothstep(0.58, 0.88, fbm2(vWorldPos.xz * 2.4 + vec2(-timeSec * 0.04, timeSec * 0.05))) * 0.16;
+    float clusterMask = clamp(shoreMeniscus * 0.88 + wispyOpen, 0.0, 1.0) * bubAct;
+    float bubblePattern = max(texFoamAlpha, microBub.x * 0.68);
+    float foamWeight = clamp(clusterMask * bubblePattern * smoothstep(0.0, 0.014, subDepth), 0.0, 0.68);
+
+    // Strictly translucent white / opalescent pearl foam (NEVER yellow!)
+    vec3 pearlFoam = mix(vec3(0.92, 0.94, 0.96), texFoamCol, 0.55) * (0.18 + 0.82 * attenTotal) * ledTint;
+    fluidCol = mix(fluidCol, pearlFoam, foamWeight);
+    // Tiny Fresnel sparkle on individual micro-bubble rims
+    fluidCol += vec3(0.98, 0.99, 1.00) * microBub.x * clusterMask * pow(ndh1, 48.0) * attenTotal * 0.48;
+
+    // 7) Crisp Glassy Dual-LED Specular Reflections on the Horizontal Liquid Surface
+    float specPin = (pow(ndh1, 220.0) * atten1 + pow(ndh2, 220.0) * atten2 * 0.92) * 1.10;
+    float specBroad = (pow(ndh1, 28.0) * atten1 + pow(ndh2, 28.0) * atten2 * 0.80) * (0.07 + 0.24 * fresnel);
+    fluidCol += ledTint * min(specPin + specBroad, 1.35) * edgeFeather;
+
+    // Gentle distance falloff matching mucosa pass
+    float farFade = smoothstep(3.2, 8.5, d1);
+    fluidCol = mix(fluidCol, vec3(0.036, 0.016, 0.015), farFade * 0.52);
+
+    float finalAlpha = clamp(max(edgeFeather, max(meniscusRim * 0.72, foamWeight * 0.90)), 0.0, 1.0);
     fragColor = vec4(max(fluidCol, vec3(0.0)), finalAlpha);
 }
 """
@@ -1007,7 +1076,6 @@ precision highp float;
 out vec2 vUV;
 
 void main() {
-    // Fullscreen oversized triangle (gl_VertexID = 0, 1, 2) -> zero VBO needed!
     float x = float((gl_VertexID & 1) << 2) - 1.0;
     float y = float((gl_VertexID & 2) << 1) - 1.0;
     vUV = vec2(x, y) * 0.5 + 0.5;
@@ -1016,7 +1084,7 @@ void main() {
 """
 
     // =========================================================================
-    // 6. QUARTER-RES SPECULAR BLOOM BRIGHT-PASS EXTRACTOR
+    // 6. QUARTER-RES GENTLE BIOLOGICAL SPECULAR BLOOM EXTRACTOR
     // =========================================================================
     val BLOOM_EXTRACT_FRAG = """#version 300 es
 precision highp float;
@@ -1028,7 +1096,7 @@ uniform vec2 uTexelSize;
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    // 4-tap box downsample filter suppresses pinpoint specular aliasing cleanly
+    // 4-tap box downsample suppresses pinpoint highlight flicker smoothly
     vec3 c = 0.25 * (
         texture(uSceneTex, vUV + uTexelSize * vec2(-0.5, -0.5)).rgb +
         texture(uSceneTex, vUV + uTexelSize * vec2( 0.5, -0.5)).rgb +
@@ -1036,9 +1104,9 @@ void main() {
         texture(uSceneTex, vUV + uTexelSize * vec2( 0.5,  0.5)).rgb
     );
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
-    // Low-threshold soft knee isolates glossy needle-pinpoint wet reflections for soft halation
-    float threshold = 0.56;
-    float knee = 0.28;
+    // Smooth biological specular knee isolates only wet glints & meniscus reflections
+    float threshold = 0.80;
+    float knee = 0.34;
     float soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     soft = (soft * soft) / (4.0 * knee + 1e-5);
     float contrib = max(soft, luma - threshold) / max(luma, 1e-4);
@@ -1047,33 +1115,32 @@ void main() {
 """
 
     // =========================================================================
-    // 7. QUARTER-RES SEPARABLE WIDE-RADIUS GAUSSIAN BLOOM BLUR
+    // 7. QUARTER-RES SEPARABLE GAUSSIAN BLOOM BLUR
     // =========================================================================
     val BLOOM_BLUR_FRAG = """#version 300 es
 precision highp float;
 
 in vec2 vUV;
 uniform sampler2D uInputTex;
-uniform vec2 uDirection; // (texelW * radius, 0) or (0, texelH * radius)
+uniform vec2 uDirection;
 
 layout(location = 0) out vec4 fragColor;
 
 void main() {
-    // 9-tap bilinear-optimized wide-radius Gaussian optical blur
     vec3 sum = texture(uInputTex, vUV).rgb * 0.227027;
     sum += (texture(uInputTex, vUV + uDirection * 1.384615).rgb +
             texture(uInputTex, vUV - uDirection * 1.384615).rgb) * 0.316216;
     sum += (texture(uInputTex, vUV + uDirection * 3.230769).rgb +
             texture(uInputTex, vUV - uDirection * 3.230769).rgb) * 0.070270;
     sum += (texture(uInputTex, vUV + uDirection * 5.153846).rgb +
-            texture(uInputTex, vUV - uDirection * 5.153846).rgb) * 0.0086;
+            texture(uInputTex, vUV - uDirection * 5.153846).rgb) * 0.008600;
     fragColor = vec4(sum, 1.0);
 }
 """
 
     // =========================================================================
-    // 8. ENDOSCOPIC OPTICAL OBJECTIVE LENS COMPOSITE POST-PROCESSING SHADER
-    //    (BARREL DISTORTION + VIGNETTE + SPECULAR HALATION + LENS MIST & BOKEH)
+    // 8. SQUARE 1:1 CLINICAL ENDOSCOPIC LENS COMPOSITE POST-PROCESSING SHADER
+    //    (ROUNDED-OCTAGON MASK + ISOTROPIC BARREL + HUE-PRESERVING FILMIC TONE)
     // =========================================================================
     val LENS_COMPOSITE_FRAG = """#version 300 es
 precision highp float;
@@ -1083,7 +1150,7 @@ in vec2 vUV;
 uniform sampler2D uSceneTex;
 uniform sampler2D uBloomTex;
 uniform vec2 uViewportSize;
-uniform vec4 uLensParams; // x=time, y=fluidLevel, z=shakeX, w=shakeY
+uniform vec4 uLensParams; // x=timeSec, y=fluidLevel, z=shakeX, w=shakeY
 
 layout(location = 0) out vec4 fragColor;
 
@@ -1093,82 +1160,74 @@ float hash12(vec2 p) {
     return fract((p3.x + p3.y) * p3.z);
 }
 
-// Soft defocused circular lens micro-water droplet bokeh (authentic endoscope condensation!)
-float bokehDroplet(vec2 pAspect, vec2 center, float radius) {
-    float d = length(pAspect - center) / max(radius, 0.001);
-    if (d > 1.25) return 0.0;
-    float disk = smoothstep(1.12, 0.55, d) * 0.38;
-    float diffRim = exp(-pow((d - 0.84) / 0.13, 2.0)) * 0.72;
-    return disk + diffRim;
-}
-
-// Filmic ACES fitted tone mapping for rich biological shadow & highlight roll-off
-vec3 acesFilmic(vec3 x) {
-    const float a = 2.51;
-    const float b = 0.03;
-    const float c = 2.43;
-    const float d = 0.59;
-    const float e = 0.14;
-    return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+// Hue-preserving soft filmic tone curve calibrated for clinical white-light salmon-pink mucosa
+vec3 clinicalFilmic(vec3 x) {
+    // Gentle shoulder compression preserving natural mucosal hue & soft highlight roll-off
+    vec3 y = max(x, vec3(0.0));
+    float luma = dot(y, vec3(0.2126, 0.7152, 0.0722));
+    // Soft Reinhard-Filmic luminance curve + mild highlight desaturation like clinical CMOS sensors
+    float mappedLuma = (luma * (1.0 + luma * 0.18)) / (1.0 + luma * 1.12);
+    vec3 huePreserved = y * (mappedLuma / max(luma, 1e-4));
+    vec3 perChan = (y * (2.20 * y + 0.04)) / (y * (2.10 * y + 0.62) + 0.12);
+    return clamp(mix(huePreserved, perChan, 0.35), 0.0, 1.0);
 }
 
 void main() {
-    float time = uLensParams.x;
-    float fluidLevel = uLensParams.y;
-    vec2 shake = uLensParams.zw;
+    float timeSec = uLensParams.x;
 
-    float aspect = uViewportSize.x / max(uViewportSize.y, 1.0);
-    vec2 centered = vUV * 2.0 - 1.0; // -1..1
-    vec2 pAspect = vec2(centered.x * aspect, centered.y);
+    // Isotropic square optical coordinates centered in the 1:1 clinical frame (NO horizontal stretch!)
+    vec2 vp = max(uViewportSize, vec2(1.0));
+    float minDim = min(vp.x, vp.y);
+    vec2 pOpt = (gl_FragCoord.xy - 0.5 * vp) / (0.5 * minDim);
+    vec2 ap = abs(pOpt);
 
-    // 1) Ultra-wide-angle endoscope objective barrel distortion (subtle & natural)
-    float r2 = dot(centered, centered);
-    float distort = 1.0 + 0.095 * r2 + 0.026 * r2 * r2;
-    vec2 uvDist = (centered * distort * 0.915) * 0.5 + 0.5;
+    // 1) Clinical Rounded-Octagon (Beveled Square) Endoscopic Fiber-Optic Mask
+    //    Straight edges at ±0.955 with 45-degree chamfered corners smoothly rounded at vertices
+    float dBox = max(ap.x, ap.y) - 0.955;
+    float dDiag = (ap.x + ap.y) * 0.70710678 - 1.148;
+    float cornerRound = 0.058;
+    float h = max(cornerRound - abs(dBox - dDiag), 0.0) / cornerRound;
+    float octSdf = max(dBox, dDiag) + h * h * cornerRound * 0.25;
+    float octMask = 1.0 - smoothstep(-0.014, 0.018, octSdf);
 
-    // Soft endoscopic aperture mask if distorted UV approaches border
-    float edgeMask = smoothstep(0.0, 0.022, uvDist.x) * smoothstep(1.0, 0.978, uvDist.x)
-                   * smoothstep(0.0, 0.022, uvDist.y) * smoothstep(1.0, 0.978, uvDist.y);
+    if (octMask <= 0.0005) {
+        fragColor = vec4(0.0, 0.0, 0.0, 1.0);
+        return;
+    }
 
-    // Subtle radial optical dispersion at far objective periphery
-    vec2 caShift = centered * (0.0022 * r2);
+    // 2) Subtle Isotropic Wide-Angle Endoscope Barrel Distortion
+    float r2 = dot(pOpt, pOpt);
+    float distort = 1.0 + 0.068 * r2 + 0.015 * r2 * r2;
+    vec2 pDist = pOpt * distort * 0.925;
+    vec2 uvDist = (pDist * (0.5 * minDim) + 0.5 * vp) / vp;
+
+    float uvBound = smoothstep(0.0, 0.015, uvDist.x) * smoothstep(1.0, 0.985, uvDist.x)
+                  * smoothstep(0.0, 0.015, uvDist.y) * smoothstep(1.0, 0.985, uvDist.y);
+
+    // Ultra-subtle peripheral optical dispersion only near objective rim
+    vec2 caShift = pOpt * (0.0010 * r2);
     vec3 sceneCol;
     sceneCol.r = texture(uSceneTex, clamp(uvDist + caShift, vec2(0.001), vec2(0.999))).r;
     sceneCol.g = texture(uSceneTex, clamp(uvDist,           vec2(0.001), vec2(0.999))).g;
     sceneCol.b = texture(uSceneTex, clamp(uvDist - caShift, vec2(0.001), vec2(0.999))).b;
 
-    // 2) Low-threshold wide-radius optical specular bloom halation
+    // 3) Gentle biological specular bloom (low intensity, clean wet highlight halo)
     vec3 bloomCol = texture(uBloomTex, clamp(uvDist, vec2(0.002), vec2(0.998))).rgb;
-    vec3 col = sceneCol + bloomCol * 0.34;
+    vec3 col = sceneCol + bloomCol * 0.17;
 
-    // 3) Peripheral subtle lens humidity vapor mist + out-of-focus bokeh micro-droplets
-    float edgeRing = smoothstep(0.45, 1.25, length(centered));
-    float mistPulse = 0.5 + 0.5 * sin(time * 0.45 + centered.x * 2.2 - centered.y * 1.8);
-    float lensMist = edgeRing * (0.028 + 0.026 * fluidLevel) * (0.72 + 0.28 * mistPulse);
-    col = mix(col, col * 0.88 + vec3(0.16, 0.11, 0.10), lensMist);
+    // 4) Soft clinical optical peripheral falloff (gentle vignette preserving mucosal visibility)
+    float vig = 1.0 - smoothstep(0.58, 1.24, length(pOpt)) * 0.30;
+    // Slight warm-dark soft feather just inside the rounded-octagon bezel edge
+    float bezelFeather = smoothstep(0.018, -0.055, octSdf);
+    col *= vig * mix(0.72, 1.0, bezelFeather) * uvBound;
 
-    // 5 subtle peripheral defocused micro-water droplets on objective lens glass
-    vec2 drift = shake * 0.28;
-    float bokeh = 0.0;
-    bokeh += bokehDroplet(pAspect, vec2( 0.68 * aspect,  0.46) + drift + vec2(sin(time * 0.42), cos(time * 0.38)) * 0.018, 0.145) * 0.85;
-    bokeh += bokehDroplet(pAspect, vec2( 0.78 * aspect,  0.26) + drift + vec2(cos(time * 0.35), sin(time * 0.46)) * 0.015, 0.095) * 0.70;
-    bokeh += bokehDroplet(pAspect, vec2( 0.54 * aspect,  0.64) + drift + vec2(sin(time * 0.51), cos(time * 0.33)) * 0.012, 0.075) * 0.55;
-    bokeh += bokehDroplet(pAspect, vec2(-0.74 * aspect, -0.42) + drift + vec2(cos(time * 0.44), sin(time * 0.39)) * 0.016, 0.110) * 0.62;
-    bokeh += bokehDroplet(pAspect, vec2(-0.62 * aspect,  0.58) + drift + vec2(sin(time * 0.37), cos(time * 0.49)) * 0.014, 0.082) * 0.52;
-
-    float bokehAlpha = bokeh * (0.045 + 0.055 * fluidLevel);
-    col += vec3(0.95, 0.86, 0.82) * bokehAlpha + bloomCol * bokeh * 0.18;
-
-    // 4) Authentic endoscopic peripheral vignette & dark aperture falloff
-    float vigR = length(vec2(centered.x * 0.88, centered.y * 0.96));
-    float vig = 1.0 - smoothstep(0.68, 1.38, vigR) * 0.72;
-    col *= vig * edgeMask;
-
-    // 5) Filmic ACES tone mapping + sRGB encoding + anti-banding micro-dither
-    vec3 mapped = acesFilmic(col * 1.12);
+    // 5) Clean hue-preserving filmic tone mapping + sRGB encoding + anti-banding dither
+    vec3 mapped = clinicalFilmic(col * 1.15);
     vec3 srgb = pow(max(mapped, vec3(0.0)), vec3(1.0 / 2.2));
-    float dither = (hash12(gl_FragCoord.xy + fract(time) * 17.0) - 0.5) / 255.0;
-    fragColor = vec4(clamp(srgb + dither, 0.0, 1.0), 1.0);
+    float dither = (hash12(gl_FragCoord.xy + fract(timeSec) * 17.0) - 0.5) / 255.0;
+    vec3 finalRgb = clamp(srgb + dither, 0.0, 1.0) * octMask;
+
+    fragColor = vec4(finalRgb, 1.0);
 }
 """
 }

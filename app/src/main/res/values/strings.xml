@@ -518,16 +518,31 @@
     <string name="endo_wall_anterior">前壁</string>
     <string name="endo_wall_posterior">后壁</string>
 
-    <string name="endo_sub_cardia">贲门括约肌</string>
-    <string name="endo_sub_fundus">粘液湖穹顶</string>
+    <string name="endo_sub_cardia">齿状线 · 贲门口</string>
+    <string name="endo_sub_fundus">胃底穹顶</string>
     <string name="endo_sub_angle">胃角切迹</string>
-    <string name="endo_sub_antrum">环形蠕动区</string>
-    <string name="endo_sub_pylorus">幽门瓣口</string>
+    <string name="endo_sub_antrum">平滑胃窦</string>
+    <string name="endo_sub_pylorus">幽门环 · 幽门口</string>
 
-    <string name="endo_osd_fluid_fmt">胃液 %1$d%%</string>
-    <string name="endo_osd_contract_fmt">收缩 %1$d%%</string>
-    <string name="endo_state_calm">舒缓蠕动</string>
-    <string name="endo_state_secrete">胃液分泌上涨</string>
-    <string name="endo_state_peristalsis">皱襞波动蠕动</string>
-    <string name="endo_state_clench">肠壁深度收缩</string>
+    <string name="endo_patient_position">左侧卧位</string>
+    <string name="endo_scope_forward">顺镜</string>
+    <string name="endo_scope_retroflex">倒镜反转</string>
+    <string name="endo_osd_slow_wave_fmt">慢波 %1$.1f cpm</string>
+    <string name="endo_osd_hr_fmt">心率 HR %1$d bpm</string>
+    <string name="endo_osd_pressure_fmt">腔内压 %1$d mmHg</string>
+    <string name="endo_osd_mucus_lake_fmt">空腹清亮 ~%1$d mL</string>
+    <string name="endo_osd_no_fluid_pool">无液面</string>
+    <string name="endo_barrier_surface_ph">黏膜表面 pH ~6.8</string>
+    <string name="endo_barrier_mucosal_ph">黏膜屏障 pH ~6.8</string>
+    <string name="endo_barrier_zline">鳞-柱交界 Z线</string>
+    <string name="endo_barrier_duodenal">十二指肠中和</string>
+
+    <string name="endo_state_calm">基础慢波</string>
+    <string name="endo_state_secrete">粘液湖轻漾</string>
+    <string name="endo_state_peristalsis">胃皱襞起伏</string>
+    <string name="endo_state_clench">胃窦推进蠕动</string>
+    <string name="endo_state_cardia_tone">贲门张力</string>
+    <string name="endo_state_pylorus_closed">幽门环闭合</string>
+    <string name="endo_state_pylorus_open">幽门口开放</string>
+    <string name="endo_reset_view_hint">双击复位</string>
 </resources>

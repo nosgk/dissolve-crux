@@ -518,16 +518,31 @@
     <string name="endo_wall_anterior">Anterior</string>
     <string name="endo_wall_posterior">Posterior</string>
 
-    <string name="endo_sub_cardia">Cardiac Sphincter</string>
-    <string name="endo_sub_fundus">Mucus Lake Vault</string>
-    <string name="endo_sub_angle">Incisura Arch</string>
-    <string name="endo_sub_antrum">Peristaltic Ring</string>
-    <string name="endo_sub_pylorus">Pyloric Valve</string>
+    <string name="endo_sub_cardia">Z-Line · Cardia</string>
+    <string name="endo_sub_fundus">Fundic Dome</string>
+    <string name="endo_sub_angle">Angular Incisura</string>
+    <string name="endo_sub_antrum">Smooth Antrum</string>
+    <string name="endo_sub_pylorus">Pyloric Ring</string>
 
-    <string name="endo_osd_fluid_fmt">FLUID %1$d%%</string>
-    <string name="endo_osd_contract_fmt">CLENCH %1$d%%</string>
-    <string name="endo_state_calm">SOFT PERISTALSIS</string>
-    <string name="endo_state_secrete">FLUID SECRETION</string>
-    <string name="endo_state_peristalsis">RUGAE MOTION</string>
-    <string name="endo_state_clench">DEEP CONTRACTION</string>
+    <string name="endo_patient_position">Left Lateral</string>
+    <string name="endo_scope_forward">Forward</string>
+    <string name="endo_scope_retroflex">J-Turn</string>
+    <string name="endo_osd_slow_wave_fmt">Slow Wave %1$.1f cpm</string>
+    <string name="endo_osd_hr_fmt">HR %1$d bpm</string>
+    <string name="endo_osd_pressure_fmt">Lumen %1$d mmHg</string>
+    <string name="endo_osd_mucus_lake_fmt">Clear Pool ~%1$d mL</string>
+    <string name="endo_osd_no_fluid_pool">No Pool</string>
+    <string name="endo_barrier_surface_ph">Mucus Surface pH ~6.8</string>
+    <string name="endo_barrier_mucosal_ph">Mucosal Barrier pH ~6.8</string>
+    <string name="endo_barrier_zline">Z-Line Junction</string>
+    <string name="endo_barrier_duodenal">Duodenal HCO3-</string>
+
+    <string name="endo_state_calm">Basal Slow Wave</string>
+    <string name="endo_state_secrete">Mucus Ripple</string>
+    <string name="endo_state_peristalsis">Rugae Motion</string>
+    <string name="endo_state_clench">Antral Contraction</string>
+    <string name="endo_state_cardia_tone">Cardia Tone</string>
+    <string name="endo_state_pylorus_closed">Pylorus Closed</string>
+    <string name="endo_state_pylorus_open">Pylorus Open</string>
+    <string name="endo_reset_view_hint">2x Reset</string>
 </resources>

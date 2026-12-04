@@ -88,8 +88,8 @@ fun SpatialDspRack(
     Column(
         modifier = modifier
             .studioRackPanel(cornerRadius = 12.dp)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         // Header Row: Filter Chain Slot Bar + Active Filter Controls
         Row(
@@ -242,7 +242,7 @@ fun SpatialDspRack(
             }
         }
 
-        // Body: Immersive 3D Real-Scene Living Gastric Endoscopy Engine (top) + Filter Knobs / Empty CTA (bottom)
+        // Body: Centered 1:1 Square Clinical Gastric Endoscopy Monitor (top) + Filter Knobs / Empty CTA (bottom)
         GastricEndoscopyVisualizer(
             telemetry = telemetry,
             reverbWet = if (selectedFilter == null) 0.18f else visWet,
@@ -310,7 +310,7 @@ fun SpatialDspRack(
         } else {
             FilterKnobsStrip(
                 filter = selectedFilter,
-                knobSize = if (isLandscape) 46.dp else 46.dp,
+                knobSize = 44.dp,
                 onUpdateFilter = onUpdateFilter,
                 modifier = Modifier.fillMaxWidth(),
             )
