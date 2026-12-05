@@ -13,6 +13,9 @@ import android.opengl.Matrix
 import android.util.Log
 import android.view.TextureView
 import com.dissolvecrux.app.ui.gastric3d.GastricMeshBuilder.Vec3
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.acos
@@ -50,6 +53,39 @@ internal class GastricRenderState {
     @Volatile var peristalsisPhase: Float = 0.0f // Continuously advancing radians (~3 cpm slow wave + audio push)
     @Volatile var pylorusAperture: Float = 0.65f // 0.0=completely closed stellate rosette .. 1.0=wide open revealing duodenum
     @Volatile var bodyWallPreset: Int = 0        // 0=Panoramic, 1=Greater, 2=Lesser, 3=Anterior, 4=Posterior
+
+    // Phase 2 Coupled Organ Motility (Esophagus/Cardia LES <-> Fundus Accommodation <-> Peristaltic Ring <-> Pylorus)
+    @Volatile var rugaeContraction: Float = 0.16f       // 0..1 audio-synced rugae squeeze
+    @Volatile var peristalsisWaveS: Float = 0.45f       // 0.20..0.855 traveling constriction wave axial position
+    @Volatile var peristalsisWaveStrength: Float = 0.24f // 0.18..1.0 traveling contraction ring depth
+    @Volatile var cardiaAperture: Float = 0.22f         // 0.05..1.0 LES dilation (opens wide during swallows)
+    @Volatile var esophagusWaveU: Float = 0.85f         // 0..1 esophageal swallow peristalsis position (1=proximal..0=Cardia)
+    @Volatile var esophagusWaveStrength: Float = 0.0f   // 0..1 esophageal swallow squeeze strength
+    @Volatile var cavityDistension: Float = 0.0f        // 0..0.28 fundus/body receptive relaxation accommodation
+    @Volatile var audioBeatPulse: Float = 0.0f          // 0..1 transient audio beat pulse
+
+    // Phase 2 Dynamic Digestive Fluid Chemistry & Emptying Flow
+    @Volatile var fluidLevelY: Float = Float.NaN        // Finite world Y (-1.08..-0.64), or NaN to auto-derive from fluidLevel
+    @Volatile var fluidColorTintR: Float = 0.88f        // sRGB 0..1 (clear mucus -> amber cola -> creamy chyme)
+    @Volatile var fluidColorTintG: Float = 0.90f
+    @Volatile var fluidColorTintB: Float = 0.92f
+    @Volatile var fluidTurbidity: Float = 0.08f         // 0.06..0.78 optical cloudiness
+    @Volatile var fluidCarbonation: Float = 0.0f        // 0..1 CO2 fizz & effervescent foam (cola)
+    @Volatile var fluidEmptyingFlow: Float = 0.0f       // 0..1 directional flow toward pylorus during emptying
+
+    // Phase 2 Zero-Alloc Thread-Safe Instanced 3D Bolus / Chyme / Stream / CO2 Bubble Buffer (max 64 * 16 = 1024 floats)
+    val bolusLock: Any = Any()
+    val bolusRenderData: FloatArray = FloatArray(
+        GastricMeshBuilder.MAX_BOLUS_PARTICLES * GastricMeshBuilder.BOLUS_INSTANCE_FLOATS,
+    )
+    @Volatile var activeBolusCount: Int = 0
+
+    /** Thread-safely packs live 3D bolus instances into [bolusRenderData] with zero heap allocations. */
+    fun updateBolusInstances(packer: (FloatArray) -> Int) {
+        synchronized(bolusLock) {
+            activeBolusCount = packer(bolusRenderData).coerceIn(0, GastricMeshBuilder.MAX_BOLUS_PARTICLES)
+        }
+    }
 }
 
 /**
@@ -205,15 +241,14 @@ internal object GastricCameraRig {
     ): BaseStationPose {
         val bodyZone = bodyZoneRaw.coerceIn(0f, 1f)
         return when (stationIndex) {
-            // 0) CARDIA (贲门 - Forward): Off-center distal esophagus view clearly showcasing the
-            //    irregular serrated Z-line (pale pearl squamous esophagus -> warm salmon gastric cardia)
-            //    and off-center cardiac rosette opening into the upper stomach.
+            // 0) CARDIA (贲门 - Forward): Off-center distal esophagus view showcasing plump overlapping
+            //    fleshy squamous columns, organic scalloped Z-line, and thick converging Cardia/LES cushions.
             STATION_CARDIA -> {
                 val cj = GastricMeshBuilder.cardiaJunctionInfo()
-                val eyeCenter = GastricMeshBuilder.evaluateEsophagusCenter(0.62f)
-                val eye = eyeCenter + cj.uAxis * 0.068f + cj.vAxis * 0.082f
-                val targetCenter = GastricMeshBuilder.evaluateEsophagusCenter(0.12f)
-                val target = targetCenter - cj.uAxis * 0.145f - cj.vAxis * 0.165f
+                val eyeCenter = GastricMeshBuilder.evaluateEsophagusCenter(0.54f)
+                val eye = eyeCenter + cj.uAxis * 0.058f + cj.vAxis * 0.072f
+                val targetCenter = GastricMeshBuilder.evaluateEsophagusCenter(0.10f)
+                val target = targetCenter - cj.uAxis * 0.135f - cj.vAxis * 0.155f
                 val delta = target - eye
                 BaseStationPose(
                     eye = eye,
@@ -273,7 +308,7 @@ internal object GastricCameraRig {
                     }
                     WALL_LESSER -> {
                         val fAim = GastricMeshBuilder.evaluateCenterline((sCam + 0.155f).coerceAtMost(0.64f))
-                        gOff = 0.24f // Safe clearance above horizontal fluid plane (-0.98)
+                        gOff = 0.16f // Keeps lens dry (y ≈ -0.50) even when postprandial fluid rises to -0.66!
                         aOff = 0.10f
                         target = fAim.pos - fAim.greaterDir * 0.84f - fAim.anteriorDir * 0.06f
                         up = (-fCam.greaterDir - fCam.tangent * 0.14f).normalized()
@@ -499,6 +534,11 @@ internal class GastricEndoscopyTextureView(
         renderThread?.setPaused(paused)
     }
 
+    /** Wakes the GL thread immediately (e.g. after returning from Fullscreen modal). */
+    fun requestImmediateRefresh() {
+        renderThread?.requestImmediateRefresh()
+    }
+
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
         stopRenderThread()
         val thread = GastricGlRenderThread(
@@ -564,30 +604,46 @@ private class GastricGlRenderThread(
     private var mucosaMesh: GastricMeshBuilder.GpuMesh? = null
     private var scopeMesh: GastricMeshBuilder.GpuMesh? = null
     private var fluidMesh: GastricMeshBuilder.GpuMesh? = null
+    private var bolusMesh: GastricMeshBuilder.InstancedGpuMesh? = null
     private var emptyVao: Int = 0
     private var textures: GastricTextureLoader.GastricPbrTextures? = null
 
     // Compiled GLSL ES 3.00 Shader Programs
     private var mucosaProgram = 0
+    private var bolusProgram = 0
     private var fluidProgram = 0
     private var bloomExtractProgram = 0
     private var bloomBlurProgram = 0
     private var lensCompositeProgram = 0
 
-    // Cached Uniform Locations — Pass 1 (Mucosa & Retroflexed Scope)
+    // Cached Uniform Locations — Pass 1a (Mucosa & Retroflexed Scope)
     private var mLocViewProj = -1
     private var mLocTimeAudio = -1
     private var mLocMotility = -1
     private var mLocFluidInfo = -1
+    private var mLocPeristalsis = -1
+    private var mLocCardiaWave = -1
+    private var mLocFluidChem = -1
     private var mLocCamPos = -1
     private var mLocCamRight = -1
     private var mLocCamUp = -1
     private var mLocCamForward = -1
 
-    // Cached Uniform Locations — Pass 2 (Gravity-Locked Horizontal Mucus Lake)
+    // Cached Uniform Locations — Pass 1b (Instanced 3D Bolus / Chyme / Stream / CO2 Bubbles)
+    private var bLocViewProj = -1
+    private var bLocTimeAudio = -1
+    private var bLocFluidInfo = -1
+    private var bLocCamPos = -1
+    private var bLocCamRight = -1
+    private var bLocCamUp = -1
+    private var bLocCamForward = -1
+
+    // Cached Uniform Locations — Pass 2 (Gravity-Locked Dynamic Digestive Mucus Lake)
     private var fLocViewProj = -1
     private var fLocTimeAudio = -1
     private var fLocFluidInfo = -1
+    private var fLocFluidChem = -1
+    private var fLocFluidFlow = -1
     private var fLocCamPos = -1
     private var fLocCamRight = -1
     private var fLocCamUp = -1
@@ -595,6 +651,16 @@ private class GastricGlRenderThread(
     private var fLocViewport = -1
     private var fLocNearFar = -1
     private var fLocBubbleAct = -1
+
+    // Pre-allocated zero-GC instanced bolus staging buffers
+    private val bolusLocalCopy = FloatArray(
+        GastricMeshBuilder.MAX_BOLUS_PARTICLES * GastricMeshBuilder.BOLUS_INSTANCE_FLOATS,
+    )
+    private val bolusInstanceBuf: FloatBuffer = ByteBuffer
+        .allocateDirect(GastricMeshBuilder.MAX_BOLUS_PARTICLES * GastricMeshBuilder.BOLUS_INSTANCE_FLOATS * 4)
+        .order(ByteOrder.nativeOrder())
+        .asFloatBuffer()
+    @Volatile private var immediateRefreshRequested = true
 
     // Cached Uniform Locations — Passes 3 & 4 (Bloom & Clinical Lens Composite)
     private var beLocTexelSize = -1
@@ -634,7 +700,18 @@ private class GastricGlRenderThread(
     fun setPaused(isPaused: Boolean) {
         synchronized(lock) {
             paused = isPaused
-            if (!isPaused) lock.notifyAll()
+            if (!isPaused) {
+                immediateRefreshRequested = true
+                hasSmoothedPose = false // Snap immediately on resume / fullscreen return (zero stale drift!)
+                lock.notifyAll()
+            }
+        }
+    }
+
+    fun requestImmediateRefresh() {
+        synchronized(lock) {
+            immediateRefreshRequested = true
+            lock.notifyAll()
         }
     }
 
@@ -643,6 +720,7 @@ private class GastricGlRenderThread(
             pendingWidth = max(width, 1)
             pendingHeight = max(height, 1)
             sizeDirty = true
+            immediateRefreshRequested = true
             lock.notifyAll()
         }
     }
@@ -654,7 +732,7 @@ private class GastricGlRenderThread(
             lock.notifyAll()
         }
         try {
-            join(1200L)
+            join(1500L)
         } catch (_: InterruptedException) {
             interrupt()
         }
@@ -706,9 +784,11 @@ private class GastricGlRenderThread(
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
                 }
 
-                if (renderState.reducedMotion) {
+                val wasImmediate = immediateRefreshRequested
+                immediateRefreshRequested = false
+                if (renderState.reducedMotion && !wasImmediate) {
                     synchronized(lock) {
-                        if (running && !sizeDirty) {
+                        if (running && !sizeDirty && !immediateRefreshRequested) {
                             try {
                                 lock.wait(90L)
                             } catch (_: InterruptedException) {
@@ -805,21 +885,25 @@ private class GastricGlRenderThread(
         useHalfFloatColor = ext.contains("GL_EXT_color_buffer_half_float") || ext.contains("GL_EXT_color_buffer_float")
 
         mucosaProgram = buildProgram(GastricShaders.MUCOSA_VERT, GastricShaders.MUCOSA_FRAG, "Mucosa")
+        bolusProgram = buildProgram(GastricShaders.BOLUS_VERT, GastricShaders.BOLUS_FRAG, "Bolus")
         fluidProgram = buildProgram(GastricShaders.FLUID_VERT, GastricShaders.FLUID_FRAG, "Fluid")
         bloomExtractProgram = buildProgram(GastricShaders.POST_VERT, GastricShaders.BLOOM_EXTRACT_FRAG, "BloomExtract")
         bloomBlurProgram = buildProgram(GastricShaders.POST_VERT, GastricShaders.BLOOM_BLUR_FRAG, "BloomBlur")
         lensCompositeProgram = buildProgram(GastricShaders.POST_VERT, GastricShaders.LENS_COMPOSITE_FRAG, "LensComposite")
 
-        if (mucosaProgram == 0 || fluidProgram == 0 || bloomExtractProgram == 0 || bloomBlurProgram == 0 || lensCompositeProgram == 0) {
+        if (mucosaProgram == 0 || bolusProgram == 0 || fluidProgram == 0 || bloomExtractProgram == 0 || bloomBlurProgram == 0 || lensCompositeProgram == 0) {
             return false
         }
 
-        // Cache uniform locations & bind fixed texture sampler slots once (strictly matching Contract #8)
+        // Cache uniform locations & bind fixed texture sampler slots once (strictly matching Contract #8 & #50)
         GLES30.glUseProgram(mucosaProgram)
         mLocViewProj = GLES30.glGetUniformLocation(mucosaProgram, "uViewProj")
         mLocTimeAudio = GLES30.glGetUniformLocation(mucosaProgram, "uTimeAudio")
         mLocMotility = GLES30.glGetUniformLocation(mucosaProgram, "uMotility")
         mLocFluidInfo = GLES30.glGetUniformLocation(mucosaProgram, "uFluidInfo")
+        mLocPeristalsis = GLES30.glGetUniformLocation(mucosaProgram, "uPeristalsis")
+        mLocCardiaWave = GLES30.glGetUniformLocation(mucosaProgram, "uCardiaWave")
+        mLocFluidChem = GLES30.glGetUniformLocation(mucosaProgram, "uFluidChem")
         mLocCamPos = GLES30.glGetUniformLocation(mucosaProgram, "uCamPos")
         mLocCamRight = GLES30.glGetUniformLocation(mucosaProgram, "uCamRight")
         mLocCamUp = GLES30.glGetUniformLocation(mucosaProgram, "uCamUp")
@@ -833,10 +917,21 @@ private class GastricGlRenderThread(
         setSamplerIfPresent(mucosaProgram, "uEsophagusAlbedoTex", 8)
         setSamplerIfPresent(mucosaProgram, "uDuodenumAlbedoTex", 9)
 
+        GLES30.glUseProgram(bolusProgram)
+        bLocViewProj = GLES30.glGetUniformLocation(bolusProgram, "uViewProj")
+        bLocTimeAudio = GLES30.glGetUniformLocation(bolusProgram, "uTimeAudio")
+        bLocFluidInfo = GLES30.glGetUniformLocation(bolusProgram, "uFluidInfo")
+        bLocCamPos = GLES30.glGetUniformLocation(bolusProgram, "uCamPos")
+        bLocCamRight = GLES30.glGetUniformLocation(bolusProgram, "uCamRight")
+        bLocCamUp = GLES30.glGetUniformLocation(bolusProgram, "uCamUp")
+        bLocCamForward = GLES30.glGetUniformLocation(bolusProgram, "uCamForward")
+
         GLES30.glUseProgram(fluidProgram)
         fLocViewProj = GLES30.glGetUniformLocation(fluidProgram, "uViewProj")
         fLocTimeAudio = GLES30.glGetUniformLocation(fluidProgram, "uTimeAudio")
         fLocFluidInfo = GLES30.glGetUniformLocation(fluidProgram, "uFluidInfo")
+        fLocFluidChem = GLES30.glGetUniformLocation(fluidProgram, "uFluidChem")
+        fLocFluidFlow = GLES30.glGetUniformLocation(fluidProgram, "uFluidFlow")
         fLocCamPos = GLES30.glGetUniformLocation(fluidProgram, "uCamPos")
         fLocCamRight = GLES30.glGetUniformLocation(fluidProgram, "uCamRight")
         fLocCamUp = GLES30.glGetUniformLocation(fluidProgram, "uCamUp")
@@ -863,10 +958,11 @@ private class GastricGlRenderThread(
         setSamplerIfPresent(lensCompositeProgram, "uBloomTex", 1)
         GLES30.glUseProgram(0)
 
-        // Upload true asymmetric 3D J-stomach mucosa, retroflexed endoscope shaft & flat horizontal fluid lake
-        mucosaMesh = GastricMeshBuilder.uploadMucosaMesh(GastricMeshBuilder.buildClosedGastricCavityMesh())
-        scopeMesh = GastricMeshBuilder.uploadMucosaMesh(GastricMeshBuilder.buildEndoscopeShaftMesh())
-        fluidMesh = GastricMeshBuilder.uploadFluidMesh(GastricMeshBuilder.buildDynamicFluidMesh())
+        // Upload cached immutable CPU meshes into this EGL context (<2 ms on Inline <-> Fullscreen toggle!)
+        mucosaMesh = GastricMeshBuilder.uploadMucosaMesh(GastricMeshBuilder.getCachedMucosaMesh())
+        scopeMesh = GastricMeshBuilder.uploadMucosaMesh(GastricMeshBuilder.getCachedScopeMesh())
+        fluidMesh = GastricMeshBuilder.uploadFluidMesh(GastricMeshBuilder.getCachedFluidMesh())
+        bolusMesh = GastricMeshBuilder.uploadInstancedBolusMesh(GastricMeshBuilder.getCachedBolusMesh())
 
         val vaos = IntArray(1)
         GLES30.glGenVertexArrays(1, vaos, 0)
@@ -986,15 +1082,17 @@ private class GastricGlRenderThread(
         mucosaMesh?.release(); mucosaMesh = null
         scopeMesh?.release(); scopeMesh = null
         fluidMesh?.release(); fluidMesh = null
+        bolusMesh?.release(); bolusMesh = null
         if (emptyVao != 0) {
             GLES30.glDeleteVertexArrays(1, intArrayOf(emptyVao), 0)
             emptyVao = 0
         }
         textures?.release(); textures = null
-        listOf(mucosaProgram, fluidProgram, bloomExtractProgram, bloomBlurProgram, lensCompositeProgram)
+        listOf(mucosaProgram, bolusProgram, fluidProgram, bloomExtractProgram, bloomBlurProgram, lensCompositeProgram)
             .filter { it != 0 }
             .forEach { GLES30.glDeleteProgram(it) }
-        mucosaProgram = 0; fluidProgram = 0; bloomExtractProgram = 0; bloomBlurProgram = 0; lensCompositeProgram = 0
+        mucosaProgram = 0; bolusProgram = 0; fluidProgram = 0
+        bloomExtractProgram = 0; bloomBlurProgram = 0; lensCompositeProgram = 0
     }
 
     // =========================================================================
@@ -1009,13 +1107,33 @@ private class GastricGlRenderThread(
         val timeSec = renderState.timeSec
         val audioEnv = renderState.audioEnvelope.coerceIn(0f, 1f)
         val rugaeAmp = renderState.rugaeAmplitude.coerceIn(0f, 1f)
+        val rugaeContraction = renderState.rugaeContraction.coerceIn(0f, 1f)
         val periPhase = renderState.peristalsisPhase
+        val periWaveS = renderState.peristalsisWaveS.coerceIn(0.15f, 0.90f)
+        val periWaveStr = renderState.peristalsisWaveStrength.coerceIn(0f, 1f)
+        val cardiaAperture = renderState.cardiaAperture.coerceIn(0.05f, 1f)
+        val esoWaveU = renderState.esophagusWaveU.coerceIn(0f, 1f)
+        val esoWaveStr = renderState.esophagusWaveStrength.coerceIn(0f, 1f)
+        val cavityDistension = renderState.cavityDistension.coerceIn(0f, 0.28f)
+        val audioBeatPulse = renderState.audioBeatPulse.coerceIn(0f, 1f)
         val pylorusAperture = renderState.pylorusAperture.coerceIn(0f, 1f)
         val clench = renderState.clench.coerceIn(0f, 1f)
         val waveFreq = renderState.waveFreq
         val reverbWet = renderState.reverbWet.coerceIn(0f, 1f)
         val fluidLevel = renderState.fluidLevel.coerceIn(0f, 1f)
-        val fluidLevelY = GastricMeshBuilder.computeFluidLevelY(fluidLevel)
+        val rawFluidY = renderState.fluidLevelY
+        val fluidLevelY = if (rawFluidY.isFinite()) {
+            rawFluidY.coerceIn(GastricMeshBuilder.MIN_FLUID_LEVEL_Y, GastricMeshBuilder.MAX_FLUID_LEVEL_Y)
+        } else {
+            GastricMeshBuilder.computeFluidLevelY(fluidLevel)
+        }
+        val fluidTintR = renderState.fluidColorTintR.coerceIn(0f, 1f)
+        val fluidTintG = renderState.fluidColorTintG.coerceIn(0f, 1f)
+        val fluidTintB = renderState.fluidColorTintB.coerceIn(0f, 1f)
+        val fluidTurbidity = renderState.fluidTurbidity.coerceIn(0f, 1f)
+        val fluidCarbonation = renderState.fluidCarbonation.coerceIn(0f, 1f)
+        val fluidEmptyingFlow = renderState.fluidEmptyingFlow.coerceIn(0f, 1f)
+        val sloshTilt = renderState.sloshTilt.coerceIn(-0.16f, 0.16f)
         val stationPos = renderState.stationPos.coerceIn(0f, 5f)
         val bodyZone = renderState.bodyZone.coerceIn(0f, 1f)
         val shakeX = renderState.camShakeX
@@ -1100,6 +1218,9 @@ private class GastricGlRenderThread(
         GLES30.glUniform4f(mLocTimeAudio, timeSec, audioEnv, rugaeAmp, periPhase)
         GLES30.glUniform4f(mLocMotility, pylorusAperture, clench, waveFreq, reverbWet)
         GLES30.glUniform4f(mLocFluidInfo, fluidLevelY, fluidLevel, stationPos, bodyZone)
+        if (mLocPeristalsis >= 0) GLES30.glUniform4f(mLocPeristalsis, periWaveS, periWaveStr, cavityDistension, rugaeContraction)
+        if (mLocCardiaWave >= 0) GLES30.glUniform4f(mLocCardiaWave, cardiaAperture, esoWaveU, esoWaveStr, audioBeatPulse)
+        if (mLocFluidChem >= 0) GLES30.glUniform4f(mLocFluidChem, fluidTintR, fluidTintG, fluidTintB, fluidTurbidity)
         GLES30.glUniform3f(mLocCamPos, camEye.x, camEye.y, camEye.z)
         GLES30.glUniform3f(mLocCamRight, camRight.x, camRight.y, camRight.z)
         GLES30.glUniform3f(mLocCamUp, camUp.x, camUp.y, camUp.z)
@@ -1109,6 +1230,51 @@ private class GastricGlRenderThread(
         // Draw dark flexible retroflexed endoscope insertion shaft emerging from Cardia during Fundus J-turn
         if (targetPose.scopeVisible) {
             scopeMesh?.draw()
+        }
+
+        // ---------------------------------------------------------------------
+        // PASS 1b: Instanced 3D Bolus / Chyme / Liquid Stream / CO2 Bubbles -> sceneFbo
+        //          Depth test+write ON so streams in air occlude fluid, submerged food/chyme refracts
+        //          beneath Pass 2 fluid, and boluses depth-clip cleanly through Cardia & Pylorus!
+        // ---------------------------------------------------------------------
+        val bMesh = bolusMesh
+        if (bMesh != null && bolusProgram != 0) {
+            var bolusCount = 0
+            synchronized(renderState.bolusLock) {
+                bolusCount = renderState.activeBolusCount.coerceIn(0, GastricMeshBuilder.MAX_BOLUS_PARTICLES)
+                if (bolusCount > 0) {
+                    System.arraycopy(
+                        renderState.bolusRenderData,
+                        0,
+                        bolusLocalCopy,
+                        0,
+                        bolusCount * GastricMeshBuilder.BOLUS_INSTANCE_FLOATS,
+                    )
+                }
+            }
+            if (bolusCount > 0) {
+                bolusInstanceBuf.position(0)
+                bolusInstanceBuf.put(bolusLocalCopy, 0, bolusCount * GastricMeshBuilder.BOLUS_INSTANCE_FLOATS)
+                bolusInstanceBuf.position(0)
+
+                GLES30.glEnable(GLES30.GL_DEPTH_TEST)
+                GLES30.glDepthMask(true)
+                GLES30.glEnable(GLES30.GL_BLEND)
+                GLES30.glBlendFunc(GLES30.GL_SRC_ALPHA, GLES30.GL_ONE_MINUS_SRC_ALPHA)
+                GLES30.glEnable(GLES30.GL_CULL_FACE)
+                GLES30.glCullFace(GLES30.GL_BACK)
+                GLES30.glFrontFace(GLES30.GL_CCW)
+
+                GLES30.glUseProgram(bolusProgram)
+                if (bLocViewProj >= 0) GLES30.glUniformMatrix4fv(bLocViewProj, 1, false, viewProjMatrix, 0)
+                if (bLocTimeAudio >= 0) GLES30.glUniform4f(bLocTimeAudio, timeSec, audioEnv, rugaeAmp, periPhase)
+                if (bLocFluidInfo >= 0) GLES30.glUniform4f(bLocFluidInfo, fluidLevelY, fluidLevel, stationPos, bodyZone)
+                if (bLocCamPos >= 0) GLES30.glUniform3f(bLocCamPos, camEye.x, camEye.y, camEye.z)
+                if (bLocCamRight >= 0) GLES30.glUniform3f(bLocCamRight, camRight.x, camRight.y, camRight.z)
+                if (bLocCamUp >= 0) GLES30.glUniform3f(bLocCamUp, camUp.x, camUp.y, camUp.z)
+                if (bLocCamForward >= 0) GLES30.glUniform3f(bLocCamForward, camFwd.x, camFwd.y, camFwd.z)
+                bMesh.drawInstanced(bolusInstanceBuf, bolusCount)
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -1137,6 +1303,8 @@ private class GastricGlRenderThread(
         GLES30.glUniformMatrix4fv(fLocViewProj, 1, false, viewProjMatrix, 0)
         GLES30.glUniform4f(fLocTimeAudio, timeSec, audioEnv, rugaeAmp, periPhase)
         GLES30.glUniform4f(fLocFluidInfo, fluidLevelY, fluidLevel, stationPos, bodyZone)
+        if (fLocFluidChem >= 0) GLES30.glUniform4f(fLocFluidChem, fluidTintR, fluidTintG, fluidTintB, fluidTurbidity)
+        if (fLocFluidFlow >= 0) GLES30.glUniform4f(fLocFluidFlow, fluidCarbonation, fluidEmptyingFlow, sloshTilt, audioBeatPulse)
         GLES30.glUniform3f(fLocCamPos, camEye.x, camEye.y, camEye.z)
         GLES30.glUniform3f(fLocCamRight, camRight.x, camRight.y, camRight.z)
         GLES30.glUniform3f(fLocCamUp, camUp.x, camUp.y, camUp.z)

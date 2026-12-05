@@ -5,7 +5,11 @@ import com.dissolvecrux.app.ui.components.EndoscopyScopeMode
 import com.dissolvecrux.app.ui.components.GastricClinicalPhysiology
 import com.dissolvecrux.app.ui.components.GastricMotilityState
 import com.dissolvecrux.app.ui.components.LivingGastricPhysicsEngine
+import com.dissolvecrux.app.ui.gastric3d.GastricBolusKind
 import com.dissolvecrux.app.ui.gastric3d.GastricCameraRig
+import com.dissolvecrux.app.ui.gastric3d.GastricDigestionEngine
+import com.dissolvecrux.app.ui.gastric3d.GastricDigestionPhase
+import com.dissolvecrux.app.ui.gastric3d.GastricIngestAction
 import com.dissolvecrux.app.ui.gastric3d.GastricMeshBuilder
 import com.dissolvecrux.app.ui.gastric3d.GastricRenderState
 import com.dissolvecrux.app.ui.gastric3d.GastricShaders
@@ -149,11 +153,18 @@ class GastricEndoscopy3DTest {
             midBodyRadii.rGreater > midBodyRadii.rLesser * 1.35f,
         )
 
-        // Prominent rugae on Greater Curvature Body vs flat Magenstrasse on Lesser Curvature
+        // Full-coverage prominent rugae (~75-80% Body circumference: Greater, Anterior, Posterior & Fundus dome)
+        // vs markedly flatter Lesser Curvature Magenstrasse
         val greaterRugae = GastricMeshBuilder.evaluateRugae(0.36f, 0.0f)
+        val anteriorRugae = GastricMeshBuilder.evaluateRugae(0.36f, (PI * 0.5).toFloat())
+        val posteriorRugae = GastricMeshBuilder.evaluateRugae(0.36f, (PI * 1.5).toFloat())
+        val fundusDomeRugae = GastricMeshBuilder.evaluateRugae(0.14f, (PI * 0.5).toFloat())
         val lesserRugae = GastricMeshBuilder.evaluateRugae(0.36f, PI.toFloat())
-        assertTrue("Greater Curvature Body must carry prominent rugae (${greaterRugae.weight})", greaterRugae.weight > 0.75f)
-        assertTrue("Lesser Curvature Magenstrasse must be markedly flatter (${lesserRugae.weight})", lesserRugae.weight < 0.12f)
+        assertTrue("Greater Curvature Body must carry bold rugae (${greaterRugae.weight})", greaterRugae.weight > 0.75f)
+        assertTrue("Anterior Body wall must carry full-coverage rugae (${anteriorRugae.weight})", anteriorRugae.weight > 0.50f)
+        assertTrue("Posterior Body wall must carry full-coverage rugae (${posteriorRugae.weight})", posteriorRugae.weight > 0.50f)
+        assertTrue("Fundus dome must carry full-coverage rugae (${fundusDomeRugae.weight})", fundusDomeRugae.weight > 0.45f)
+        assertTrue("Lesser Curvature Magenstrasse must remain markedly flatter (${lesserRugae.weight})", lesserRugae.weight < 0.25f)
 
         // Rugae smoothly taper and vanish completely before Angular Incisura & Smooth Antrum
         for (s in listOf(0.645f, 0.70f, 0.76f, 0.82f, 0.855f, 0.92f)) {
@@ -163,6 +174,39 @@ class GastricEndoscopy3DTest {
                 assertEquals("Smooth zone s=$s must have zero rugaeWeight", 0f, r.weight, 1e-5f)
                 assertEquals("Smooth zone s=$s must have zero rugae radialDisp", 0f, r.radialDisp, 1e-5f)
             }
+        }
+
+        // Deep folded Duodenum carries baked circular Kerckring folds in rugaeCrest (while rugaeWeight == 0)
+        val mesh = GastricMeshBuilder.buildClosedGastricCavityMesh()
+        var duodMinCrest = 1f
+        var duodMaxCrest = 0f
+        for (v in 0 until mesh.vertexCount) {
+            val b = v * mesh.floatsPerVertex
+            val axS = mesh.vertices[b + 14]
+            val duodW = mesh.vertices[b + 20]
+            if (duodW > 0.90f && axS in 0.89f..0.97f) {
+                assertEquals("Duodenal vertex must have gastric rugaeWeight == 0", 0f, mesh.vertices[b + 15], 1e-5f)
+                val crest = mesh.vertices[b + 16]
+                duodMinCrest = min(duodMinCrest, crest)
+                duodMaxCrest = max(duodMaxCrest, crest)
+            }
+        }
+        assertTrue(
+            "Duodenum must exhibit 3D circular Kerckring fold relief (crest range ${duodMinCrest}..${duodMaxCrest})",
+            duodMaxCrest - duodMinCrest > 0.35f,
+        )
+
+        // Instanced 3D Bolus/Chyme blob mesh invariants
+        val bolusBlob = GastricMeshBuilder.buildBolusBlobMesh()
+        assertEquals(6, bolusBlob.floatsPerVertex)
+        assertTrue(bolusBlob.vertexCount >= 100)
+        assertEquals(0, bolusBlob.indexCount % 3)
+        for (v in 0 until bolusBlob.vertexCount) {
+            val b = v * 6
+            val nx = bolusBlob.vertices[b + 3]
+            val ny = bolusBlob.vertices[b + 4]
+            val nz = bolusBlob.vertices[b + 5]
+            assertEquals(1f, sqrt(nx * nx + ny * ny + nz * nz), 1e-3f)
         }
 
         // Distinct sharp Angular Incisura arch lip peaking at ANGULAR_INCISURA_S
@@ -181,6 +225,79 @@ class GastricEndoscopy3DTest {
             "Duodenal Bulb (${duodRadii.rGreater}) must expand behind Pyloric Ring (${pylRadii.rGreater})",
             duodRadii.rGreater > pylRadii.rGreater * 1.30f,
         )
+    }
+
+    @Test
+    fun phase3SculpturalAnatomy_hasInterlacedGroovesSmoothWallBillowsAndAsymmetricCrescenticDuodenum() {
+        // 1. Interlaced cerebriform Fundus & Body grooves vary across BOTH theta AND axialS (not parallel straight ribs!)
+        var fundusMin = 1f
+        var fundusMax = 0f
+        for (k in 0 until 24) {
+            val theta = (2.0 * PI * k / 24.0).toFloat()
+            val c = GastricMeshBuilder.evaluateRugae(0.14f, theta).crest
+            fundusMin = min(fundusMin, c)
+            fundusMax = max(fundusMax, c)
+        }
+        assertTrue("Fundus dome must exhibit strong cerebriform groove contrast (${fundusMin}..${fundusMax})",
+            fundusMax - fundusMin > 0.50f)
+
+        var bodyAxialMin = 1f
+        var bodyAxialMax = 0f
+        for (step in 0..28) {
+            val s = 0.24f + step * 0.01f
+            val c = GastricMeshBuilder.evaluateRugae(s, 0.25f).crest
+            bodyAxialMin = min(bodyAxialMin, c)
+            bodyAxialMax = max(bodyAxialMax, c)
+        }
+        assertTrue("Body interlacing grooves must vary strongly along axialS at fixed theta (${bodyAxialMin}..${bodyAxialMax})",
+            bodyAxialMax - bodyAxialMin > 0.30f)
+
+        // 2. Smooth-wall asymmetric muscular billows break Angle/Antrum/Lesser flatness without bumpy noise
+        var antMinBillow = Float.POSITIVE_INFINITY
+        var antMaxBillow = Float.NEGATIVE_INFINITY
+        var antMinCrestOff = Float.POSITIVE_INFINITY
+        var antMaxCrestOff = Float.NEGATIVE_INFINITY
+        for (s in listOf(0.62f, 0.68f, 0.74f, 0.78f)) {
+            for (k in 0 until 16) {
+                val theta = (2.0 * PI * k / 16.0).toFloat()
+                val (crestOff, inwardFrac) = GastricMeshBuilder.evaluateSmoothWallBillow(s, theta)
+                assertTrue("Smooth-wall billow must stay gentle C2 (|inwardFrac| <= 0.06): $inwardFrac", abs(inwardFrac) <= 0.06f)
+                antMinBillow = min(antMinBillow, inwardFrac)
+                antMaxBillow = max(antMaxBillow, inwardFrac)
+                antMinCrestOff = min(antMinCrestOff, crestOff)
+                antMaxCrestOff = max(antMaxCrestOff, crestOff)
+            }
+        }
+        assertTrue("Antrum/Angle smooth-wall billows must break cone flatness (${antMinBillow}..${antMaxBillow})",
+            antMaxBillow - antMinBillow > 0.04f)
+        assertTrue("Antrum/Angle smooth-wall crest modulation must be non-zero (${antMinCrestOff}..${antMaxCrestOff})",
+            antMaxCrestOff - antMinCrestOff > 0.10f)
+        // Smooth billows taper cleanly to 0 at Pyloric Ring & Duodenum
+        assertEquals(0f, GastricMeshBuilder.evaluateSmoothWallBillow(GastricMeshBuilder.PYLORUS_AXIAL_S, 0.5f).second, 1e-5f)
+        assertEquals(0f, GastricMeshBuilder.evaluateSmoothWallBillow(0.92f, 0.5f).second, 1e-5f)
+
+        // 3. Asymmetric tilted overlapping crescentic Duodenal folds (NOT symmetric bullseye rings!)
+        var maxRingAsymSpan = 0f
+        var duodGlobalMin = 1f
+        var duodGlobalMax = 0f
+        for (s in listOf(0.895f, 0.915f, 0.935f, 0.955f)) {
+            var ringMin = 1f
+            var ringMax = 0f
+            for (k in 0 until 24) {
+                val theta = (2.0 * PI * k / 24.0).toFloat()
+                val (crest, _) = GastricMeshBuilder.evaluateKerckringFold(s, theta)
+                ringMin = min(ringMin, crest)
+                ringMax = max(ringMax, crest)
+                duodGlobalMin = min(duodGlobalMin, crest)
+                duodGlobalMax = max(duodGlobalMax, crest)
+            }
+            maxRingAsymSpan = max(maxRingAsymSpan, ringMax - ringMin)
+        }
+        assertTrue("Duodenal crescentic folds must be asymmetric around theta on individual rings (maxRingSpan=$maxRingAsymSpan)",
+            maxRingAsymSpan > 0.25f)
+        assertTrue("Duodenal crescentic folds must have rich overall crest relief (${duodGlobalMin}..${duodGlobalMax})",
+            duodGlobalMax - duodGlobalMin > 0.45f)
+        assertEquals(0f, GastricMeshBuilder.evaluateKerckringFold(0.75f, 0f).second, 1e-5f)
     }
 
     @Test
@@ -321,11 +438,20 @@ class GastricEndoscopy3DTest {
         val midStep = abs(mesh.vertices[(midCol + 1) * 4] - mesh.vertices[midCol * 4])
         assertTrue("Expected meniscus edge step ($edgeStep) < center step ($midStep)", edgeStep < midStep)
 
-        // Gravity-locked world Y level pools in Fundus/Body floor while staying far below Cardia/Angle/Antrum/Pylorus
+        // Gravity-locked world Y level rises smoothly from low (-1.08) -> fasting (-0.98) -> full (-0.64)
+        // while staying strictly below Cardia/Angle/Antrum/Pylorus and below all camera eyes!
         val restingFluidY = GastricMeshBuilder.computeFluidLevelY(0.35f)
+        val fullFluidY = GastricMeshBuilder.computeFluidLevelY(0.95f)
         assertEquals(GastricMeshBuilder.BASE_FLUID_LEVEL_Y, restingFluidY, 1e-5f)
-        assertTrue(GastricMeshBuilder.computeFluidLevelY(0.0f) in -1.06f..-0.84f)
-        assertTrue(GastricMeshBuilder.computeFluidLevelY(1.0f) in -1.06f..-0.84f)
+        assertTrue("Low fluidLevelY expected in -1.10..-1.02", GastricMeshBuilder.computeFluidLevelY(0.0f) in -1.10f..-1.02f)
+        assertTrue("Full postprandial fluidLevelY ($fullFluidY) should rise to -0.70..-0.62", fullFluidY in -0.70f..-0.62f)
+        assertTrue("Fluid height must rise monotonically with fluidLevel", fullFluidY > restingFluidY + 0.25f)
+
+        // Every station & Body wall camera stays dry even at full postprandial fluid level
+        for (w in 0..4) {
+            val pose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, w)
+            assertTrue("Body wall $w camera eye (${pose.eye.y}) must stay above full fluid ($fullFluidY)", pose.eye.y > fullFluidY + 0.08f)
+        }
 
         val fundusFloor = GastricMeshBuilder.evaluateSurfacePoint(0.14f, 0.0f)
         val bodyFloor = GastricMeshBuilder.evaluateSurfacePoint(0.36f, 0.0f)
@@ -543,12 +669,138 @@ class GastricEndoscopy3DTest {
         assertTrue("English strings must include Left Lateral, J-Turn, Slow Wave, mmHg, mL",
             enXml.contains("Left Lateral") && enXml.contains("J-Turn") && enXml.contains("Slow Wave") && enXml.contains("mmHg") && enXml.contains("mL"))
 
-        // Every endo_* key matches 1:1 between Chinese and English resources
+        // Every endo_* key matches 1:1 between Chinese and English resources (Phase 2: 90 keys incl. fullscreen & feeding)
         val keyRegex = Regex("""name="(endo_[^"]+)"""")
         val zhKeys = keyRegex.findAll(zhXml).map { it.groupValues[1] }.toSet()
         val enKeys = keyRegex.findAll(enXml).map { it.groupValues[1] }.toSet()
-        assertTrue("Expected >= 35 endo_* keys, found ${zhKeys.size}", zhKeys.size >= 35)
+        assertTrue("Expected >= 85 endo_* keys, found ${zhKeys.size}", zhKeys.size >= 85)
         assertEquals("Mismatch between Chinese and English endo_* string keys", zhKeys, enKeys)
+        assertTrue("Chinese strings must include fullscreen & digestion actions",
+            zhXml.contains("喝水") && zhXml.contains("喝可乐") && zhXml.contains("吃米饭") && zhXml.contains("吃食物") && zhXml.contains("全屏"))
+        assertTrue("English strings must include fullscreen & digestion actions",
+            enXml.contains("Water") && enXml.contains("Cola") && enXml.contains("Rice") && enXml.contains("Meal") && enXml.contains("Full"))
+    }
+
+    // =========================================================================
+    // 5B. COUPLED GASTRIC DIGESTION ENGINE (BOLUS -> CHYME -> DUODENUM) TESTS
+    // =========================================================================
+
+    @Test
+    fun gastricDigestionEngine_executesFullCoupledIngestionDigestionAndEmptyingPipeline() {
+        val engine = GastricDigestionEngine()
+        val packBuf = FloatArray(GastricDigestionEngine.BOLUS_BUFFER_FLOATS)
+        val activeAudio = AudioBandEnergies(
+            lowBass = 0.72f,
+            midPeristalsis = 0.65f,
+            highBubble = 0.45f,
+            overallEnergy = 0.68f,
+            spectralCentroid = 0.50f,
+            stereoTilt = 0.1f,
+        )
+
+        // 1. Healthy fasting baseline (~25 mL clear mucus, pH ~1.8, 0 particles)
+        engine.triggerAction(GastricIngestAction.RESET_FASTING)
+        val fasting = engine.step(0.05f, AudioBandEnergies.Silent, isAudioPlaying = false)
+        assertEquals(GastricDigestionPhase.FASTING_REST, fasting.phase)
+        assertTrue("Fasting fluid expected ~25 mL (${fasting.fluidVolumeMl})", fasting.fluidVolumeMl in 22f..28f)
+        assertTrue("Fasting pH expected ~1.8 (${fasting.luminalPh})", fasting.luminalPh in 1.65f..1.95f)
+        assertEquals(0, fasting.activeParticleCount)
+
+        // 2. DRINK_WATER: raises fluid volume & fluidLevelY, dilutes/buffers pH, spawns Esophagus->Cardia stream, empties rapidly
+        engine.triggerAction(GastricIngestAction.DRINK_WATER)
+        var sawEsophagusWater = false
+        var peakCardiaWater = 0f
+        var waterPeakFluid = 0f
+        for (i in 0 until 150) {
+            // Alternating audio cadence allows physiological pyloric relaxation & transpyloric liquid emptying
+            val bands = if ((i / 25) % 2 == 0) activeAudio else AudioBandEnergies.Silent
+            val snap = engine.step(0.10f, bands, isAudioPlaying = (i / 25) % 2 == 0, stationIndex = 0)
+            waterPeakFluid = max(waterPeakFluid, snap.fluidVolumeMl)
+            peakCardiaWater = max(peakCardiaWater, snap.cardiaAperture)
+            if (engine.activeParticles().any { it.kind == GastricBolusKind.WATER_STREAM && it.s < 0.05f }) {
+                sawEsophagusWater = true
+            }
+        }
+        val afterWater = engine.snapshot(2)
+        assertTrue("DRINK_WATER must spawn water stream through Esophagus/Cardia", sawEsophagusWater)
+        assertTrue("Swallowing water must dilate Cardia LES aperture ($peakCardiaWater)", peakCardiaWater > 0.45f)
+        assertTrue("DRINK_WATER must raise fluid volume above fasting ($waterPeakFluid)", waterPeakFluid > 90f)
+        assertTrue("DRINK_WATER must empty liquid into duodenum (${afterWater.emptiedVolumeMl})", afterWater.emptiedVolumeMl > 1f)
+        assertTrue("Fluid volume must drop as water empties (${afterWater.fluidVolumeMl} < $waterPeakFluid)", afterWater.fluidVolumeMl < waterPeakFluid)
+
+        // 3. DRINK_COLA: raises CO2 carbonation, fundic gas distension, spawns CO2 bubbles & dark amber tint
+        engine.triggerAction(GastricIngestAction.RESET_FASTING)
+        engine.triggerAction(GastricIngestAction.DRINK_COLA)
+        var peakCarbonation = 0f
+        var peakGas = 0f
+        var peakDistension = 0f
+        var sawCo2Bubble = false
+        for (i in 0 until 60) {
+            val snap = engine.step(0.08f, activeAudio, isAudioPlaying = true, stationIndex = 1)
+            peakCarbonation = max(peakCarbonation, snap.fluidCarbonation)
+            peakGas = max(peakGas, snap.intragastricGasMl)
+            peakDistension = max(peakDistension, snap.cavityDistension)
+            if (engine.activeParticles().any { it.kind == GastricBolusKind.CO2_BUBBLE || it.kind == GastricBolusKind.COLA_FIZZ }) {
+                sawCo2Bubble = true
+            }
+        }
+        val afterCola = engine.snapshot(1)
+        assertTrue("DRINK_COLA must spike carbonation ($peakCarbonation)", peakCarbonation > 0.55f)
+        assertTrue("DRINK_COLA must trigger CO2 fundic gas distension (gas=$peakGas, dist=$peakDistension)", peakGas > 65f && peakDistension > 0.03f)
+        assertTrue("DRINK_COLA must spawn fizzy/CO2 particles", sawCo2Bubble)
+        assertTrue("Cola fluid tint must shift warm amber (R=${afterCola.fluidColorTintR} > B=${afterCola.fluidColorTintB})",
+            afterCola.fluidColorTintR > afterCola.fluidColorTintB + 0.08f)
+
+        // 4. EAT_RICE + EAT_MEAL + SECRETE_ACID + TRIGGER_EMPTYING: full Esophagus -> Pool -> Chyme -> Pylorus -> Duodenum!
+        engine.triggerAction(GastricIngestAction.RESET_FASTING)
+        engine.triggerAction(GastricIngestAction.EAT_RICE)
+        engine.triggerAction(GastricIngestAction.EAT_MEAL)
+        var sawSolidEntry = false
+        var peakSecrete = 0f
+        var sawChymeDissolve = false
+        var sawDuodenalCrossing = false
+        var minWaveS = 1f
+        var maxWaveS = 0f
+        var peakAudioSync = 0
+        for (step in 0 until 320) {
+            if (step == 35) engine.triggerAction(GastricIngestAction.SECRETE_ACID)
+            if (step == 140 || step == 210) engine.triggerAction(GastricIngestAction.TRIGGER_EMPTYING)
+            val snap = engine.step(0.10f, activeAudio, isAudioPlaying = true, stationIndex = 5)
+            peakSecrete = max(peakSecrete, snap.acidSecretionMlPerMin)
+            minWaveS = min(minWaveS, snap.peristalsisWaveS)
+            maxWaveS = max(maxWaveS, snap.peristalsisWaveS)
+            peakAudioSync = max(peakAudioSync, snap.audioSyncPercent)
+
+            val parts = engine.activeParticles()
+            val packedCount = engine.packBolusRenderData(packBuf)
+            assertEquals("packBolusRenderData count must match activeParticleCount", snap.activeParticleCount, packedCount)
+            for (pIdx in 0 until packedCount) {
+                val base = pIdx * GastricDigestionEngine.BOLUS_INSTANCE_FLOATS
+                for (f in 0 until GastricDigestionEngine.BOLUS_INSTANCE_FLOATS) {
+                    assertTrue("Non-finite bolus pack float", packBuf[base + f].isFinite())
+                }
+                assertTrue("Bolus radius must be > 0", packBuf[base + 3] > 0f)
+                assertTrue("Bolus kindId must be in 0..6", packBuf[base + 8] in 0f..6f)
+            }
+
+            if (parts.any { (it.kind == GastricBolusKind.RICE_BOLUS || it.kind == GastricBolusKind.MEAL_BOLUS) && it.s < 0.25f }) {
+                sawSolidEntry = true
+            }
+            if (parts.any { it.kind == GastricBolusKind.CHYME_GLOB || it.dissolve >= 0.65f }) {
+                sawChymeDissolve = true
+            }
+            if (parts.any { it.s >= GastricMeshBuilder.PYLORUS_AXIAL_S }) {
+                sawDuodenalCrossing = true
+            }
+        }
+        val finalSnap = engine.snapshot(5)
+        assertTrue("EAT_RICE/EAT_MEAL must spawn solid boluses entering via Esophagus/Cardia", sawSolidEntry)
+        assertTrue("Meal + SECRETE_ACID must elevate HCl secretion rate ($peakSecrete mL/min)", peakSecrete > 2.5f)
+        assertTrue("Boluses must break down into dissolving chyme under acid + grinding", sawChymeDissolve)
+        assertTrue("Dissolved chyme/fluid must cross Pylorus into Duodenum (crossed=$sawDuodenalCrossing, emptied=${finalSnap.emptiedVolumeMl})",
+            sawDuodenalCrossing || finalSnap.emptiedVolumeMl > 15f)
+        assertTrue("Peristaltic ring must sweep across gastric body into antrum ($minWaveS..$maxWaveS)", maxWaveS - minWaveS > 0.45f)
+        assertTrue("Audio playback must drive real audioSyncPercent ($peakAudioSync%)", peakAudioSync >= 25)
     }
 
     // =========================================================================
@@ -700,33 +952,55 @@ class GastricEndoscopy3DTest {
             return ChannelStats(sr / denom, sg / denom, sb / denom, aMin, aMax)
         }
 
-        // 1. Healthy warm salmon-pink Body/Fundus mucosa (NOT dark scarlet raw meat!)
+        fun hsvSaturation(r: Double, g: Double, b: Double): Double {
+            val maxC = max(r, max(g, b))
+            val minC = min(r, min(g, b))
+            return if (maxC <= 1e-6) 0.0 else (maxC - minC) / maxC
+        }
+
+        // 1. Phase 3 Natural Desaturated Rosy-Flesh Body/Fundus mucosa (HSV S <= 0.44, ZERO oversaturated bloody red!)
         val body = sampleStats(GastricTextureLoader.ASSET_ALBEDO)
-        assertTrue("Body albedo must be healthy bright salmon-pink (R=${body.r}, G=${body.g}, B=${body.b})",
-            body.r in 205.0..252.0 && body.g in 130.0..185.0 && body.b in 110.0..165.0)
+        val bodySat = hsvSaturation(body.r, body.g, body.b)
+        assertTrue("Body albedo must be natural desaturated rosy-flesh (R=${body.r}, G=${body.g}, B=${body.b}, S=$bodySat)",
+            body.r in 155.0..215.0 && body.g in 115.0..165.0 && body.b in 110.0..160.0 &&
+                body.r > body.g + 25.0 && bodySat in 0.16..0.42)
 
-        // 2. Ultra-smooth pale peach Antrum mucosa (paler than Body)
+        // 2. Silky rosy-peach Antrum mucosa (RGBA, HSV S <= 0.44, ZERO Voronoi scales!) + smooth muscle swell in Alpha
+        val antrumPng = decodedMap.getValue(GastricTextureLoader.ASSET_ANTRUM_ALBEDO)
+        assertEquals("antrum_albedo.png must be RGBA (colorType=6) carrying smooth muscle swell height in Alpha", 6, antrumPng.colorType)
         val antrum = sampleStats(GastricTextureLoader.ASSET_ANTRUM_ALBEDO)
-        assertTrue("Antrum albedo must be pale peach-pink (R=${antrum.r}, G=${antrum.g}, B=${antrum.b})",
-            antrum.r in 215.0..254.0 && antrum.g > body.g + 10.0 && antrum.b > body.b + 8.0)
+        val antrumSat = hsvSaturation(antrum.r, antrum.g, antrum.b)
+        assertTrue("Antrum albedo must be silky desaturated rosy-peach (R=${antrum.r}, G=${antrum.g}, B=${antrum.b}, S=$antrumSat)",
+            antrum.r in 175.0..225.0 && antrum.g in 125.0..175.0 && antrum.b in 115.0..165.0 && antrumSat in 0.16..0.44)
+        assertTrue("Antrum alpha must carry smooth undulating muscular swell height (${antrum.aMin}..${antrum.aMax})",
+            antrum.aMax - antrum.aMin > 140)
 
-        // 3. Pale pearl-pink squamous Esophagus mucosa (distinctly paler than Body for crisp Z-line)
+        // 3. Silky translucent blush-rose Esophagus mucosa (RGBA, HSV S <= 0.34) + soft fleshy pleat undulation in Alpha
+        val esophPng = decodedMap.getValue(GastricTextureLoader.ASSET_ESOPHAGUS_ALBEDO)
+        assertEquals("esophagus_albedo.png must be RGBA (colorType=6) carrying fleshy pleat height in Alpha", 6, esophPng.colorType)
         val esoph = sampleStats(GastricTextureLoader.ASSET_ESOPHAGUS_ALBEDO)
-        assertTrue("Esophagus squamous albedo must be distinctly paler pearl-pink (R=${esoph.r}, G=${esoph.g}, B=${esoph.b})",
-            esoph.r > 220.0 && esoph.g > body.g + 35.0 && esoph.b > body.b + 45.0)
+        val esophSat = hsvSaturation(esoph.r, esoph.g, esoph.b)
+        assertTrue("Esophagus squamous albedo must be pale silky blush-rose (R=${esoph.r}, G=${esoph.g}, B=${esoph.b}, S=$esophSat)",
+            esoph.r in 185.0..235.0 && esoph.g > body.g + 15.0 && esoph.b > body.b + 15.0 && esophSat in 0.10..0.34)
+        assertTrue("Esophagus alpha must carry soft fleshy pleat height (${esoph.aMin}..${esoph.aMax})",
+            esoph.aMax - esoph.aMin > 140)
 
-        // 4. Paler warm cream-pink velvety Duodenal Bulb + meaningful villi height in Alpha
+        // 4. Pale silky rosy-blush Small Intestine / Duodenum (RGBA, HSV S <= 0.36, ZERO dark charred brown!)
+        val duodPng = decodedMap.getValue(GastricTextureLoader.ASSET_DUODENUM_ALBEDO)
+        assertEquals("duodenum_albedo.png must be RGBA (colorType=6)", 6, duodPng.colorType)
         val duod = sampleStats(GastricTextureLoader.ASSET_DUODENUM_ALBEDO)
-        assertTrue("Duodenal albedo must be paler warm cream-pink (R=${duod.r}, G=${duod.g}, B=${duod.b})",
-            duod.r in 210.0..252.0 && duod.g > body.g + 25.0 && duod.b > body.b + 20.0)
-        assertTrue("Duodenal alpha channel must carry villi height variation (${duod.aMin}..${duod.aMax})",
-            duod.aMax - duod.aMin > 100)
+        val duodSat = hsvSaturation(duod.r, duod.g, duod.b)
+        assertTrue("Duodenal albedo must be pale silky rosy-blush, NOT dark brown/ochre (R=${duod.r}, G=${duod.g}, B=${duod.b}, S=$duodSat)",
+            duod.r in 175.0..228.0 && duod.g in 135.0..185.0 && duod.b in 130.0..185.0 &&
+                abs(duod.g - duod.b) < 18.0 && duodSat in 0.12..0.36)
+        assertTrue("Duodenal alpha channel must carry soft crescentic cushion height (${duod.aMin}..${duod.aMax})",
+            duod.aMax - duod.aMin > 140)
 
-        // 5. Moist biological roughness strictly in healthy wet mucosa range [0.20..0.48]
+        // 5. Silky wet MUC5AC mucus roughness spanning [0.14..0.42]
         val rough = sampleStats(GastricTextureLoader.ASSET_ROUGHNESS)
         val roughMean = rough.r / 255.0
-        assertTrue("Mucosa roughness mean ($roughMean) must lie in moist biological range [0.22..0.46]",
-            roughMean in 0.22..0.46)
+        assertTrue("Mucosa roughness mean ($roughMean) must lie in silky wet range [0.18..0.38]",
+            roughMean in 0.18..0.38)
 
         // 6. Delicate translucent opalescent WHITE meniscus foam (ZERO murky yellow-green bile!)
         val foam = sampleStats(GastricTextureLoader.ASSET_FOAM, alphaThreshold = 90)
@@ -745,6 +1019,8 @@ class GastricEndoscopy3DTest {
         val allShaders = listOf(
             "MUCOSA_VERT" to GastricShaders.MUCOSA_VERT,
             "MUCOSA_FRAG" to GastricShaders.MUCOSA_FRAG,
+            "BOLUS_VERT" to GastricShaders.BOLUS_VERT,
+            "BOLUS_FRAG" to GastricShaders.BOLUS_FRAG,
             "FLUID_VERT" to GastricShaders.FLUID_VERT,
             "FLUID_FRAG" to GastricShaders.FLUID_FRAG,
             "POST_VERT" to GastricShaders.POST_VERT,
@@ -760,13 +1036,19 @@ class GastricEndoscopy3DTest {
             assertEquals("$name paren balance", codeOnly.count { it == '(' }, codeOnly.count { it == ')' })
         }
 
-        // Exact 6-attribute Mucosa contract + safety clamp + pylorus closure sigma alignment
+        // Exact 6-attribute Mucosa & Instanced Bolus contracts + Phase 2 coupled uniforms
         for (loc in 0..5) {
             assertTrue("MUCOSA_VERT missing layout(location = $loc)", GastricShaders.MUCOSA_VERT.contains("layout(location = $loc)"))
+            assertTrue("BOLUS_VERT missing layout(location = $loc)", GastricShaders.BOLUS_VERT.contains("layout(location = $loc)"))
         }
         assertTrue(GastricShaders.MUCOSA_VERT.contains("0.20 * localR"))
         assertTrue(GastricShaders.MUCOSA_VERT.contains("PYLORUS_SIGMA = 0.038"))
         assertTrue(GastricShaders.MUCOSA_VERT.contains("MIN_CLOSED_R = 0.008"))
+        assertTrue(GastricShaders.MUCOSA_VERT.contains("uPeristalsis"))
+        assertTrue(GastricShaders.MUCOSA_VERT.contains("uCardiaWave"))
+        assertTrue(GastricShaders.MUCOSA_FRAG.contains("uFluidChem"))
+        assertTrue(GastricShaders.FLUID_FRAG.contains("uFluidChem"))
+        assertTrue(GastricShaders.FLUID_FRAG.contains("uFluidFlow"))
 
         // Multi-zone samplers & Z-line in MUCOSA_FRAG
         assertTrue(GastricShaders.MUCOSA_FRAG.contains("sampleTriplanarNormal"))
@@ -777,12 +1059,49 @@ class GastricEndoscopy3DTest {
 
         // Strictly horizontal fluid contract & depth intersection
         assertTrue(GastricShaders.FLUID_VERT.contains("layout(location = 0) in vec4 aFluidPosUV"))
-        assertTrue(GastricShaders.FLUID_VERT.contains("clamp(ripple, -0.011, 0.011)"))
+        assertTrue(GastricShaders.FLUID_VERT.contains("clamp(ripple, -0.014, 0.014)"))
         assertTrue(GastricShaders.FLUID_FRAG.contains("uSceneDepthTex"))
         assertTrue(GastricShaders.FLUID_FRAG.contains("uFoamTex"))
 
         // Square rounded-octagon clinical lens composite
         assertTrue(GastricShaders.LENS_COMPOSITE_FRAG.contains("octSdf"))
         assertTrue(GastricShaders.LENS_COMPOSITE_FRAG.contains("clinicalFilmic"))
+
+        // Phase 3 strict non-peristaltic Fundus gate (s <= 0.26 strictly 0.0 for phasic rugae & peristalsis!)
+        assertTrue("MUCOSA_VERT must strictly gate phasic peristalsis & rugae motion via corpusActive (s >= 0.26)",
+            GastricShaders.MUCOSA_VERT.contains("float corpusActive = smoothstep(0.26, 0.34, axialS);"))
+        assertTrue("MUCOSA_VERT must gate phasic rugae motion inside corpusActive",
+            GastricShaders.MUCOSA_VERT.contains("if (corpusActive > 0.001)"))
+        assertTrue("MUCOSA_VERT must gate peristaltic wave zone by corpusActive",
+            GastricShaders.MUCOSA_VERT.contains("float periZoneGuard = corpusActive"))
+
+        // Phase 3 irregular asymmetric narrowing + elastic rebound expansion in Body/Antrum
+        assertTrue("MUCOSA_VERT must include oblique domain-warped wave front",
+            GastricShaders.MUCOSA_VERT.contains("obliqueWarp"))
+        assertTrue("MUCOSA_VERT must include asymmetric multi-lobe harmonic muscular pinching & wave train",
+            GastricShaders.MUCOSA_VERT.contains("asymLobe") && GastricShaders.MUCOSA_VERT.contains("trainPhase"))
+        assertTrue("MUCOSA_VERT must include outward elastic rebound expansion ahead/behind pinch",
+            GastricShaders.MUCOSA_VERT.contains("expandEnv") && GastricShaders.MUCOSA_VERT.contains("-0.24 * localR, 0.40 * localR"))
+
+        // Phase 3 ZERO theta=±PI UV seam (exact integer U_REP = 3.0 on antrumUV & duodUV)
+        val mucosaFragCode = GastricShaders.MUCOSA_FRAG.lineSequence().joinToString("\n") { it.substringBefore("//") }
+        assertFalse("MUCOSA_FRAG must NEVER scale anatUV.x by non-integer 1.05 or 0.95 (causes Lesser Curvature seam!)",
+            mucosaFragCode.contains("anatUV * 1.05") || mucosaFragCode.contains("anatUV * 0.95"))
+        assertTrue("MUCOSA_FRAG must preserve exact integer U repeat on antrumUV and duodUV",
+            mucosaFragCode.contains("vec2(anatUV.x, anatUV.y * 1.05)") &&
+                mucosaFragCode.contains("vec2(anatUV.x, anatUV.y * 0.95)"))
+
+        // Phase 3 ZERO Voronoi/cobblestone scales, silky swell normals, near-lens bolus discard, hue-preserving filmic
+        assertFalse("MUCOSA_FRAG code must NOT contain Voronoi cobblestone carving",
+            mucosaFragCode.contains("voronoi", ignoreCase = true) ||
+                mucosaFragCode.contains("areaeSlope"))
+        assertTrue("MUCOSA_FRAG must use broad silky muscleSwellSlope & crescentRelief & liquidFilmSwell",
+            GastricShaders.MUCOSA_FRAG.contains("muscleSwellSlope") &&
+                GastricShaders.MUCOSA_FRAG.contains("crescentRelief") &&
+                GastricShaders.MUCOSA_FRAG.contains("liquidFilmSwell"))
+        assertTrue("BOLUS_FRAG must retain near-lens back-face/clipping discard",
+            GastricShaders.BOLUS_FRAG.contains("if (!gl_FrontFacing || camDist < 0.24) discard;"))
+        assertTrue("LENS_COMPOSITE_FRAG must keep hue-preserving desaturated curve dominant",
+            GastricShaders.LENS_COMPOSITE_FRAG.contains("mix(huePreserved, perChan, 0.22)"))
     }
 }

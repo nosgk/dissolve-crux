@@ -41,7 +41,7 @@ internal object GastricMeshBuilder {
     const val MUCOSA_AXIAL_SEGMENTS = 320
     const val MUCOSA_FLOATS_PER_VERTEX = 22
 
-    const val ESOPHAGUS_AXIAL_SEGMENTS = 56
+    const val ESOPHAGUS_AXIAL_SEGMENTS = 72
     const val SCOPE_RADIAL_SEGMENTS = 24
     const val SCOPE_AXIAL_SEGMENTS = 52
 
@@ -49,8 +49,16 @@ internal object GastricMeshBuilder {
     const val FLUID_V_SEGMENTS = 128
     const val FLUID_FLOATS_PER_VERTEX = 4
 
+    const val MAX_BOLUS_PARTICLES = 64
+    const val BOLUS_INSTANCE_FLOATS = 16
+    const val BOLUS_VERTEX_FLOATS = 6
+    const val BOLUS_RADIAL_SEGMENTS = 16
+    const val BOLUS_LAT_SEGMENTS = 12
+
     /** World-space Y height of the resting horizontal fasting mucus lake (gravity is -Y). */
     const val BASE_FLUID_LEVEL_Y = -0.98f
+    const val MIN_FLUID_LEVEL_Y = -1.08f
+    const val MAX_FLUID_LEVEL_Y = -0.64f
 
     /** Key normalized axial coordinates along the main J-stomach (Fundus pole=0 .. Duodenal cap=1). */
     const val CARDIA_AXIAL_S = 0.21875f     // j = 70 / 320
@@ -146,6 +154,55 @@ internal object GastricMeshBuilder {
         }
     }
 
+    /** Hardware-instanced GPU mesh for 3D swallowed boluses, chyme globs, liquid streams & CO2 bubbles. */
+    data class InstancedGpuMesh(
+        val vao: Int,
+        val geomVbo: Int,
+        val instanceVbo: Int,
+        val ibo: Int,
+        val indexCount: Int,
+        val maxInstances: Int,
+    ) {
+        fun drawInstanced(instanceFloatBuffer: java.nio.FloatBuffer, activeCount: Int) {
+            val count = activeCount.coerceIn(0, maxInstances)
+            if (count <= 0) return
+            GLES30.glBindVertexArray(vao)
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo)
+            instanceFloatBuffer.position(0)
+            GLES30.glBufferSubData(
+                GLES30.GL_ARRAY_BUFFER,
+                0,
+                count * BOLUS_INSTANCE_FLOATS * 4,
+                instanceFloatBuffer,
+            )
+            GLES30.glDrawElementsInstanced(
+                GLES30.GL_TRIANGLES,
+                indexCount,
+                GLES30.GL_UNSIGNED_INT,
+                0,
+                count,
+            )
+            GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+            GLES30.glBindVertexArray(0)
+        }
+
+        fun release() {
+            GLES30.glDeleteVertexArrays(1, intArrayOf(vao), 0)
+            GLES30.glDeleteBuffers(3, intArrayOf(geomVbo, instanceVbo, ibo), 0)
+        }
+    }
+
+    // Lazy thread-safe immutable CPU mesh caches so Inline <-> Fullscreen GL mounts skip CPU rebuild (<2 ms upload!)
+    private val _cachedMucosaMesh: MeshBuffers by lazy { buildClosedGastricCavityMesh() }
+    private val _cachedScopeMesh: MeshBuffers by lazy { buildEndoscopeShaftMesh() }
+    private val _cachedFluidMesh: MeshBuffers by lazy { buildDynamicFluidMesh() }
+    private val _cachedBolusMesh: MeshBuffers by lazy { buildBolusBlobMesh() }
+
+    fun getCachedMucosaMesh(): MeshBuffers = _cachedMucosaMesh
+    fun getCachedScopeMesh(): MeshBuffers = _cachedScopeMesh
+    fun getCachedFluidMesh(): MeshBuffers = _cachedFluidMesh
+    fun getCachedBolusMesh(): MeshBuffers = _cachedBolusMesh
+
     // =========================================================================
     // 3D J-STOMACH ANATOMICAL SPLINE, CROSS-SECTION & RUGAE FIELD (PURE JVM)
     // =========================================================================
@@ -167,8 +224,9 @@ internal object GastricMeshBuilder {
         SpineKnot(0.720f, Vec3( 0.26f,  1.42f,  2.28f)), // Proximal Antrum (well above mucus lake)
         SpineKnot(0.800f, Vec3( 0.18f,  1.96f,  1.52f)), // Distal Pre-Pyloric Antrum
         SpineKnot(0.855f, Vec3( 0.10f,  2.20f,  1.10f)), // Pyloric Ring (orifice center)
-        SpineKnot(0.925f, Vec3(-0.11f,  2.47f,  0.62f)), // Duodenal Bulb chamber (advances cleanly past pyloric plane)
-        SpineKnot(1.000f, Vec3(-0.42f,  2.64f,  0.16f)), // Duodenal Bulb watertight closed distal cap (zero antral overlap)
+        SpineKnot(0.915f, Vec3(-0.10f,  2.46f,  0.62f)), // Duodenal Bulb (D1: advances cleanly past pyloric plane)
+        SpineKnot(0.960f, Vec3(-0.36f,  2.64f,  0.20f)), // Superior Duodenal Flexure / D2 (Kerckring folds visible!)
+        SpineKnot(1.000f, Vec3(-0.68f,  2.58f, -0.18f)), // Duodenal watertight closed distal cap (zero antral overlap)
     )
 
     private data class RadiusKnot(val s: Float, val rG: Float, val rL: Float, val rAP: Float)
@@ -176,7 +234,7 @@ internal object GastricMeshBuilder {
     // Asymmetric cross-section radii (without end-cap dome scaling):
     // Greater Curvature bulges wide (-Y), Lesser Curvature is markedly tighter/flatter (+Y),
     // Antrum tapers smoothly, Pyloric Ring narrows to wide-open r=0.35 (closable to 0.008 in shader),
-    // and Duodenal Bulb expands behind the ring to r=0.54.
+    // and Duodenal Bulb + proximal D2 expands behind the ring to r=0.52 with circular Kerckring folds.
     private val RADIUS_KNOTS = arrayOf(
         RadiusKnot(0.000f, 1.24f, 1.08f, 1.16f),
         RadiusKnot(0.110f, 1.28f, 1.10f, 1.18f), // Fundus widest dome (floor y ≈ -1.64)
@@ -188,14 +246,25 @@ internal object GastricMeshBuilder {
         RadiusKnot(0.720f, 0.82f, 0.72f, 0.78f), // Proximal Antrum
         RadiusKnot(0.800f, 0.58f, 0.54f, 0.56f), // Pre-Pyloric Antrum funnel
         RadiusKnot(0.855f, 0.35f, 0.34f, 0.34f), // Pyloric Ring (wide-open resting aperture)
-        RadiusKnot(0.925f, 0.50f, 0.48f, 0.49f), // Duodenal Bulb expansion behind pylorus
-        RadiusKnot(1.000f, 0.44f, 0.42f, 0.43f),
+        RadiusKnot(0.915f, 0.52f, 0.50f, 0.51f), // Duodenal Bulb (D1) expansion behind pylorus
+        RadiusKnot(0.960f, 0.48f, 0.46f, 0.47f), // Proximal D2 folded chamber
+        RadiusKnot(1.000f, 0.42f, 0.40f, 0.41f),
     )
 
-    /** Computes the gravity-locked constant world-space Y height of the flat mucus lake. */
+    /**
+     * Computes the gravity-locked constant world-space Y height of the flat mucus lake.
+     * Anchored strictly at `BASE_FLUID_LEVEL_Y = -0.98f` for fasting `fluidLevel = 0.35f`,
+     * dropping to `-1.08f` when nearly empty and rising to `-0.66f` (`fluidLevel = 0.95f`)
+     * during postprandial drinking/secretion while keeping every camera lens strictly dry.
+     */
     fun computeFluidLevelY(fluidLevel: Float): Float {
-        val clamped = fluidLevel.coerceIn(0.0f, 1.0f)
-        return (BASE_FLUID_LEVEL_Y + (clamped - 0.35f) * 0.24f).coerceIn(-1.06f, -0.84f)
+        val c = fluidLevel.coerceIn(0.0f, 1.0f)
+        val raw = if (c <= 0.35f) {
+            lerp(MIN_FLUID_LEVEL_Y, BASE_FLUID_LEVEL_Y, c / 0.35f)
+        } else {
+            lerp(BASE_FLUID_LEVEL_Y, -0.66f, (c - 0.35f) / 0.60f)
+        }
+        return raw.coerceIn(MIN_FLUID_LEVEL_Y, MAX_FLUID_LEVEL_Y)
     }
 
     /** Evaluates the C1-smooth Catmull-Rom 3D centerline position `C(s)` for `s in [0, 1]`. */
@@ -299,8 +368,8 @@ internal object GastricMeshBuilder {
             1f
         }
 
-        // Smooth watertight closed distal cap at Duodenal Bulb (s -> 1)
-        val duoCapStart = 0.935f
+        // Smooth watertight closed distal cap at Duodenal Bulb / D2 (s -> 1)
+        val duoCapStart = 0.945f
         val duoScale = if (s > duoCapStart) {
             val q = (s - duoCapStart) / (1f - duoCapStart)
             sqrt(max(1f - q * q, 0f))
@@ -313,9 +382,9 @@ internal object GastricMeshBuilder {
         rL *= endScale
         rAP *= endScale
 
-        // Sharp, smooth rounded crescent ridge of the Angular Incisura on the inner Lesser Curvature
-        val incZ = (s - ANGULAR_INCISURA_S) / 0.036f
-        val incisuraLip = 0.135f * exp(-incZ * incZ)
+        // Rounded fleshy asymmetric crescent ridge of the Angular Incisura on the inner Lesser Curvature
+        val incZ = (s - ANGULAR_INCISURA_S) / 0.040f
+        val incisuraLip = 0.145f * exp(-incZ * incZ)
 
         // Muscular Pyloric Sphincter mask (1.0 at exact pyloric ring lip s=0.855, 0.0 in antrum/duodenum)
         val pylZ = (s - PYLORUS_AXIAL_S) / PYLORUS_SIGMA
@@ -331,80 +400,180 @@ internal object GastricMeshBuilder {
     }
 
     /**
-     * Evaluates anatomical gastric rugae relief at `(s, theta)`:
-     * - Prominent, plump, tortuous, closely-packed parallel longitudinal folds (`迂曲宛转、互相平行靠拢`)
-     *   with localized smooth Y-shaped branching (`偶见分支`) along the Fundus & Greater Curvature Body.
-     * - Markedly suppressed & straighter along the Lesser Curvature (Magenstrasse).
-     * - Smoothly narrows and vanishes completely before the Angular Incisura & Smooth Antrum
-     *   (`自胃上部延伸至窦部时逐渐变细消失`), guaranteeing ZERO coarse rugae in Antrum/Pylorus/Duodenum.
+     * Evaluates sculptural Phase 3 gastric mucosal grooves (`沟谷状` + `肌肉交错`) at `(s, theta)`:
+     * - Replaces repetitive straight longitudinal ribs with **two domain-warped interlacing
+     *   cerebriform muscular groove networks**:
+     *   - **Fundus Dome (`s < 0.24`)**: plump, rounded brain-like interlocking pillows separated by
+     *     deep sinuous grooves (strictly non-peristaltic in shader; calm tonic accommodation only).
+     *   - **Gastric Body (`s in [0.22, 0.58]`)**: deep crisscrossing longitudinal + oblique branching
+     *     muscular folds wrapping ~78% of circumference (Greater, Anterior, Posterior walls) with
+     *     broad plump pillow crests (`c^0.52`) and recessed shadow valleys (`沟谷`).
+     * - **Lesser Curvature (*Magenstrasse*)**: markedly flatter (`weight ≈ 0.10` at exact midline)
+     *   with gentle straighter guiding canal ridges.
+     * - Smoothly tapers and vanishes completely before the Angular Incisura & Smooth Antrum (`s >= 0.635`),
+     *   where [evaluateSmoothWallBillow] supplies silky broad muscular contours.
      */
     fun evaluateRugae(sRaw: Float, theta: Float): RugaeSample {
         val s = sRaw.coerceIn(0f, 1f)
         val cosT = cos(theta)
         val sinT = sin(theta)
 
-        // 1. Axial prominence envelope:
-        //    Fades smoothly at Fundus blind pole (s < 0.045), peaks across Upper/Mid Body (0.14..0.46),
-        //    smoothly tapers and vanishes completely into flat smooth mucosa before Angular Incisura (s >= 0.625).
-        val poleFade = smoothstep(0.020f, 0.095f, s)
-        val antrumTaper = 1f - smoothstep(0.450f, 0.620f, s)
+        // 1. Axial prominence envelope: wraps across Fundus dome & full Body, vanishing cleanly by s=0.632
+        val poleFade = smoothstep(0.016f, 0.070f, s)
+        val antrumTaper = 1f - smoothstep(0.520f, 0.632f, s)
         val axialEnv = poleFade * antrumTaper
         if (axialEnv <= 1e-4f) {
             return RugaeSample(weight = 0f, crest = 0.5f, radialDisp = 0f)
         }
 
-        // 2. Circumferential asymmetry:
-        //    Greater Curvature (cosT ≈ +1) carries thick cerebriform rugae; Anterior/Posterior (cosT ≈ 0)
-        //    carry moderate parallel folds; Lesser Curvature Magenstrasse (cosT -> -1) is smooth/flat.
-        val greaterBias = smoothstep(-0.82f, 0.35f, cosT)
-        val magenstrasseFlat = 0.06f + 0.94f * greaterBias
-        val rugaeWeight = (axialEnv * magenstrasseFlat).coerceIn(0f, 1f)
+        // 2. Full ~78% circumferential sculptural coverage (Greater + Anterior + Posterior + Fundus dome)
+        val fundusDomeWrap = 1f - smoothstep(0.14f, 0.25f, s)
+        val bodyWrapMask = smoothstep(-0.94f, -0.30f, cosT)
+        val effectiveWrap = max(bodyWrapMask, fundusDomeWrap * smoothstep(-0.98f, -0.55f, cosT) * 0.90f)
+        val magenstrasseBase = 0.10f + 0.90f * effectiveWrap
+        val rugaeWeight = (axialEnv * magenstrasseBase).coerceIn(0f, 1f)
 
-        // 3. Coherent tortuous meandering warp shared by adjacent folds so parallel rugae curve together
-        val meanderScale = 0.25f + 0.75f * greaterBias
-        val meander = (
-            0.24f * sin(s * 22.0f + 0.75f * sin(theta * 2f) + 0.4f) +
-                0.15f * cos(s * 35.0f - 1.25f * cos(theta) + 0.9f) +
-                0.08f * sin(s * 54.0f + 1.8f * sin(theta * 3f))
-            ) * meanderScale
+        // 3. Rich 2π-periodic 2D domain warp (warps BOTH theta & s so adjacent grooves meander together!)
+        val warpScale = 0.16f + 0.84f * effectiveWrap
+        val warpT = (
+            0.34f * sin(s * 24.0f + 1.25f * cosT + 0.45f) +
+                0.22f * cos(s * 38.0f - 1.70f * sinT + 1.05f) +
+                0.12f * sin(s * 58.0f + 2.15f * cosT - 1.35f * sinT)
+            ) * warpScale
+        val warpS = (
+            0.022f * cos(theta * 3f + s * 18.0f + 0.4f) +
+                0.015f * sin(theta * 5f - s * 31.0f + 1.3f) +
+                0.009f * cos(theta * 7f + s * 46.0f - 0.7f)
+            ) * warpScale
+        val sWarped = s + warpS
 
-        // Slight axial narrowing/convergence as folds approach the lower body/antrum
-        val foldCount = 11.0f
-        val basePhase = foldCount * (theta + meander) + 1.4f * sin(s * 14.0f)
-
-        // 4. Localized smooth Y-branching (bifurcation):
-        //    At 3 anatomical Body zones along the Greater/Anterior/Posterior walls, a single plump ridge
-        //    smoothly splits into two parallel closely-packed daughter ridges via smooth-max!
-        val branchA = exp(-((s - 0.27f) / 0.055f).let { it * it }) * smoothstep(0.10f, 0.75f, cosT * 0.8f + sinT * 0.6f)
-        val branchB = exp(-((s - 0.40f) / 0.060f).let { it * it }) * smoothstep(0.10f, 0.75f, cosT * 0.85f - sinT * 0.52f)
-        val branchC = exp(-((s - 0.51f) / 0.048f).let { it * it }) * smoothstep(0.25f, 0.85f, cosT)
-        val branchFactor = (branchA + branchB + branchC).coerceIn(0f, 1f)
-
-        fun plumpRidge(phi: Float): Float {
-            // Rounded fleshy crest with narrow inter-rugal groove (authentic mucosa fold cross-section)
+        // Plump rounded fleshy pillow profile (broad dome crown + narrow deep recessed groove valley!)
+        fun plumpPillow(phi: Float): Float {
             val c = (0.5f + 0.5f * cos(phi)).coerceIn(0f, 1f)
-            return c.pow(0.72f)
+            return c.pow(0.52f)
         }
 
-        val splitOffset = 0.78f * branchFactor
-        val rLeft = plumpRidge(basePhase - splitOffset)
-        val rRight = plumpRidge(basePhase + splitOffset)
-        val primaryRidge = smoothMax(rLeft, rRight, 0.16f)
+        // Network A: Primary tortuous longitudinal muscular columns + localized Y-branching
+        val phA = 11.0f * (theta + warpT) + 2.3f * sin(sWarped * 20.5f)
+        val branchF = exp(-((s - 0.14f) / 0.058f).let { it * it }) * smoothstep(-0.40f, 0.65f, cosT * 0.7f - sinT * 0.7f)
+        val branchA = exp(-((s - 0.27f) / 0.058f).let { it * it }) * smoothstep(-0.35f, 0.70f, cosT * 0.65f + sinT * 0.76f)
+        val branchB = exp(-((s - 0.40f) / 0.065f).let { it * it }) * smoothstep(-0.35f, 0.70f, cosT * 0.72f - sinT * 0.69f)
+        val branchC = exp(-((s - 0.51f) / 0.052f).let { it * it }) * smoothstep(-0.15f, 0.75f, cosT)
+        val branchFactor = (branchF + branchA + branchB + branchC).coerceIn(0f, 1f)
+        val splitOffset = 0.84f * branchFactor
+        val ridgeA = smoothMax(plumpPillow(phA - splitOffset), plumpPillow(phA + splitOffset), 0.14f)
 
-        // Subtle organic axial fullness modulation so ridges feel living, never extruded plastic tubes
-        val organicSwell = 0.82f + 0.18f * sin(s * 29.0f + cosT * 2.1f) * cos(s * 17.0f - sinT * 1.9f)
-        val crestRaw = (primaryRidge * organicSwell).coerceIn(0f, 1f)
+        // Network B: Interlacing oblique muscular bundles & cerebriform cross-grooves (integer theta harmonics!)
+        val phOblique1 = 7.0f * (theta + warpT * 0.85f) + sWarped * 44.0f + 0.6f * sin(sWarped * 15.0f)
+        val phOblique2 = 6.0f * (theta - warpT * 0.75f) - sWarped * 38.0f + 1.4f
+        val obliqueA = plumpPillow(phOblique1)
+        val obliqueB = plumpPillow(phOblique2)
+        val interlaceNetwork = smoothMax(obliqueA, obliqueB, 0.16f)
+
+        // Cerebriform groove carving: Fundus dome gets rich brain-like interlocking pillows (tiles 07/08);
+        // Gastric Body blends crisscrossing longitudinal + oblique interlacing muscle grooves (tiles 09-13).
+        val cerebriformCarve = smoothMin(ridgeA, 0.14f + 0.86f * interlaceNetwork, 0.15f)
+        val bodyInterlace = lerp(
+            ridgeA * 0.68f + interlaceNetwork * 0.32f,
+            cerebriformCarve,
+            0.34f * effectiveWrap,
+        )
+        val combinedPillow = lerp(bodyInterlace, lerp(interlaceNetwork, cerebriformCarve, 0.58f), fundusDomeWrap * 0.82f)
+
+        // Subtle broad organic pillow fullness modulation (breaks uniformity across the cavity)
+        val organicSwell = 0.82f + 0.18f * sin(s * 26.0f + cosT * 2.2f - sinT * 1.4f) * cos(s * 16.0f - sinT * 1.8f)
+        val crestRaw = (combinedPillow * organicSwell).coerceIn(0f, 1f)
         val crest = lerp(0.5f, crestRaw, rugaeWeight)
 
-        // Inward displacement into lumen (positive = ridge protrudes inward; valley sits at base wall)
-        val maxRugaeDepth = 0.115f
-        val radialDisp = rugaeWeight * (crestRaw - 0.22f) * maxRugaeDepth
+        // Bold 3D sculptural groove depth (clamped <= 20% localR in evaluateSurfacePoint for zero self-intersection)
+        val maxRugaeDepth = 0.185f
+        val radialDisp = rugaeWeight * (crestRaw - 0.30f) * maxRugaeDepth
 
         return RugaeSample(
             weight = rugaeWeight,
             crest = crest,
             radialDisp = radialDisp,
         )
+    }
+
+    /**
+     * Evaluates ultra-smooth, broad, asymmetric 3D smooth-muscle wall billows across the
+     * **Lesser Curvature (*Magenstrasse*), Angular Incisura, and Antrum** (`s in [0.16, 0.848]`),
+     * breaking geometric cone/cylinder flatness so silky wet light & shadow roll naturally across
+     * thick living muscle with ZERO high-frequency bumps or cobblestone.
+     *
+     * Returns `(crestOffset, normalizedInwardFrac)` where `crestOffset` softly modulates `rugaeCrest`
+     * around `0.50` while keeping `rugaeWeight = 0.0` in Angle/Antrum.
+     */
+    fun evaluateSmoothWallBillow(sRaw: Float, theta: Float): Pair<Float, Float> {
+        val s = sRaw.coerceIn(0f, 1f)
+        val cosT = cos(theta)
+
+        // Active on smooth Antrum/Angle (s in 0.58..0.845, tapering cleanly to 0 at Pyloric Ring s=0.855)
+        // AND on the flatter Lesser Curvature wall in Body (cosT < -0.35)
+        val antrumSmoothEnv = smoothstep(0.56f, 0.65f, s) * (1f - smoothstep(0.815f, 0.848f, s))
+        val lesserBodyEnv = smoothstep(0.16f, 0.25f, s) * (1f - smoothstep(0.56f, 0.65f, s)) * smoothstep(-0.30f, -0.85f, cosT)
+        val env = max(antrumSmoothEnv, lesserBodyEnv * 0.85f)
+        if (env <= 1e-4f) return Pair(0f, 0f)
+
+        // Broad C2 asymmetric interlaced oblique & transverse smooth-muscle pillows (integer theta harmonics!)
+        val oblique1 = sin(theta * 2f + s * 26.0f + 0.7f)
+        val oblique2 = cos(theta * 3f - s * 21.0f + 1.5f)
+        val transverse = sin(s * 38.0f + 0.75f * cos(theta - 0.55f))
+        val billowWave = 0.46f * oblique1 + 0.34f * oblique2 + 0.20f * transverse
+
+        val inwardFrac = env * billowWave * 0.044f
+        val crestOffset = env * billowWave * 0.11f
+        return Pair(crestOffset, inwardFrac)
+    }
+
+    /**
+     * Evaluates **soft, thick, asymmetric, tilted, overlapping semi-lunar / crescentic intestinal folds**
+     * inside the Duodenal Bulb (D1) and proximal Descending Duodenum (D2) (`s in [0.872, 0.992]`),
+     * replacing rigid symmetric concentric bullseye rings with organic fleshy small-intestinal cushions
+     * while preserving strict zero-clipping clearance against the pre-pyloric antrum.
+     *
+     * Returns `(crest01, normalizedInwardFrac)` where `crest01` drives soft rosy-blush crescent shading
+     * while `rugaeWeight` remains `0.0`.
+     */
+    fun evaluateKerckringFold(sRaw: Float, theta: Float): Pair<Float, Float> {
+        val s = sRaw.coerceIn(0f, 1f)
+        val env = smoothstep(0.870f, 0.892f, s) * (1f - smoothstep(0.968f, 0.994f, s))
+        if (env <= 1e-4f) return Pair(0.5f, 0f)
+
+        // Four overlapping, obliquely tilted semi-lunar/crescentic muscular cushions alternating around the lumen
+        // (each crescent spans ~210° with a thick plump rounded dome crest and smooth gutter on the opposite side)
+        val u = (s - 0.874f) / 0.116f // 0..1 across duodenal chamber
+
+        fun crescentCushion(centerU: Float, halfWidthU: Float, centerTheta: Float, tiltAmt: Float, amp: Float): Float {
+            val tiltedU = u + tiltAmt * sin(theta - centerTheta + 0.6f)
+            val du = (tiltedU - centerU) / halfWidthU
+            val axialBell = exp(-du * du)
+            // Broad semi-lunar arc (~210°): plump pillow over crescent side, softly recessed opposite gutter
+            val arcCos = cos(theta - centerTheta)
+            val arcMask = smoothstep(-0.62f, 0.55f, arcCos)
+            val pillow = (0.30f + 0.70f * arcMask) * axialBell
+            return pillow.coerceIn(0f, 1f).pow(0.68f) * amp
+        }
+
+        // Overlapping staggered crescentic folds receding gently down the curved lumen (matching ref tiles 19 & 20)
+        val c1 = crescentCushion(centerU = 0.16f, halfWidthU = 0.115f, centerTheta = 0.55f,  tiltAmt = 0.032f, amp = 0.92f)
+        val c2 = crescentCushion(centerU = 0.36f, halfWidthU = 0.120f, centerTheta = 3.25f,  tiltAmt = -0.036f, amp = 1.00f)
+        val c3 = crescentCushion(centerU = 0.56f, halfWidthU = 0.120f, centerTheta = 1.65f,  tiltAmt = 0.034f, amp = 0.96f)
+        val c4 = crescentCushion(centerU = 0.76f, halfWidthU = 0.115f, centerTheta = 4.65f,  tiltAmt = -0.030f, amp = 0.90f)
+        val c5 = crescentCushion(centerU = 0.92f, halfWidthU = 0.105f, centerTheta = 2.35f,  tiltAmt = 0.025f, amp = 0.76f)
+
+        val f12 = smoothMax(c1, c2, 0.16f)
+        val f34 = smoothMax(c3, c4, 0.16f)
+        val combined = smoothMax(smoothMax(f12, f34, 0.16f), c5, 0.16f).coerceIn(0f, 1f)
+
+        // Subtle organic fleshy wall asymmetry so even the bulb entrance feels soft and living
+        val bulbPillow = 0.5f + 0.5f * sin(theta * 2f - u * 5.2f + 0.9f)
+        val ridge = (combined * 0.86f + bulbPillow * 0.14f).coerceIn(0f, 1f)
+
+        val crest = lerp(0.5f, ridge, env)
+        val inwardFrac = env * (ridge - 0.30f) * 0.138f
+        return Pair(crest, inwardFrac)
     }
 
     /** Evaluates the base 3D world-space position on the main J-stomach cavity (before Cardia collar cutout). */
@@ -428,12 +597,13 @@ internal object GastricMeshBuilder {
         val lesserWallMask = smoothstep(-0.20f, -0.88f, cosT)
         gCoord += lesserWallMask * bodyMask * 0.055f
 
-        // Sculpt smooth crescent Angular Incisura ridge protruding inward on inner Lesser Curvature at s=0.645
-        val incWallMask = smoothstep(-0.12f, -0.90f, cosT)
-        gCoord += incWallMask * radii.incisuraLip
+        // Sculpt broad rounded fleshy Angular Incisura arch on inner Lesser Curvature with natural lateral asymmetry
+        val incWallMask = smoothstep(-0.10f, -0.88f, cosT)
+        val incAsym = 1.0f + 0.14f * sin(theta - 0.55f)
+        gCoord += incWallMask * radii.incisuraLip * incAsym
 
         // Subtle muscular torus lip thickening right at the Pyloric Ring (s=0.855)
-        val pylorusTorus = 0.032f * radii.pylorusMask
+        val pylorusTorus = 0.034f * radii.pylorusMask
 
         val rawOffset = frame.greaterDir * gCoord + frame.anteriorDir * aCoord
         val localR = rawOffset.length()
@@ -442,9 +612,13 @@ internal object GastricMeshBuilder {
         }
         val radialOut = rawOffset * (1f / localR)
 
-        // Clamp inward rugae + torus displacement safely to <= 16% of local lumen radius (zero self-intersection!)
-        val maxAllowedInward = 0.16f * localR
-        val inwardTotal = (rugae.radialDisp + pylorusTorus).coerceIn(-0.04f * localR, maxAllowedInward)
+        // Combine interlacing rugae + smooth-wall muscular billows + pylorus torus + crescentic duodenal folds
+        // Strictly clamped <= 20% localR so adjacent rings never fold or self-intersect!
+        val (_, billowFrac) = evaluateSmoothWallBillow(s, theta)
+        val (_, kerckringFrac) = evaluateKerckringFold(s, theta)
+        val maxAllowedInward = 0.20f * localR
+        val inwardTotal = (rugae.radialDisp + pylorusTorus + (billowFrac + kerckringFrac) * localR)
+            .coerceIn(-0.060f * localR, maxAllowedInward)
 
         return frame.pos + radialOut * (localR - inwardTotal)
     }
@@ -607,7 +781,12 @@ internal object GastricMeshBuilder {
                 var pos = evaluateSurfacePoint(s, evalTheta)
                 val rugae = evaluateRugae(s, evalTheta)
                 var rugaeWeight = rugae.weight
-                var rugaeCrest = rugae.crest
+                var rugaeCrest = if (s > 0.870f) {
+                    evaluateKerckringFold(s, evalTheta).first
+                } else {
+                    val (billowCrestOff, _) = evaluateSmoothWallBillow(s, evalTheta)
+                    (rugae.crest + billowCrestOff).coerceIn(0f, 1f)
+                }
                 var zLineCoord = 5.0f
 
                 // Smooth Cardia Collar fillet & exact circular collar placement around the Lesser Curvature cutout
@@ -726,33 +905,53 @@ internal object GastricMeshBuilder {
             val vLocal = Vec3(1f - esoTan.x * esoTan.x, -esoTan.y * esoTan.x, -esoTan.z * esoTan.x).normalized()
             val uLocal = vLocal.cross(esoTan).normalized()
 
-            // Radius profile: smooth flare from Cardia collar (0.39) -> gentle LES pinch (0.29) -> Z-line (0.35)
-            // -> distal esophageal lumen (0.36) -> smooth watertight proximal closing cap (u > 0.88)
-            val pinch = exp(-((u - 0.14f) / 0.095f).let { it * it })
-            val baseR = lerp(cj.collarRadius, 0.36f, smoothstep(0.0f, 0.24f, u)) - 0.085f * pinch
+            // Radius profile: smooth generous Cardia collar (0.39) -> soft rounded LES cushion zone (~0.29)
+            // -> distal esophageal lumen (0.37) -> smooth watertight proximal closing cap (u > 0.88).
+            // Keeping the resting base lumen fuller avoids sharp polygonal over-pinching under tonic LES tone.
+            val pinch = exp(-((u - 0.17f) / 0.135f).let { it * it })
+            val baseR = lerp(cj.collarRadius, 0.37f, smoothstep(0.0f, 0.26f, u)) - 0.062f * pinch
             val capScale = if (u > 0.88f) {
                 val q = (u - 0.88f) / 0.12f
                 sqrt(max(1f - q * q, 0f))
             } else {
                 1f
             }
-            val rx = baseR * 1.04f * capScale
+            val rx = baseR * 1.05f * capScale
             val ry = baseR * 0.96f * capScale
 
-            // Signed Z-line coordinate calibrated to GastricShaders.MUCOSA_FRAG flame serration (±0.12):
-            //   u < 0.28 -> positive (+0.70 at collar: salmon-orange gastric cardia mucosa)
-            //   u == 0.28 -> 0.0 (crisp jagged flame/tongue-shaped serrated squamocolumnar Z-line!)
-            //   u > 0.28 -> negative (-0.05..-0.55 palisade vessels, down to -1.80 pale squamous esophagus)
-            val zLineCoord = (0.28f - u) * 2.5f
+            // Signed Z-line coordinate calibrated for natural fine organic scalloping around u=0.27:
+            //   u < 0.27 -> positive (+0.675 at collar: rosy-flesh gastric cardia cushions)
+            //   u == 0.27 -> 0.0 (organic finely scalloped squamocolumnar Z-line!)
+            //   u > 0.27 -> negative (silky blush-rose squamous esophagus with hair-thin vessels)
+            val zLineCoord = (0.27f - u) * 2.5f
             val axialS = -0.30f * u
 
-            // Subtle longitudinal cardiac rosette pleats near the LES pinch (vanishing cleanly at collar & cap)
-            val rosetteEnv = max(0f, sin(u.coerceIn(0f, 0.55f) / 0.55f * PI.toFloat())).pow(1.2f) * (1f - smoothstep(0.45f, 0.72f, u))
+            // Deep, plump, smoothly overlapping fleshy longitudinal esophageal columns converging into
+            // thick rounded Cardia/LES cushions (matching ref tiles 02, 04, 05, 06 — zero angular hole!).
+            val collarFade = smoothstep(0.0f, 0.085f, u) // Exact 0.0 at u=0 welded collar seam!
+            val rosetteEnv = collarFade * exp(-((u - 0.20f) / 0.165f).let { it * it }) * (1f - smoothstep(0.48f, 0.72f, u))
+            val esoLongEnv = smoothstep(0.06f, 0.22f, u) * (1f - smoothstep(0.80f, 0.92f, u))
 
             for (k in 0..CUTOUT_RING_VERTS) {
                 val phi = if (k == CUTOUT_RING_VERTS) TWO_PI else (TWO_PI * k.toFloat() / CUTOUT_RING_VERTS.toFloat())
                 val evalPhi = if (k == CUTOUT_RING_VERTS) 0f else phi
                 val idx = esoStartIdx + ring * esoCols + k
+
+                // C-infinity smooth asymmetric 5-column plump fleshy profile (varying column widths + gentle
+                // organic spiral drift, broad rounded pillow crowns c^0.48 + deep narrow shadow clefts!)
+                val widthWarp = 0.42f * sin(evalPhi * 2f + 0.65f) + 0.18f * cos(evalPhi * 3f - 0.9f)
+                val spiralDrift = 0.28f * sin(u * 7.2f + 0.45f)
+                val primaryPhase = evalPhi * 5.0f + widthWarp + spiralDrift
+                val primaryPillow = (0.5f + 0.5f * cos(primaryPhase)).coerceIn(0f, 1f).pow(0.48f)
+
+                // Soft asymmetric secondary sub-cushion & organic column height modulation
+                val secPillow = (0.5f + 0.5f * cos(evalPhi * 9.0f - widthWarp * 0.5f + 1.1f)).coerceIn(0f, 1f).pow(0.65f)
+                val lobeHeightBias = 0.84f + 0.16f * sin(evalPhi + 0.85f) + 0.09f * cos(evalPhi * 2f - 0.4f)
+                val fleshyCushion = ((primaryPillow * 0.84f + secPillow * 0.16f) * lobeHeightBias).coerceIn(0f, 1f)
+                val cushionSigned = fleshyCushion - 0.34f
+
+                // Gentle organic ovality (zero sharp polygon corners)
+                val asymOval = 1.0f + 0.065f * cos(evalPhi * 2f - 0.75f) + 0.035f * sin(evalPhi * 3f + 0.35f)
 
                 val pos = if (ring == 0) {
                     // BIT-IDENTICAL 3D position to the Main J-Stomach cutout boundary ring!
@@ -760,17 +959,22 @@ internal object GastricMeshBuilder {
                     val mb = mIdx * MUCOSA_FLOATS_PER_VERTEX
                     Vec3(verts[mb], verts[mb + 1], verts[mb + 2])
                 } else {
-                    val pleat = 0.024f * rosetteEnv * (0.65f * cos(evalPhi * 5f + 0.4f) + 0.35f * sin(evalPhi * 3f - 0.7f))
+                    val pleat = (0.088f * rosetteEnv + 0.062f * esoLongEnv) * cushionSigned * capScale
                     val cP = cos(evalPhi)
                     val sP = sin(evalPhi)
-                    val off = uLocal * ((rx - pleat) * cP) + vLocal * ((ry - pleat) * sP)
+                    val minCapR = 0.11f * capScale
+                    val rLocalU = max((rx * asymOval) - pleat, minCapR)
+                    val rLocalV = max((ry / asymOval) - pleat, minCapR)
+                    val off = uLocal * (rLocalU * cP) + vLocal * (rLocalV * sP)
                     center + off
                 }
 
                 val toCenter = center - pos
                 val localR = max(toCenter.length(), 0.005f)
                 val inward = toCenter * (1f / localR)
-                val crest = (0.5f + 0.26f * rosetteEnv * cos(evalPhi * 5f + 0.4f)).coerceIn(0f, 1f)
+                // Full sculptural ridge-to-cleft contrast so @shaders shades deep inter-column shadow valleys
+                val crestBlend = (0.76f * esoLongEnv + 0.96f * rosetteEnv).coerceIn(0f, 1f)
+                val crest = lerp(0.5f, fleshyCushion, crestBlend)
 
                 writeVertex(
                     idx = idx,
@@ -1002,10 +1206,10 @@ internal object GastricMeshBuilder {
         val vertices = FloatArray(cols * rows * FLUID_FLOATS_PER_VERTEX)
         var vOut = 0
 
-        // Axial span covers ONLY the dependent Fundus & Gastric Body pool (s in [0.004, 0.575]).
-        // Antrum, Pylorus, and Cardia lie far above BASE_FLUID_LEVEL_Y and outside this pool.
+        // Axial span covers the dependent Fundus & Gastric Body pool (s in [0.004, 0.605])
+        // with extra postprandial wall margin so rising fluid (-0.98 -> -0.66) seals cleanly into walls.
         val sStart = 0.004f
-        val sEnd = 0.575f
+        val sEnd = 0.605f
 
         for (j in 0 until rows) {
             val vT = j.toFloat() / vSegments.toFloat()
@@ -1013,9 +1217,7 @@ internal object GastricMeshBuilder {
             val frame = evaluateCenterline(s)
             val radii = evaluateRadii(s)
 
-            // Generous horizontal half-width covering the Fundus/Body X span with +0.20 wall tuck margin
-            // so the depth-tested intersection cleanly seals into every curved Greater Curvature rugae crevice!
-            val halfWidthX = max(0.35f, radii.rAntPost * 1.18f + 0.16f)
+            val halfWidthX = max(0.38f, radii.rAntPost * 1.24f + 0.18f)
             val centerX = frame.pos.x
             val zWorld = frame.pos.z
 
@@ -1190,8 +1392,160 @@ internal object GastricMeshBuilder {
     }
 
     // =========================================================================
+    // 4. REUSABLE 3D ORGANIC BOLUS / CHYME / LIQUID / CO2 BUBBLE BLOB MESH
+    // =========================================================================
+
+    /**
+     * Generates a watertight outward-CCW unit sphere (`6` floats/vert: `vec3 aPosition`, `vec3 aNormal`)
+     * instanced up to `MAX_BOLUS_PARTICLES` (64) times via GLES 3.0 `glDrawElementsInstanced` to render
+     * swallowed water/cola streams, cohesive rice/meal boluses, dissolving chyme globs, acid droplets,
+     * and effervescent CO2 bubbles with organic wobble & sphincter squish in `BOLUS_VERT`.
+     */
+    fun buildBolusBlobMesh(
+        radialSegments: Int = BOLUS_RADIAL_SEGMENTS,
+        latSegments: Int = BOLUS_LAT_SEGMENTS,
+    ): MeshBuffers {
+        require(radialSegments >= 8 && latSegments >= 6) { "Bolus blob mesh requires >= 8x6 segments" }
+        val cols = radialSegments + 1
+        val rows = latSegments + 1
+        val verts = FloatArray(rows * cols * BOLUS_VERTEX_FLOATS)
+        var vOut = 0
+
+        for (j in 0 until rows) {
+            val v = j.toFloat() / latSegments.toFloat()
+            val phi = v * PI.toFloat() // 0 (+Y north pole) .. PI (-Y south pole)
+            val sinP = sin(phi)
+            val cosP = cos(phi)
+            for (i in 0 until cols) {
+                val theta = if (i == radialSegments) 0f else (TWO_PI * i.toFloat() / radialSegments.toFloat())
+                val nx = sinP * cos(theta)
+                val ny = cosP
+                val nz = sinP * sin(theta)
+                verts[vOut++] = nx
+                verts[vOut++] = ny
+                verts[vOut++] = nz
+                verts[vOut++] = nx
+                verts[vOut++] = ny
+                verts[vOut++] = nz
+            }
+        }
+
+        // Middle bands emit 2 tris/quad; north (j=0) & south (j=latSegments-1) pole caps emit 1 non-degenerate tri
+        val triCount = (latSegments - 2) * radialSegments * 2 + 2 * radialSegments
+        val indices = IntArray(triCount * 3)
+        var iOut = 0
+        for (j in 0 until latSegments) {
+            val row0 = j * cols
+            val row1 = (j + 1) * cols
+            for (i in 0 until radialSegments) {
+                val v00 = row0 + i
+                val v10 = row0 + i + 1
+                val v01 = row1 + i
+                val v11 = row1 + i + 1
+
+                // Verified outward-facing CCW: (v10 - v00) x (v01 - v00) = +outward normal
+                if (j > 0) {
+                    indices[iOut++] = v00
+                    indices[iOut++] = v10
+                    indices[iOut++] = v01
+                }
+                if (j < latSegments - 1) {
+                    indices[iOut++] = v10
+                    indices[iOut++] = v11
+                    indices[iOut++] = v01
+                }
+            }
+        }
+        check(iOut == indices.size) { "Bolus index fill mismatch: $iOut vs ${indices.size}" }
+
+        return MeshBuffers(
+            vertices = verts,
+            indices = indices,
+            floatsPerVertex = BOLUS_VERTEX_FLOATS,
+        )
+    }
+
+    // =========================================================================
     // OPENGL ES 3.0 VAO / VBO / IBO UPLOADERS
     // =========================================================================
+
+    /**
+     * Uploads the reusable bolus blob geometry + allocates a streaming instanced VBO (`maxInstances * 16` floats)
+     * bound to `loc 2..5` with `glVertexAttribDivisor(loc, 1)` matching `GastricDigestionEngine.packBolusRenderData`.
+     */
+    fun uploadInstancedBolusMesh(
+        mesh: MeshBuffers = getCachedBolusMesh(),
+        maxInstances: Int = MAX_BOLUS_PARTICLES,
+    ): InstancedGpuMesh {
+        require(mesh.floatsPerVertex == BOLUS_VERTEX_FLOATS) {
+            "Expected $BOLUS_VERTEX_FLOATS floats/vertex for bolus blob, got ${mesh.floatsPerVertex}"
+        }
+        val vaos = IntArray(1)
+        val bufs = IntArray(3)
+        GLES30.glGenVertexArrays(1, vaos, 0)
+        GLES30.glGenBuffers(3, bufs, 0)
+        val vao = vaos[0]
+        val geomVbo = bufs[0]
+        val instanceVbo = bufs[1]
+        val ibo = bufs[2]
+
+        val vbb = ByteBuffer.allocateDirect(mesh.vertices.size * 4).order(ByteOrder.nativeOrder())
+        vbb.asFloatBuffer().put(mesh.vertices).position(0)
+        val ibb = ByteBuffer.allocateDirect(mesh.indices.size * 4).order(ByteOrder.nativeOrder())
+        ibb.asIntBuffer().put(mesh.indices).position(0)
+
+        GLES30.glBindVertexArray(vao)
+
+        // Per-vertex unit blob geometry (divisor 0): loc 0 = aPosition, loc 1 = aNormal
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, geomVbo)
+        GLES30.glBufferData(GLES30.GL_ARRAY_BUFFER, mesh.vertices.size * 4, vbb, GLES30.GL_STATIC_DRAW)
+        val geomStride = BOLUS_VERTEX_FLOATS * 4
+        GLES30.glEnableVertexAttribArray(0)
+        GLES30.glVertexAttribPointer(0, 3, GLES30.GL_FLOAT, false, geomStride, 0)
+        GLES30.glVertexAttribDivisor(0, 0)
+        GLES30.glEnableVertexAttribArray(1)
+        GLES30.glVertexAttribPointer(1, 3, GLES30.GL_FLOAT, false, geomStride, 3 * 4)
+        GLES30.glVertexAttribDivisor(1, 0)
+
+        // Per-instance packed bolus attributes (divisor 1, 16 floats = 64 bytes/instance):
+        // loc 2 = aInstPosRad, loc 3 = aInstColor, loc 4 = aInstParams, loc 5 = aInstAxisS
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, instanceVbo)
+        GLES30.glBufferData(
+            GLES30.GL_ARRAY_BUFFER,
+            maxInstances * BOLUS_INSTANCE_FLOATS * 4,
+            null,
+            GLES30.GL_STREAM_DRAW,
+        )
+        val instStride = BOLUS_INSTANCE_FLOATS * 4
+        GLES30.glEnableVertexAttribArray(2)
+        GLES30.glVertexAttribPointer(2, 4, GLES30.GL_FLOAT, false, instStride, 0)
+        GLES30.glVertexAttribDivisor(2, 1)
+        GLES30.glEnableVertexAttribArray(3)
+        GLES30.glVertexAttribPointer(3, 4, GLES30.GL_FLOAT, false, instStride, 4 * 4)
+        GLES30.glVertexAttribDivisor(3, 1)
+        GLES30.glEnableVertexAttribArray(4)
+        GLES30.glVertexAttribPointer(4, 4, GLES30.GL_FLOAT, false, instStride, 8 * 4)
+        GLES30.glVertexAttribDivisor(4, 1)
+        GLES30.glEnableVertexAttribArray(5)
+        GLES30.glVertexAttribPointer(5, 4, GLES30.GL_FLOAT, false, instStride, 12 * 4)
+        GLES30.glVertexAttribDivisor(5, 1)
+
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, ibo)
+        GLES30.glBufferData(GLES30.GL_ELEMENT_ARRAY_BUFFER, mesh.indices.size * 4, ibb, GLES30.GL_STATIC_DRAW)
+
+        GLES30.glBindVertexArray(0)
+        GLES30.glBindBuffer(GLES30.GL_ARRAY_BUFFER, 0)
+        GLES30.glBindBuffer(GLES30.GL_ELEMENT_ARRAY_BUFFER, 0)
+
+        return InstancedGpuMesh(
+            vao = vao,
+            geomVbo = geomVbo,
+            instanceVbo = instanceVbo,
+            ibo = ibo,
+            indexCount = mesh.indexCount,
+            maxInstances = maxInstances,
+        )
+    }
 
     /** Uploads a 22-float mucosa or retroflexed endoscope mesh into a GLES 3.0 VAO (locations 0..5). */
     fun uploadMucosaMesh(mesh: MeshBuffers): GpuMesh {
@@ -1305,5 +1659,10 @@ internal object GastricMeshBuilder {
     private fun smoothMax(a: Float, b: Float, k: Float): Float {
         val h = max(k - abs(a - b), 0f) / max(k, 1e-5f)
         return max(a, b) + h * h * k * 0.25f
+    }
+
+    private fun smoothMin(a: Float, b: Float, k: Float): Float {
+        val h = max(k - abs(a - b), 0f) / max(k, 1e-5f)
+        return min(a, b) - h * h * k * 0.25f
     }
 }

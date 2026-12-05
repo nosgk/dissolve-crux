@@ -545,4 +545,58 @@
     <string name="endo_state_pylorus_closed">Pylorus Closed</string>
     <string name="endo_state_pylorus_open">Pylorus Open</string>
     <string name="endo_reset_view_hint">2x Reset</string>
+
+    <!-- Phase 2: Fullscreen Gastroscopy & Interactive Digestion Simulation -->
+    <string name="endo_fullscreen_enter">Full</string>
+    <string name="endo_fullscreen_exit">Exit</string>
+    <string name="endo_fullscreen_feed_cta">Digest</string>
+    <string name="endo_action_drink_water">Water</string>
+    <string name="endo_action_drink_cola">Cola</string>
+    <string name="endo_action_eat_rice">Rice</string>
+    <string name="endo_action_eat_meal">Meal</string>
+    <string name="endo_action_secrete_acid">Acid</string>
+    <string name="endo_action_trigger_emptying">Empty</string>
+    <string name="endo_action_reset_fasting">Fasting</string>
+
+    <string name="endo_toast_drink_water">Water +120 mL entering via Cardia</string>
+    <string name="endo_toast_drink_cola">Cola +150 mL · CO2 fizz &amp; distension</string>
+    <string name="endo_toast_eat_rice">Rice bolus swallowed · grinding queued</string>
+    <string name="endo_toast_eat_meal">Solid meal swallowed · HCl surge active</string>
+    <string name="endo_toast_secrete_acid">Parietal HCl surge · faster breakdown</string>
+    <string name="endo_toast_trigger_emptying">Antral systole · pyloric emptying squirt</string>
+    <string name="endo_toast_reset_fasting">Reset to healthy fasting (~25 mL clear)</string>
+
+    <string name="endo_phase_fasting">Fasting Rest</string>
+    <string name="endo_phase_swallowing">Swallowing</string>
+    <string name="endo_phase_accommodation">Accommodation</string>
+    <string name="endo_phase_secretion">Acid Secretion</string>
+    <string name="endo_phase_grinding">Antral Grinding</string>
+    <string name="endo_phase_emptying">Pyloric Emptying</string>
+
+    <string name="endo_dash_section_actions">Interactive Feeding &amp; Digestion</string>
+    <string name="endo_dash_section_telemetry">Digestive Physiology &amp; Fullness</string>
+    <string name="endo_dash_fullness_label">Fullness / Volume</string>
+    <string name="endo_dash_fullness_fmt">%1$d / %2$d mL (%3$d%%)</string>
+    <string name="endo_dash_chyme_progress_label">Chyme Breakdown</string>
+    <string name="endo_dash_acid_rate_label">HCl Secretion</string>
+    <string name="endo_dash_rate_fmt">%1$.1f mL/min</string>
+    <string name="endo_dash_emptying_label">Emptying Rate</string>
+    <string name="endo_dash_emptied_total_fmt">Emptied %1$d mL</string>
+    <string name="endo_dash_gas_pressure_label">IGP / CO2 Gas</string>
+    <string name="endo_dash_gas_fmt">%1$d mmHg · %2$d mL</string>
+    <string name="endo_dash_audio_sync_label">Audio Rhythm Sync</string>
+    <string name="endo_dash_slow_wave_label">Gastric Slow Wave</string>
+    <string name="endo_dash_vitals_label">HR &amp; Core Temp</string>
+    <string name="endo_dash_ph_barrier_label">Luminal pH &amp; Barrier</string>
+    <string name="endo_dash_particles_label">Active Tract Contents</string>
+    <string name="endo_dash_particles_fmt">Bolus %1$d · Chyme %2$d · Fizz %3$d</string>
+    <string name="endo_dash_contents_prefix">Contents</string>
+    <string name="endo_dash_contents_fasting">Clear Fasting Mucus (~25 mL)</string>
+    <string name="endo_dash_contents_water_fmt">Water %1$dmL</string>
+    <string name="endo_dash_contents_cola_fmt">Cola %1$dmL</string>
+    <string name="endo_dash_contents_rice_fmt">Rice %1$dg</string>
+    <string name="endo_dash_contents_meal_fmt">Meal %1$dg</string>
+    <string name="endo_dash_contents_acid_fmt">HCl %1$dmL</string>
+    <string name="endo_dash_fizz_fmt">Fizz %1$d%%</string>
+    <string name="endo_osd_pool_active_fmt">Pool %1$d mL</string>
 </resources>

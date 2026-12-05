@@ -16,12 +16,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,7 +57,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,7 +77,11 @@ import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.data.EndoscopyVisualizerMode
 import com.dissolvecrux.app.ui.DissolveTheme
 import com.dissolvecrux.app.ui.StudioTheme
+import com.dissolvecrux.app.ui.gastric3d.GastricDigestionEngine
+import com.dissolvecrux.app.ui.gastric3d.GastricDigestionPhase
+import com.dissolvecrux.app.ui.gastric3d.GastricDigestionSnapshot
 import com.dissolvecrux.app.ui.gastric3d.GastricEndoscopyTextureView
+import com.dissolvecrux.app.ui.gastric3d.GastricIngestAction
 import com.dissolvecrux.app.ui.gastric3d.GastricRenderState
 import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
@@ -86,19 +97,24 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Clinical white-light gastroscopy bezel & OSD palette tokens (clean mucosa, clear mucus, zero bile-yellow tinting)
-private val ScopeBezelVoid = Color(0xFF070506)
-private val ScopeBezelHeader = Color(0xFF140E10)
-private val ScopeBezelHairline = Color(0xFF322227)
-private val MucosaSalmonAccent = Color(0xFFE6978B)
-private val MucosaSalmonSoft = Color(0xFF5A2A2B)
-private val MucusClearCyan = Color(0xFF8CD3DE)
-private val MucusClearSoft = Color(0xFF16353D)
-private val RetroflexPearlAccent = Color(0xFFD6B5E8)
-private val RetroflexPearlSoft = Color(0xFF342240)
-private val OsdClinicalPearl = Color(0xFFF4ECE8)
-private val OsdClinicalMuted = Color(0xFFCBBDB7)
-private val OsdClinicalCyan = Color(0xFFA6E3EC)
+// Clinical white-light gastroscopy bezel, HUD & digestive palette tokens
+internal val ScopeBezelVoid = Color(0xFF070506)
+internal val ScopeBezelHeader = Color(0xFF140E10)
+internal val ScopeBezelSurface = Color(0xFF1A1114)
+internal val ScopeBezelHairline = Color(0xFF35242A)
+internal val MucosaSalmonAccent = Color(0xFFE6978B)
+internal val MucosaSalmonSoft = Color(0xFF5A2A2B)
+internal val MucusClearCyan = Color(0xFF8CD3DE)
+internal val MucusClearSoft = Color(0xFF16353D)
+internal val RetroflexPearlAccent = Color(0xFFD6B5E8)
+internal val RetroflexPearlSoft = Color(0xFF342240)
+internal val ColaAmberAccent = Color(0xFFE5A96A)
+internal val ColaAmberSoft = Color(0xFF472C16)
+internal val RiceCreamAccent = Color(0xFFF2E6D0)
+internal val RiceCreamSoft = Color(0xFF3E352A)
+internal val OsdClinicalPearl = Color(0xFFF4ECE8)
+internal val OsdClinicalMuted = Color(0xFFCBBDB7)
+internal val OsdClinicalCyan = Color(0xFFA6E3EC)
 
 /**
  * Scope observation orientation matched to `@geometry-camera` canonical station poses.
@@ -170,8 +186,8 @@ internal data class GastricStationClinicalProfile(
  */
 internal object GastricClinicalPhysiology {
     const val VIEWPORT_ASPECT_RATIO: Float = 1.0f
-    const val MAX_VIEWPORT_WIDTH_PORTRAIT_DP: Float = 312f
-    const val MAX_VIEWPORT_WIDTH_LANDSCAPE_DP: Float = 264f
+    const val MAX_VIEWPORT_WIDTH_PORTRAIT_DP: Float = 304f
+    const val MAX_VIEWPORT_WIDTH_LANDSCAPE_DP: Float = 260f
 
     // Healthy resting core gastric temperature (normothermic, never febrile 37.8-38.0°C)
     const val CORE_TEMP_MIN_C: Float = 36.9f
@@ -284,7 +300,7 @@ internal object GastricClinicalPhysiology {
                 Locale.US,
                 "pH %.1f→%.1f",
                 profile.proximalTransitionPh,
-                dynamicPh.coerceIn(2.0f, 2.4f),
+                dynamicPh.coerceIn(1.9f, 5.2f),
             )
         } else {
             String.format(Locale.US, "pH %.1f", dynamicPh)
@@ -403,15 +419,18 @@ internal data class ClinicalHudBarSnapshot(
     val pressureMmHg: Int = 8,
     val mucusLakeMl: Int = GastricClinicalPhysiology.FASTING_MUCUS_LAKE_NOMINAL_ML,
     val pressureNormalized: Float = 0.15f,
+    val phase: GastricDigestionPhase = GastricDigestionPhase.FASTING_REST,
+    val capacityPercent: Int = 2,
+    val isActiveDigestion: Boolean = false,
 )
 
 /**
  * Clinical 3D Living Gastric Endoscopy Monitor ("活体胃内窥实景").
  *
  * Renders a centered 1:1 square endoscopic viewport (`aspectRatio(1f)`) powered by OpenGL ES 3.0
- * (`GastricEndoscopyTextureView`) with clinically calibrated physiological telemetry, Left Lateral
- * Decubitus patient metadata, Forward vs J-Turn Retroflexion scope orientation indicators, and
- * smooth audio-reactive rugae & pyloric sphincter dynamics.
+ * (`GastricEndoscopyTextureView`) coupled with [GastricDigestionEngine] for live audio-reactive
+ * organ motility, 3D bolus-to-chyme digestion physics, responsive tactile controls, and seamless
+ * inline <-> full-screen modal transition (`GastricFullscreenDialog`).
  */
 @Composable
 fun GastricEndoscopyVisualizer(
@@ -427,16 +446,19 @@ fun GastricEndoscopyVisualizer(
     modifier: Modifier = Modifier,
 ) {
     val isPreview = LocalInspectionMode.current
+    val haptics = LocalHapticFeedback.current
 
-    // Contextual sub-perspective controls for 胃体 (上/中/下部 & 四壁) + Auto-Tour + Additive touch-drag look offset
+    // Optimistic local station mirror synced with upstream viewMode so taps respond on frame 0
+    var localViewMode by remember(viewMode) { mutableStateOf(viewMode) }
     var bodyZone by remember { mutableStateOf(GastricBodyZone.MID) }
     var bodyWall by remember { mutableStateOf(GastricBodyWall.PANORAMIC) }
     var autoTour by remember { mutableStateOf(false) }
     var autoTourStationIdx by remember { mutableIntStateOf(viewMode.stationIndex) }
     var dragYawOffset by remember { mutableFloatStateOf(0f) }
     var dragPitchOffset by remember { mutableFloatStateOf(0f) }
+    var isFullscreen by remember { mutableStateOf(false) }
 
-    // Pre-allocated 18-band spectrum scratch, viscoelastic physics engine & lock-free GL state bridge
+    // Pre-allocated 18-band spectrum scratch, coupled digestion + camera physics & lock-free GL state
     val scratchBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
     val physics = remember {
         LivingGastricPhysicsEngine(
@@ -464,19 +486,22 @@ fun GastricEndoscopyVisualizer(
     physics.latestIsPlaying = isLiveSignal
     physics.reducedMotion = reducedMotion
     physics.autoTourEnabled = autoTour
-    physics.targetStationIndex = viewMode.stationIndex.toFloat()
+    physics.targetStationIndex = localViewMode.stationIndex.toFloat()
     physics.targetBodyZone = bodyZone.zoneValue
     physics.targetBodyWallPreset = if (autoTour) GastricBodyWall.PANORAMIC.presetIndex else bodyWall.presetIndex
     physics.targetLookYaw = dragYawOffset.coerceIn(-0.55f, 0.55f)
     physics.targetLookPitch = dragPitchOffset.coerceIn(-0.40f, 0.40f)
     physics.publishTo(renderState)
 
-    // Throttled header/footer snapshot (updates only when displayed clinical digits change; zero 60fps layout churn)
+    // Throttled header/footer & fullscreen telemetry snapshots (zero 60fps Compose layout churn)
     var hudBarSnapshot by remember {
-        mutableStateOf(physics.toHudBarSnapshot(viewMode.stationIndex))
+        mutableStateOf(physics.toHudBarSnapshot(localViewMode.stationIndex))
+    }
+    var digestionSnapshot by remember {
+        mutableStateOf(physics.digestionEngine.snapshot(localViewMode.stationIndex))
     }
 
-    // Physics + OSD animation loop (drives lock-free GL3 uniforms at 60 FPS without Compose layout churn)
+    // Single shared 60 FPS physics loop running continuously across inline & fullscreen modes
     var frameTick by remember { mutableLongStateOf(0L) }
     LaunchedEffect(reducedMotion, isPreview) {
         if (isPreview) return@LaunchedEffect
@@ -492,6 +517,7 @@ fun GastricEndoscopyVisualizer(
                 }
                 val nextSnap = physics.toHudBarSnapshot(currentIdx)
                 if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
+                digestionSnapshot = physics.latestDigestionSnapshot
                 frameTick += 1L
             }
         }
@@ -507,10 +533,11 @@ fun GastricEndoscopyVisualizer(
                         autoTourStationIdx = currentIdx
                     }
                     hudSyncAccumSec += dt
-                    if (hudSyncAccumSec >= 0.20f) {
+                    if (hudSyncAccumSec >= 0.18f) {
                         hudSyncAccumSec = 0f
                         val nextSnap = physics.toHudBarSnapshot(currentIdx)
                         if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
+                        digestionSnapshot = physics.latestDigestionSnapshot
                     }
                     frameTick = nowNs
                 }
@@ -519,8 +546,54 @@ fun GastricEndoscopyVisualizer(
         }
     }
 
-    val activeStationIdx = if (autoTour) autoTourStationIdx else viewMode.stationIndex
+    val activeStationIdx = if (autoTour) autoTourStationIdx else localViewMode.stationIndex
     val activeProfile = GastricClinicalPhysiology.profileForStation(activeStationIdx)
+
+    // Unified interactive callbacks shared by Inline and Fullscreen views
+    val handleSelectStation: (EndoscopyVisualizerMode) -> Unit = { station ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        autoTour = false
+        dragYawOffset = 0f
+        dragPitchOffset = 0f
+        localViewMode = station
+        physics.autoTourEnabled = false
+        physics.targetStationIndex = station.stationIndex.toFloat()
+        physics.publishTo(renderState)
+        onSelectViewMode(station)
+    }
+    val handleToggleAutoTour: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        autoTour = !autoTour
+        if (autoTour) {
+            dragYawOffset = 0f
+            dragPitchOffset = 0f
+        }
+        physics.autoTourEnabled = autoTour
+        physics.publishTo(renderState)
+    }
+    val handleSelectBodyZone: (GastricBodyZone) -> Unit = { zone ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        bodyZone = zone
+        dragYawOffset = 0f
+        dragPitchOffset = 0f
+        physics.targetBodyZone = zone.zoneValue
+        physics.publishTo(renderState)
+    }
+    val handleSelectBodyWall: (GastricBodyWall) -> Unit = { wall ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        bodyWall = wall
+        dragYawOffset = 0f
+        dragPitchOffset = 0f
+        physics.targetBodyWallPreset = wall.presetIndex
+        physics.publishTo(renderState)
+    }
+    val handleTriggerDigestionAction: (GastricIngestAction) -> Unit = { action ->
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        physics.triggerDigestionAction(action)
+        physics.publishTo(renderState)
+        digestionSnapshot = physics.latestDigestionSnapshot
+        hudBarSnapshot = physics.toHudBarSnapshot(activeStationIdx)
+    }
 
     // Localized UI & OSD strings resolved cleanly outside DrawScope
     val stationNames = listOf(
@@ -557,6 +630,7 @@ fun GastricEndoscopyVisualizer(
     val hrFmt = tr(R.string.endo_osd_hr_fmt)
     val pressureFmt = tr(R.string.endo_osd_pressure_fmt)
     val mucusLakeFmt = tr(R.string.endo_osd_mucus_lake_fmt)
+    val activePoolFmt = tr(R.string.endo_osd_pool_active_fmt)
     val noFluidPoolLabel = tr(R.string.endo_osd_no_fluid_pool)
     val barrierSurfacePhLabel = tr(R.string.endo_barrier_surface_ph)
     val barrierMucosalPhLabel = tr(R.string.endo_barrier_mucosal_ph)
@@ -578,7 +652,6 @@ fun GastricEndoscopyVisualizer(
         statePylorusOpen = tr(R.string.endo_state_pylorus_open),
     )
 
-    val hasManualLookOffset = abs(dragYawOffset) > 0.02f || abs(dragPitchOffset) > 0.02f
     val activeBarrierCue = when (activeStationIdx) {
         0 -> barrierZLineLabel
         1 -> barrierSurfacePhLabel
@@ -586,14 +659,14 @@ fun GastricEndoscopyVisualizer(
         else -> barrierMucosalPhLabel
     }
 
-    // Reusable OSD paths & shadowed gastroscopy OSD Paint
-    val osdWavePath = remember { Path() }
-    val bezelPath = remember { Path() }
-    val osdPaint = remember {
-        Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            typeface = Typeface.MONOSPACE
-            letterSpacing = 0.03f
-        }
+    val activePhaseLabel = digestionPhaseLabel(hudBarSnapshot.phase)
+    val inlineFluidLabel = when {
+        hudBarSnapshot.isActiveDigestion && activeProfile.hasDependentMucusPool ->
+            String.format(Locale.getDefault(), activePoolFmt, hudBarSnapshot.mucusLakeMl)
+        activeProfile.hasDependentMucusPool ->
+            String.format(Locale.getDefault(), mucusLakeFmt, hudBarSnapshot.mucusLakeMl)
+        hudBarSnapshot.isActiveDigestion -> activePhaseLabel
+        else -> noFluidPoolLabel
     }
 
     Column(
@@ -607,26 +680,26 @@ fun GastricEndoscopyVisualizer(
             )
             .border(1.dp, ScopeBezelHairline, RoundedCornerShape(11.dp))
             .padding(horizontal = 6.dp, vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
         // 1. Clinical Gastroscopy Anatomical Route Bar: 贲门 › 胃底 › 胃体 › 胃角 › 胃窦 › 幽门 + 巡检
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Row(
                 modifier = Modifier
                     .weight(1f)
                     .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(1.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 EndoscopyVisualizerMode.entries.forEachIndexed { idx, station ->
                     val selected = if (autoTour) {
                         activeStationIdx == idx
                     } else {
-                        viewMode == station
+                        localViewMode == station
                     }
                     val isFluidLandmark = station == EndoscopyVisualizerMode.FUNDUS
                     AnatomicalStationPill(
@@ -634,47 +707,35 @@ fun GastricEndoscopyVisualizer(
                         selected = selected,
                         accent = if (isFluidLandmark) MucusClearCyan else MucosaSalmonAccent,
                         container = if (isFluidLandmark) {
-                            MucusClearSoft.copy(alpha = 0.72f)
+                            MucusClearSoft.copy(alpha = 0.78f)
                         } else {
-                            MucosaSalmonSoft.copy(alpha = 0.56f)
+                            MucosaSalmonSoft.copy(alpha = 0.62f)
                         },
-                        onClick = {
-                            autoTour = false
-                            dragYawOffset = 0f
-                            dragPitchOffset = 0f
-                            onSelectViewMode(station)
-                        },
+                        onClick = { handleSelectStation(station) },
                     )
                     if (idx < EndoscopyVisualizerMode.entries.lastIndex) {
                         Text(
                             text = "›",
-                            fontSize = 10.sp,
+                            fontSize = 9.5.sp,
                             color = OsdClinicalMuted.copy(alpha = 0.34f),
-                            modifier = Modifier.padding(horizontal = 1.dp),
                         )
                     }
                 }
             }
 
-            // Auto-Tour (continuous anatomical scope glide Cardia -> Pylorus -> Cardia)
+            // Auto-Tour toggle (always reachable outside horizontal scroll)
             AnatomicalStationPill(
                 label = tr(R.string.endo_auto_tour),
                 selected = autoTour,
                 accent = MucusClearCyan,
-                container = MucusClearSoft.copy(alpha = 0.74f),
+                container = MucusClearSoft.copy(alpha = 0.78f),
                 showLiveDot = autoTour,
-                onClick = {
-                    autoTour = !autoTour
-                    if (autoTour) {
-                        dragYawOffset = 0f
-                        dragPitchOffset = 0f
-                    }
-                },
+                onClick = handleToggleAutoTour,
             )
         }
 
         // 2. Contextual Gastric Body Sub-Perspective Strip (胃体 上/中/下部及四壁)
-        if (viewMode == EndoscopyVisualizerMode.BODY && !autoTour) {
+        if (localViewMode == EndoscopyVisualizerMode.BODY && !autoTour) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -687,7 +748,7 @@ fun GastricEndoscopyVisualizer(
                         label = zoneLabels[idx],
                         selected = bodyZone == zone,
                         accent = MucosaSalmonAccent,
-                        onClick = { bodyZone = zone },
+                        onClick = { handleSelectBodyZone(zone) },
                     )
                 }
                 Box(
@@ -701,17 +762,13 @@ fun GastricEndoscopyVisualizer(
                         label = wallLabels[idx],
                         selected = bodyWall == wall,
                         accent = MucusClearCyan,
-                        onClick = {
-                            bodyWall = wall
-                            dragYawOffset = 0f
-                            dragPitchOffset = 0f
-                        },
+                        onClick = { handleSelectBodyWall(wall) },
                     )
                 }
             }
         }
 
-        // 3. Clinical Inspection Metadata Header (Patient Position, Scope Mode, Core Temp ~37.0°C & Labeled HR)
+        // 3. Flat Non-Button Clinical Inspection Metadata Header (Patient Position, Scope Mode, Core Temp & HR)
         ClinicalMetadataHeaderRow(
             patientPositionLabel = patientPositionLabel,
             scopeMode = activeProfile.scopeMode,
@@ -727,7 +784,26 @@ fun GastricEndoscopyVisualizer(
             modifier = Modifier.fillMaxWidth(),
             contentAlignment = Alignment.Center,
         ) {
-            Box(
+            GastricViewportCanvasSurface(
+                renderState = renderState,
+                physics = physics,
+                telemetry = telemetry,
+                osdStrings = osdStrings,
+                frameTick = frameTick,
+                dragYawOffset = dragYawOffset,
+                dragPitchOffset = dragPitchOffset,
+                onUpdateDragOffset = { nextYaw, nextPitch ->
+                    dragYawOffset = nextYaw
+                    dragPitchOffset = nextPitch
+                },
+                onResetDragOffset = {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    dragYawOffset = 0f
+                    dragPitchOffset = 0f
+                },
+                resetViewHintLabel = resetViewHintLabel,
+                mountGlSurface = !isPreview && !isFullscreen,
+                isPreview = isPreview,
                 modifier = Modifier
                     .widthIn(
                         max = if (isLandscape) {
@@ -737,104 +813,253 @@ fun GastricEndoscopyVisualizer(
                         },
                     )
                     .fillMaxWidth()
-                    .aspectRatio(GastricClinicalPhysiology.VIEWPORT_ASPECT_RATIO)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ScopeBezelVoid)
-                    .border(0.9.dp, ScopeBezelHairline, RoundedCornerShape(10.dp))
-                    .pointerInput(Unit) {
-                        detectTapGestures(
-                            onDoubleTap = {
-                                dragYawOffset = 0f
-                                dragPitchOffset = 0f
-                            },
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        detectDragGestures(
-                            onDrag = { change, dragAmount ->
-                                change.consume()
-                                val scaleX = 1.15f / max(size.width.toFloat(), 120f)
-                                val scaleY = 1.00f / max(size.height.toFloat(), 120f)
-                                dragYawOffset = (dragYawOffset + dragAmount.x * scaleX).coerceIn(-0.52f, 0.52f)
-                                dragPitchOffset = (dragPitchOffset - dragAmount.y * scaleY).coerceIn(-0.38f, 0.38f)
-                            },
-                        )
-                    },
-            ) {
-                if (!isPreview) {
-                    GastricGl3ViewportHost(
-                        renderState = renderState,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-
-                // Crisp non-intrusive Corner OSD + Clinical Rounded-Octagon Scope Aperture Bezel
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    @Suppress("UNUSED_VARIABLE")
-                    val tick = frameTick
-
-                    val w = size.width
-                    val h = size.height
-                    if (w <= 4f || h <= 4f) return@Canvas
-
-                    if (isPreview) {
-                        drawPreviewInspectionBackdrop()
-                    }
-
-                    drawClinicalOctagonApertureBezel(bezelPath)
-
-                    drawLivingGastroscopyOsd(
-                        physics = physics,
-                        telemetry = telemetry,
-                        osdStrings = osdStrings,
-                        osdPaint = osdPaint,
-                        wavePath = osdWavePath,
-                    )
-                }
-
-                if (hasManualLookOffset) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 22.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(ScopeBezelVoid.copy(alpha = 0.72f))
-                            .border(0.6.dp, MucusClearCyan.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
-                            .clickable {
-                                dragYawOffset = 0f
-                                dragPitchOffset = 0f
-                            }
-                            .padding(horizontal = 6.dp, vertical = 2.dp),
-                    ) {
-                        Text(
-                            text = resetViewHintLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontSize = 8.5.sp,
-                            color = OsdClinicalCyan,
-                            maxLines = 1,
-                        )
-                    }
-                }
-            }
+                    .aspectRatio(GastricClinicalPhysiology.VIEWPORT_ASPECT_RATIO),
+            )
         }
 
-        // 5. Clinical Physiological Telemetry Footer (Context-Aware Fasting Fluid mL, Barrier Cue, Luminal mmHg)
+        // 5. Flat Clinical Telemetry Footer + Clickable Digest & Fullscreen Buttons
         ClinicalTelemetryFooterRow(
-            hasDependentMucusPool = activeProfile.hasDependentMucusPool,
-            fluidStatusLabel = if (activeProfile.hasDependentMucusPool) {
-                String.format(Locale.getDefault(), mucusLakeFmt, hudBarSnapshot.mucusLakeMl)
-            } else {
-                noFluidPoolLabel
-            },
+            hasDependentMucusPool = activeProfile.hasDependentMucusPool || hudBarSnapshot.isActiveDigestion,
+            fluidStatusLabel = inlineFluidLabel,
             barrierCueLabel = activeBarrierCue,
             pressureLabel = String.format(Locale.getDefault(), pressureFmt, hudBarSnapshot.pressureMmHg),
             pressureNormalized = hudBarSnapshot.pressureNormalized,
+            feedCtaLabel = tr(R.string.endo_fullscreen_feed_cta),
+            fullscreenLabel = tr(R.string.endo_fullscreen_enter),
+            onOpenFullscreen = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                isFullscreen = true
+            },
+        )
+    }
+
+    // Edge-to-Edge Fullscreen Endoscopy & Interactive Digestion Modal (single shared GL state)
+    if (isFullscreen) {
+        GastricFullscreenDialog(
+            renderState = renderState,
+            physics = physics,
+            telemetry = telemetry,
+            digestionSnapshot = digestionSnapshot,
+            hudBarSnapshot = hudBarSnapshot,
+            osdStrings = osdStrings,
+            frameTick = frameTick,
+            isPreview = isPreview,
+            isLandscape = isLandscape,
+            selectedViewMode = localViewMode,
+            activeStationIdx = activeStationIdx,
+            bodyZone = bodyZone,
+            bodyWall = bodyWall,
+            autoTour = autoTour,
+            dragYawOffset = dragYawOffset,
+            dragPitchOffset = dragPitchOffset,
+            stationNames = stationNames,
+            zoneLabels = zoneLabels,
+            wallLabels = wallLabels,
+            stationSubLabels = stationSubLabels,
+            activeBarrierCue = activeBarrierCue,
+            onSelectStation = handleSelectStation,
+            onToggleAutoTour = handleToggleAutoTour,
+            onSelectBodyZone = handleSelectBodyZone,
+            onSelectBodyWall = handleSelectBodyWall,
+            onUpdateDragOffset = { nextYaw, nextPitch ->
+                dragYawOffset = nextYaw
+                dragPitchOffset = nextPitch
+            },
+            onResetDragOffset = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                dragYawOffset = 0f
+                dragPitchOffset = 0f
+            },
+            onTriggerDigestionAction = handleTriggerDigestionAction,
+            onDismiss = {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                isFullscreen = false
+            },
         )
     }
 }
 
+/**
+ * Shared 1:1 square GL + Canvas OSD + Rounded-Octagon Bezel + Drag/Double-Tap viewport
+ * used identically by both the inline rack monitor and [GastricFullscreenDialog].
+ */
 @Composable
-private fun ClinicalMetadataHeaderRow(
+internal fun GastricViewportCanvasSurface(
+    renderState: GastricRenderState,
+    physics: LivingGastricPhysicsEngine,
+    telemetry: AudioTelemetrySnapshot,
+    osdStrings: LivingGastroOsdStrings,
+    frameTick: Long,
+    dragYawOffset: Float,
+    dragPitchOffset: Float,
+    onUpdateDragOffset: (Float, Float) -> Unit,
+    onResetDragOffset: () -> Unit,
+    resetViewHintLabel: String,
+    mountGlSurface: Boolean,
+    isPreview: Boolean,
+    modifier: Modifier = Modifier,
+    actionBannerText: String? = null,
+) {
+    val osdWavePath = remember { Path() }
+    val bezelPath = remember { Path() }
+    val osdPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            typeface = Typeface.MONOSPACE
+            letterSpacing = 0.03f
+        }
+    }
+    var curYaw by remember { mutableFloatStateOf(dragYawOffset) }
+    var curPitch by remember { mutableFloatStateOf(dragPitchOffset) }
+    curYaw = dragYawOffset
+    curPitch = dragPitchOffset
+
+    val hasManualLookOffset = abs(dragYawOffset) > 0.02f || abs(dragPitchOffset) > 0.02f
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(ScopeBezelVoid)
+            .border(0.9.dp, ScopeBezelHairline, RoundedCornerShape(10.dp))
+            .pointerInput(Unit) {
+                detectTapGestures(
+                    onDoubleTap = { onResetDragOffset() },
+                )
+            }
+            .pointerInput(Unit) {
+                detectDragGestures(
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        val scaleX = 1.15f / max(size.width.toFloat(), 120f)
+                        val scaleY = 1.00f / max(size.height.toFloat(), 120f)
+                        val nextYaw = (curYaw + dragAmount.x * scaleX).coerceIn(-0.52f, 0.52f)
+                        val nextPitch = (curPitch - dragAmount.y * scaleY).coerceIn(-0.38f, 0.38f)
+                        curYaw = nextYaw
+                        curPitch = nextPitch
+                        onUpdateDragOffset(nextYaw, nextPitch)
+                    },
+                )
+            },
+    ) {
+        if (mountGlSurface) {
+            GastricGl3ViewportHost(
+                renderState = renderState,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        // Crisp non-intrusive Corner OSD + Clinical Rounded-Octagon Scope Aperture Bezel
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            @Suppress("UNUSED_VARIABLE")
+            val tick = frameTick
+
+            val w = size.width
+            val h = size.height
+            if (w <= 4f || h <= 4f) return@Canvas
+
+            if (isPreview) {
+                drawPreviewInspectionBackdrop()
+            }
+
+            drawClinicalOctagonApertureBezel(bezelPath)
+
+            drawLivingGastroscopyOsd(
+                physics = physics,
+                telemetry = telemetry,
+                osdStrings = osdStrings,
+                osdPaint = osdPaint,
+                wavePath = osdWavePath,
+            )
+        }
+
+        if (!actionBannerText.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = 24.dp, start = 14.dp, end = 14.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(ScopeBezelVoid.copy(alpha = 0.80f))
+                    .border(0.75.dp, MucusClearCyan.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    .padding(horizontal = 9.dp, vertical = 4.dp),
+            ) {
+                Text(
+                    text = actionBannerText,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OsdClinicalPearl,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        if (hasManualLookOffset) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 20.dp)
+                    .heightIn(min = 28.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(ScopeBezelVoid.copy(alpha = 0.78f))
+                    .border(0.7.dp, MucusClearCyan.copy(alpha = 0.55f), RoundedCornerShape(6.dp))
+                    .clickable(onClick = onResetDragOffset)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = resetViewHintLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.8.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = OsdClinicalCyan,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FullscreenTriggerButton(
+    label: String,
+    onClick: () -> Unit,
+) {
+    Box(
+        modifier = Modifier
+            .heightIn(min = 30.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .background(MucusClearSoft.copy(alpha = 0.72f))
+                .border(0.75.dp, MucusClearCyan.copy(alpha = 0.72f), RoundedCornerShape(5.dp))
+                .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Fullscreen,
+                contentDescription = label,
+                tint = OsdClinicalCyan,
+                modifier = Modifier.size(12.dp),
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 8.6.sp,
+                fontWeight = FontWeight.Bold,
+                color = OsdClinicalCyan,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun ClinicalMetadataHeaderRow(
     patientPositionLabel: String,
     scopeMode: EndoscopyScopeMode,
     scopeForwardLabel: String,
@@ -845,12 +1070,12 @@ private fun ClinicalMetadataHeaderRow(
 ) {
     val isRetro = scopeMode == EndoscopyScopeMode.RETROFLEXION
     val scopeAccent = if (isRetro) RetroflexPearlAccent else MucusClearCyan
-    val scopeContainer = if (isRetro) RetroflexPearlSoft.copy(alpha = 0.78f) else MucusClearSoft.copy(alpha = 0.62f)
+    val scopeContainer = if (isRetro) RetroflexPearlSoft.copy(alpha = 0.65f) else MucusClearSoft.copy(alpha = 0.45f)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 2.dp),
+            .padding(horizontal = 2.dp, vertical = 1.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -860,26 +1085,37 @@ private fun ClinicalMetadataHeaderRow(
                 .horizontalScroll(rememberScrollState())
                 .padding(end = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            ClinicalMetaBadge(
+            // Flat inline clinical telemetry tags (distinct from interactive bordered buttons)
+            Text(
                 text = patientPositionLabel,
-                textColor = OsdClinicalMuted,
-                borderColor = ScopeBezelHairline,
-                containerColor = ScopeBezelVoid.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 8.8.sp,
+                color = OsdClinicalMuted.copy(alpha = 0.78f),
+                maxLines = 1,
             )
-            ClinicalMetaBadge(
-                text = if (isRetro) scopeRetroflexLabel else scopeForwardLabel,
-                textColor = scopeAccent,
-                borderColor = scopeAccent.copy(alpha = 0.58f),
-                containerColor = scopeContainer,
-                bold = true,
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .background(scopeContainer)
+                    .padding(horizontal = 4.5.dp, vertical = 1.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = if (isRetro) scopeRetroflexLabel else scopeForwardLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.6.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scopeAccent,
+                    maxLines = 1,
+                )
+            }
             Text(
                 text = landmarkSubLabel,
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = 9.2.sp,
-                color = OsdClinicalPearl.copy(alpha = 0.86f),
+                fontSize = 9.0.sp,
+                color = OsdClinicalPearl.copy(alpha = 0.88f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -892,7 +1128,7 @@ private fun ClinicalMetadataHeaderRow(
             Text(
                 text = String.format(Locale.US, "%.1f°C", tempTenths / 10f),
                 style = MaterialTheme.typography.labelSmall.tabularNums(),
-                fontSize = 9.2.sp,
+                fontSize = 9.0.sp,
                 fontWeight = FontWeight.Medium,
                 color = OsdClinicalPearl.copy(alpha = 0.90f),
                 maxLines = 1,
@@ -900,7 +1136,7 @@ private fun ClinicalMetadataHeaderRow(
             Text(
                 text = hrLabel,
                 style = MaterialTheme.typography.labelSmall.tabularNums(),
-                fontSize = 9.0.sp,
+                fontSize = 8.8.sp,
                 fontWeight = FontWeight.Medium,
                 color = MucosaSalmonAccent.copy(alpha = 0.92f),
                 maxLines = 1,
@@ -916,100 +1152,121 @@ private fun ClinicalTelemetryFooterRow(
     barrierCueLabel: String,
     pressureLabel: String,
     pressureNormalized: Float,
+    feedCtaLabel: String,
+    fullscreenLabel: String,
+    onOpenFullscreen: () -> Unit,
 ) {
     val pressureAccent = if (pressureNormalized >= 0.60f) MucosaSalmonAccent else OsdClinicalCyan
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        // Context-aware clear fasting mucus lake readout (mL in Fundus/Body vs No Pool in Cardia/Angle/Antrum/Pylorus)
+        // Left: flat non-button clinical readout strip
         Row(
             modifier = Modifier
-                .clip(RoundedCornerShape(5.dp))
-                .background(
-                    if (hasDependentMucusPool) MucusClearSoft.copy(alpha = 0.62f) else ScopeBezelVoid.copy(alpha = 0.72f),
+                .weight(1f)
+                .horizontalScroll(rememberScrollState())
+                .padding(end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.5.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(4.5.dp)
+                        .clip(CircleShape)
+                        .background(if (hasDependentMucusPool) MucusClearCyan else OsdClinicalMuted.copy(alpha = 0.45f)),
                 )
-                .border(
-                    width = 0.6.dp,
-                    color = if (hasDependentMucusPool) MucusClearCyan.copy(alpha = 0.55f) else ScopeBezelHairline.copy(alpha = 0.6f),
-                    shape = RoundedCornerShape(5.dp),
+                Text(
+                    text = fluidStatusLabel,
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    fontSize = 8.6.sp,
+                    fontWeight = if (hasDependentMucusPool) FontWeight.SemiBold else FontWeight.Normal,
+                    color = if (hasDependentMucusPool) OsdClinicalCyan else OsdClinicalMuted.copy(alpha = 0.78f),
+                    maxLines = 1,
                 )
-                .padding(horizontal = 6.dp, vertical = 2.dp),
+            }
+            Text(
+                text = "·",
+                fontSize = 9.sp,
+                color = OsdClinicalMuted.copy(alpha = 0.40f),
+            )
+            Text(
+                text = barrierCueLabel,
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                fontSize = 8.5.sp,
+                color = OsdClinicalPearl.copy(alpha = 0.76f),
+                maxLines = 1,
+            )
+            Text(
+                text = "·",
+                fontSize = 9.sp,
+                color = OsdClinicalMuted.copy(alpha = 0.40f),
+            )
+            Text(
+                text = pressureLabel,
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                fontSize = 8.6.sp,
+                fontWeight = if (pressureNormalized >= 0.55f) FontWeight.SemiBold else FontWeight.Medium,
+                color = pressureAccent,
+                maxLines = 1,
+            )
+        }
+
+        // Right: unmistakable clickable Digest + Fullscreen buttons (>= 30dp touch targets)
+        Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Box(
                 modifier = Modifier
-                    .size(4.5.dp)
-                    .clip(CircleShape)
-                    .background(if (hasDependentMucusPool) MucusClearCyan else OsdClinicalMuted.copy(alpha = 0.45f)),
-            )
-            Text(
-                text = fluidStatusLabel,
-                style = MaterialTheme.typography.labelSmall.tabularNums(),
-                fontSize = 8.8.sp,
-                fontWeight = if (hasDependentMucusPool) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (hasDependentMucusPool) OsdClinicalCyan else OsdClinicalMuted.copy(alpha = 0.78f),
-                maxLines = 1,
+                    .heightIn(min = 30.dp)
+                    .clickable(onClick = onOpenFullscreen)
+                    .padding(vertical = 2.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(MucosaSalmonSoft.copy(alpha = 0.58f))
+                        .border(0.75.dp, MucosaSalmonAccent.copy(alpha = 0.68f), RoundedCornerShape(5.dp))
+                        .padding(horizontal = 5.5.dp, vertical = 2.5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Restaurant,
+                        contentDescription = feedCtaLabel,
+                        tint = MucosaSalmonAccent,
+                        modifier = Modifier.size(11.dp),
+                    )
+                    Text(
+                        text = feedCtaLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 8.6.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OsdClinicalPearl,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            FullscreenTriggerButton(
+                label = fullscreenLabel,
+                onClick = onOpenFullscreen,
             )
         }
-
-        // Mucus-bicarbonate barrier / anatomical junction cue
-        ClinicalMetaBadge(
-            text = barrierCueLabel,
-            textColor = OsdClinicalPearl.copy(alpha = 0.84f),
-            borderColor = ScopeBezelHairline.copy(alpha = 0.72f),
-            containerColor = ScopeBezelVoid.copy(alpha = 0.72f),
-        )
-
-        // Intraluminal contraction pressure in mmHg
-        ClinicalMetaBadge(
-            text = pressureLabel,
-            textColor = pressureAccent,
-            borderColor = pressureAccent.copy(alpha = 0.50f),
-            containerColor = if (pressureNormalized >= 0.60f) {
-                MucosaSalmonSoft.copy(alpha = 0.52f)
-            } else {
-                ScopeBezelVoid.copy(alpha = 0.75f)
-            },
-            bold = pressureNormalized >= 0.55f,
-        )
     }
 }
 
 @Composable
-private fun ClinicalMetaBadge(
-    text: String,
-    textColor: Color,
-    borderColor: Color,
-    containerColor: Color,
-    bold: Boolean = false,
-) {
-    Box(
-        modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(containerColor)
-            .border(0.6.dp, borderColor, RoundedCornerShape(5.dp))
-            .padding(horizontal = 5.5.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.tabularNums(),
-            fontSize = 8.8.sp,
-            fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Normal,
-            color = textColor,
-            maxLines = 1,
-        )
-    }
-}
-
-@Composable
-private fun GastricGl3ViewportHost(
+internal fun GastricGl3ViewportHost(
     renderState: GastricRenderState,
     modifier: Modifier = Modifier,
 ) {
@@ -1019,7 +1276,10 @@ private fun GastricGl3ViewportHost(
     DisposableEffect(lifecycleOwner, glViewRef) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_RESUME -> glViewRef?.setHostPaused(false)
+                Lifecycle.Event.ON_RESUME -> {
+                    glViewRef?.setHostPaused(false)
+                    glViewRef?.requestImmediateRefresh()
+                }
                 Lifecycle.Event.ON_PAUSE -> glViewRef?.setHostPaused(true)
                 else -> Unit
             }
@@ -1033,8 +1293,11 @@ private fun GastricGl3ViewportHost(
 
     AndroidView(
         factory = { context ->
-            GastricEndoscopyTextureView(context = context, renderState = renderState).also {
-                glViewRef = it
+            GastricEndoscopyTextureView(context = context, renderState = renderState).also { view ->
+                view.isClickable = false
+                view.isFocusable = false
+                glViewRef = view
+                view.requestImmediateRefresh()
             }
         },
         modifier = modifier,
@@ -1045,12 +1308,12 @@ private fun GastricGl3ViewportHost(
     )
 }
 
-private fun DrawScope.drawPreviewInspectionBackdrop() {
+internal fun DrawScope.drawPreviewInspectionBackdrop() {
     drawRect(
         brush = Brush.radialGradient(
             0.00f to Color(0xFF421C1D),
-            0.38f to Color(0xFFD17D70),
-            0.76f to Color(0xFF8C413C),
+            0.38f to Color(0xFFC86C5E),
+            0.76f to Color(0xFF7B312E),
             1.00f to Color(0xFF0A0506),
             center = Offset(size.width * 0.44f, size.height * 0.46f),
             radius = max(size.width, size.height) * 0.66f,
@@ -1062,7 +1325,7 @@ private fun DrawScope.drawPreviewInspectionBackdrop() {
  * Draws a non-intrusive clinical rounded-octagon endoscopic monitor rim inside the 1:1 square
  * viewport, complementing the GLSL optical vignette without obscuring anatomical landmarks.
  */
-private fun DrawScope.drawClinicalOctagonApertureBezel(path: Path) {
+internal fun DrawScope.drawClinicalOctagonApertureBezel(path: Path) {
     val w = size.width
     val h = size.height
     val inset = 2.dp.toPx()
@@ -1109,82 +1372,115 @@ private fun DrawScope.drawClinicalOctagonApertureBezel(path: Path) {
 }
 
 @Composable
-private fun AnatomicalStationPill(
+internal fun AnatomicalStationPill(
     label: String,
     selected: Boolean,
     accent: Color,
     container: Color,
     showLiveDot: Boolean = false,
+    largeTouchTarget: Boolean = false,
     onClick: () -> Unit,
 ) {
     val palette = StudioTheme.colors
-    Row(
+    // Generous outer touch target wrapper keeps pill visual sleek while ensuring 100% reliable finger taps
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(if (selected) container else Color.Transparent)
-            .border(
-                width = if (selected) 0.85.dp else 0.5.dp,
-                color = if (selected) accent.copy(alpha = 0.78f) else ScopeBezelHairline.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(6.dp),
-            )
+            .heightIn(min = if (largeTouchTarget) 38.dp else 32.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 3.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+            .padding(vertical = if (largeTouchTarget) 3.dp else 2.5.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        if (showLiveDot) {
-            Box(
-                modifier = Modifier
-                    .size(5.dp)
-                    .clip(CircleShape)
-                    .background(accent),
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(6.dp))
+                .background(if (selected) container else Color.Transparent)
+                .border(
+                    width = if (selected) 0.9.dp else 0.55.dp,
+                    color = if (selected) accent.copy(alpha = 0.84f) else ScopeBezelHairline.copy(alpha = 0.65f),
+                    shape = RoundedCornerShape(6.dp),
+                )
+                .padding(
+                    horizontal = if (largeTouchTarget) 9.dp else 5.5.dp,
+                    vertical = if (largeTouchTarget) 5.dp else 3.5.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
+            if (showLiveDot) {
+                Box(
+                    modifier = Modifier
+                        .size(5.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                )
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = if (largeTouchTarget) 10.6.sp else 9.4.sp,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                color = if (selected) accent else palette.textSecondary.copy(alpha = 0.86f),
+                maxLines = 1,
+                overflow = TextOverflow.Clip,
             )
         }
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            fontSize = 9.8.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) accent else palette.textSecondary.copy(alpha = 0.82f),
-            maxLines = 1,
-            overflow = TextOverflow.Clip,
-        )
     }
 }
 
 @Composable
-private fun SubPerspectiveChip(
+internal fun SubPerspectiveChip(
     label: String,
     selected: Boolean,
     accent: Color,
+    largeTouchTarget: Boolean = false,
     onClick: () -> Unit,
 ) {
     val palette = StudioTheme.colors
     Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(if (selected) accent.copy(alpha = 0.22f) else ScopeBezelVoid.copy(alpha = 0.7f))
-            .border(
-                width = if (selected) 0.75.dp else 0.5.dp,
-                color = if (selected) accent.copy(alpha = 0.65f) else ScopeBezelHairline.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(5.dp),
-            )
+            .heightIn(min = if (largeTouchTarget) 34.dp else 30.dp)
             .clickable(onClick = onClick)
-            .padding(horizontal = 5.5.dp, vertical = 1.5.dp),
+            .padding(vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall.tabularNums(),
-            fontSize = 8.8.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (selected) accent else palette.textSecondary.copy(alpha = 0.76f),
-            maxLines = 1,
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(5.dp))
+                .background(if (selected) accent.copy(alpha = 0.24f) else ScopeBezelVoid.copy(alpha = 0.72f))
+                .border(
+                    width = if (selected) 0.85.dp else 0.55.dp,
+                    color = if (selected) accent.copy(alpha = 0.72f) else ScopeBezelHairline.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(5.dp),
+                )
+                .padding(
+                    horizontal = if (largeTouchTarget) 8.dp else 6.5.dp,
+                    vertical = if (largeTouchTarget) 4.dp else 2.5.dp,
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.tabularNums(),
+                fontSize = if (largeTouchTarget) 9.8.sp else 8.8.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (selected) accent else palette.textSecondary.copy(alpha = 0.80f),
+                maxLines = 1,
+            )
+        }
     }
 }
 
-private data class LivingGastroOsdStrings(
+@Composable
+internal fun digestionPhaseLabel(phase: GastricDigestionPhase): String = when (phase) {
+    GastricDigestionPhase.FASTING_REST -> tr(R.string.endo_phase_fasting)
+    GastricDigestionPhase.SWALLOWING_ENTRY -> tr(R.string.endo_phase_swallowing)
+    GastricDigestionPhase.RECEPTIVE_RELAXATION -> tr(R.string.endo_phase_accommodation)
+    GastricDigestionPhase.ACID_SECRETION -> tr(R.string.endo_phase_secretion)
+    GastricDigestionPhase.ANTRAL_GRINDING -> tr(R.string.endo_phase_grinding)
+    GastricDigestionPhase.PYLORIC_EMPTYING -> tr(R.string.endo_phase_emptying)
+}
+
+internal data class LivingGastroOsdStrings(
     val stationNames: List<String>,
     val scopeForward: String,
     val scopeRetroflex: String,
@@ -1199,7 +1495,7 @@ private data class LivingGastroOsdStrings(
 )
 
 // =============================================================================
-// VISCOELASTIC SMOOTH-MUSCLE, RUGAE UNDULATION, PYLORIC SPHINCTER & CLINICAL PHYSICS
+// VISCOELASTIC CAMERA + COUPLED DIGESTION ENGINE BRIDGE (PURE JVM TESTABLE)
 // =============================================================================
 
 internal class OrganicViscoSpring(initial: Float = 0f) {
@@ -1225,6 +1521,9 @@ internal class OrganicViscoSpring(initial: Float = 0f) {
 internal class LivingGastricPhysicsEngine(
     initialStation: Float = 2f,
     isPreview: Boolean = false,
+    val digestionEngine: GastricDigestionEngine = GastricDigestionEngine(
+        initialTimeSec = if (isPreview) 3.1f else 0.6f,
+    ),
 ) {
     @Volatile var latestBands: AudioBandEnergies = AudioBandEnergies.Silent
     @Volatile var latestReverbWet: Float = 0.35f
@@ -1239,79 +1538,68 @@ internal class LivingGastricPhysicsEngine(
     @Volatile var targetLookYaw: Float = 0f
     @Volatile var targetLookPitch: Float = 0f
 
-    var timeSec: Float = if (isPreview) 3.1f else 0.6f
     private var tourPhase: Float = initialStation.coerceIn(0f, 5f)
-
-    // Continuously advancing peristalsis & pyloric sphincter opening/closing phases (radians)
-    var peristalsisPhase: Float = if (isPreview) 1.4f else 0.0f
-        private set
-    private var pylorusCyclePhase: Float = if (isPreview) 0.65f else 0.35f
-
-    private val initialProfile = GastricClinicalPhysiology.profileForStation(initialStation.roundToInt())
+    private val initialIdx = initialStation.roundToInt().coerceIn(0, 5)
+    private val initialProfile = GastricClinicalPhysiology.profileForStation(initialIdx)
 
     // Smooth camera & anatomical position springs
     private val stationSpring = OrganicViscoSpring(initialStation.coerceIn(0f, 5f))
     private val bodyZoneSpring = OrganicViscoSpring(0.50f)
     private val lookYawSpring = OrganicViscoSpring(0f)
     private val lookPitchSpring = OrganicViscoSpring(0f)
-
-    // Smooth-muscle, audio-driven rugae, pyloric sphincter & physiological telemetry springs
-    private val audioEnvSpring = OrganicViscoSpring(if (isPreview) 0.42f else 0.14f)
-    private val clenchSpring = OrganicViscoSpring(if (isPreview) 0.34f else 0.14f)
-    private val rugaeAmpSpring = OrganicViscoSpring(if (isPreview) 0.48f else 0.18f)
-    private val waveFreqSpring = OrganicViscoSpring(if (isPreview) 1.05f else 0.88f)
-    private val pylorusApertureSpring = OrganicViscoSpring(if (isPreview) 0.72f else 0.78f)
-    private val fluidLevelSpring = OrganicViscoSpring(0.35f)
-    private val sloshTiltSpring = OrganicViscoSpring(0f)
     private val tremorSpring = OrganicViscoSpring(if (isPreview) 0.20f else 0.05f)
-    private val bubbleActSpring = OrganicViscoSpring(if (isPreview) 0.38f else 0.20f)
 
-    // Calibrated clinical telemetry springs
+    // Smooth station-transition springs for HUD pH & pressure
     private val phSpring = OrganicViscoSpring(initialProfile.baselineLuminalPh)
-    private val tempSpring = OrganicViscoSpring(GastricClinicalPhysiology.CORE_TEMP_NOMINAL_C)
-    private val slowWaveSpring = OrganicViscoSpring(GastricClinicalPhysiology.SLOW_WAVE_NOMINAL_CPM)
-    private val heartRateSpring = OrganicViscoSpring(GastricClinicalPhysiology.HEART_RATE_NOMINAL_BPM.toFloat())
     private val pressureSpring = OrganicViscoSpring(initialProfile.basalPressureMmHg + 1.5f)
-
     private var prevLowBass: Float = 0f
-    private var prevEnergy: Float = 0f
+
+    @Volatile
+    var latestDigestionSnapshot: GastricDigestionSnapshot = digestionEngine.snapshot(initialIdx)
+        private set
 
     // Read-only live physics state for GPU renderer, OSD & JVM tests
+    val timeSec: Float get() = latestDigestionSnapshot.timeSec
     val stationPos: Float get() = stationSpring.value.coerceIn(0f, 5f)
     val bodyZone: Float get() = bodyZoneSpring.value.coerceIn(0f, 1f)
     val bodyWallPreset: Int get() = if (autoTourEnabled) 0 else targetBodyWallPreset.coerceIn(0, 4)
     val lookYaw: Float get() = lookYawSpring.value.coerceIn(-0.60f, 0.60f)
     val lookPitch: Float get() = lookPitchSpring.value.coerceIn(-0.42f, 0.42f)
-    val audioEnvelope: Float get() = audioEnvSpring.value.coerceIn(0f, 1f)
-    val clench: Float get() = clenchSpring.value.coerceIn(0f, 1f)
-    val rugaeAmplitude: Float get() = rugaeAmpSpring.value.coerceIn(0.08f, 1f)
+    val audioEnvelope: Float get() = latestDigestionSnapshot.audioEnvelope.coerceIn(0f, 1f)
+    val rugaeAmplitude: Float get() = latestDigestionSnapshot.rugaeUndulation.coerceIn(0.08f, 1f)
     val waveAmp: Float get() = rugaeAmplitude
-    val waveFreq: Float get() = waveFreqSpring.value.coerceIn(0.65f, 1.85f)
-    val pylorusAperture: Float get() = pylorusApertureSpring.value.coerceIn(0f, 1f)
-    val fluidLevel: Float get() = fluidLevelSpring.value.coerceIn(0.20f, 0.62f)
-    val sloshTilt: Float get() = sloshTiltSpring.value.coerceIn(-0.12f, 0.12f)
+    val clench: Float
+        get() = max(
+            latestDigestionSnapshot.rugaeContraction,
+            latestDigestionSnapshot.peristalsisWaveStrength * 0.82f,
+        ).coerceIn(0f, 1f)
+    val waveFreq: Float get() = latestDigestionSnapshot.waveFreq.coerceIn(0.65f, 1.85f)
+    val peristalsisPhase: Float get() = latestDigestionSnapshot.peristalsisPhase
+    val pylorusAperture: Float get() = latestDigestionSnapshot.pylorusAperture.coerceIn(0f, 1f)
+    val fluidLevel: Float get() = latestDigestionSnapshot.fluidLevelNormalized.coerceIn(0.12f, 0.95f)
+    val sloshTilt: Float get() = latestDigestionSnapshot.fluidSloshTilt.coerceIn(-0.14f, 0.14f)
     val tremor: Float get() = tremorSpring.value.coerceIn(0f, 1f)
-    val bubbleActivity: Float get() = bubbleActSpring.value.coerceIn(0f, 1f)
+    val bubbleActivity: Float get() = latestDigestionSnapshot.bubbleActivity.coerceIn(0f, 1f)
 
     // Calibrated clinical readouts
-    val dynamicPh: Float get() = phSpring.value.coerceIn(1.5f, 4.6f)
+    val dynamicPh: Float get() = phSpring.value.coerceIn(1.35f, 5.5f)
     val bodyTempC: Float
-        get() = tempSpring.value.coerceIn(
+        get() = latestDigestionSnapshot.coreTempC.coerceIn(
             GastricClinicalPhysiology.CORE_TEMP_MIN_C,
             GastricClinicalPhysiology.CORE_TEMP_MAX_C,
         )
     val slowWaveCpm: Float
-        get() = slowWaveSpring.value.coerceIn(
+        get() = latestDigestionSnapshot.slowWaveCpm.coerceIn(
             GastricClinicalPhysiology.SLOW_WAVE_MIN_CPM,
             GastricClinicalPhysiology.SLOW_WAVE_MAX_CPM,
         )
     val heartRateBpm: Int
-        get() = heartRateSpring.value.roundToInt().coerceIn(
+        get() = latestDigestionSnapshot.heartRateBpm.coerceIn(
             GastricClinicalPhysiology.HEART_RATE_MIN_BPM,
             GastricClinicalPhysiology.HEART_RATE_MAX_BPM,
         )
     val intraluminalPressureMmHg: Float get() = pressureSpring.value.coerceIn(4f, 180f)
-    val mucusLakeVolumeMl: Int get() = GastricClinicalPhysiology.computeMucusLakeVolumeMl(fluidLevel)
+    val mucusLakeVolumeMl: Int get() = latestDigestionSnapshot.fluidVolumeMl.roundToInt().coerceAtLeast(0)
 
     // Subtle organic handheld endoscope micro-jitter (x, y, roll)
     var camShakeX: Float = 0f
@@ -1322,23 +1610,33 @@ internal class LivingGastricPhysicsEngine(
         private set
 
     // Zone-accurate, hysteresis-stabilized physiological motility state
-    private var lastBioStationIdx: Int = initialStation.roundToInt().coerceIn(0, 5)
+    private var lastBioStationIdx: Int = initialIdx
     var bioStateIndex: Int = GastricClinicalPhysiology.resolveMotilityState(
         stationIndex = lastBioStationIdx,
-        clench = clenchSpring.value,
-        rugaeAmplitude = rugaeAmpSpring.value,
-        bubbleActivity = bubbleActSpring.value,
-        pylorusAperture = pylorusApertureSpring.value,
+        clench = clench,
+        rugaeAmplitude = rugaeAmplitude,
+        bubbleActivity = bubbleActivity,
+        pylorusAperture = pylorusAperture,
     ).index
         private set
     val motilityState: GastricMotilityState get() = GastricMotilityState.fromIndex(bioStateIndex)
     private var stateHoldSec: Float = 0f
 
+    fun triggerDigestionAction(action: GastricIngestAction) {
+        digestionEngine.triggerAction(action)
+        val stIdx = stationPos.roundToInt().coerceIn(0, 5)
+        latestDigestionSnapshot = digestionEngine.snapshot(stIdx)
+    }
+
     internal fun toHudBarSnapshot(stationIndex: Int): ClinicalHudBarSnapshot {
         val profile = GastricClinicalPhysiology.profileForStation(stationIndex)
+        val snap = latestDigestionSnapshot
         val pMmHg = intraluminalPressureMmHg.roundToInt().coerceIn(4, 180)
         val norm = ((intraluminalPressureMmHg - profile.basalPressureMmHg) /
             max(profile.peakPressureMmHg - profile.basalPressureMmHg, 1f)).coerceIn(0f, 1f)
+        val activeDigest = snap.phase != GastricDigestionPhase.FASTING_REST ||
+            snap.totalVolumeMl > GastricDigestionEngine.FASTING_FLUID_ML + 12f ||
+            snap.activeParticleCount > 0
         return ClinicalHudBarSnapshot(
             stationIndex = profile.stationIndex,
             tempTenths = (bodyTempC * 10f).roundToInt(),
@@ -1346,16 +1644,20 @@ internal class LivingGastricPhysicsEngine(
             pressureMmHg = pMmHg,
             mucusLakeMl = mucusLakeVolumeMl,
             pressureNormalized = (norm * 20f).roundToInt() / 20f,
+            phase = snap.phase,
+            capacityPercent = snap.capacityPercent,
+            isActiveDigestion = activeDigest,
         )
     }
 
     fun publishTo(target: GastricRenderState) {
-        target.timeSec = timeSec
+        val snap = latestDigestionSnapshot
+        target.timeSec = snap.timeSec
         target.clench = clench
-        target.waveAmp = rugaeAmplitude
-        target.waveFreq = waveFreq
-        target.fluidLevel = fluidLevel
-        target.sloshTilt = sloshTilt
+        target.waveAmp = snap.rugaeUndulation
+        target.waveFreq = snap.waveFreq
+        target.fluidLevel = snap.fluidLevelNormalized
+        target.sloshTilt = snap.fluidSloshTilt
         target.stationPos = stationPos
         target.bodyZone = bodyZone
         target.lookYaw = lookYaw
@@ -1364,22 +1666,42 @@ internal class LivingGastricPhysicsEngine(
         target.camShakeY = camShakeY
         target.camRollRad = camRollRad
         target.reverbWet = latestReverbWet
-        target.bubbleActivity = bubbleActivity
+        target.bubbleActivity = snap.bubbleActivity
         target.reducedMotion = reducedMotion
-        target.audioEnvelope = audioEnvelope
-        target.rugaeAmplitude = rugaeAmplitude
-        target.peristalsisPhase = peristalsisPhase
-        target.pylorusAperture = pylorusAperture
+
+        target.audioEnvelope = snap.audioEnvelope
+        target.rugaeAmplitude = snap.rugaeUndulation
+        target.peristalsisPhase = snap.peristalsisPhase
+        target.pylorusAperture = snap.pylorusAperture
         target.bodyWallPreset = bodyWallPreset
+
+        // Phase 2 Coupled Organ Motility
+        target.rugaeContraction = snap.rugaeContraction
+        target.peristalsisWaveS = snap.peristalsisWaveS
+        target.peristalsisWaveStrength = snap.peristalsisWaveStrength
+        target.cardiaAperture = snap.cardiaAperture
+        target.esophagusWaveU = snap.esophagusWaveU
+        target.esophagusWaveStrength = snap.esophagusWaveStrength
+        target.cavityDistension = snap.cavityDistension
+        target.audioBeatPulse = snap.audioBeatPulse
+
+        // Phase 2 Dynamic Fluid Chemistry & Emptying Flow
+        target.fluidLevelY = snap.fluidLevelY
+        target.fluidColorTintR = snap.fluidColorTintR
+        target.fluidColorTintG = snap.fluidColorTintG
+        target.fluidColorTintB = snap.fluidColorTintB
+        target.fluidTurbidity = snap.fluidTurbidity
+        target.fluidCarbonation = snap.fluidCarbonation
+        target.fluidEmptyingFlow = snap.fluidEmptyingFlow
+
+        // Phase 2 Zero-Alloc Thread-Safe Instanced 3D Bolus / Chyme / CO2 Buffer
+        target.updateBolusInstances { buf -> digestionEngine.packBolusRenderData(buf) }
     }
 
     fun step(dtRaw: Float) {
         val dt = dtRaw.coerceIn(0.0005f, 0.10f)
         val active = latestIsPlaying
         val b = latestBands
-        val wet = latestReverbWet
-        val speedMul = if (active) (0.85f + b.overallEnergy * 0.45f) else 0.65f
-        timeSec = (timeSec + dt * speedMul) % 10_000f
 
         // 1. Continuous Anatomical Camera Glide (Manual station selection OR Auto-Tour Cardia <-> Pylorus)
         val desiredStation = if (autoTourEnabled) {
@@ -1392,102 +1714,28 @@ internal class LivingGastricPhysicsEngine(
         stationSpring.step(desiredStation, dt, stiffnessIn = 6.8f, stiffnessOut = 6.8f, dampingRatio = 0.92f)
         bodyZoneSpring.step(targetBodyZone.coerceIn(0f, 1f), dt, stiffnessIn = 7.5f, stiffnessOut = 7.5f, dampingRatio = 0.92f)
 
-        val desiredYaw = if (autoTourEnabled) sin(timeSec * 0.34f) * 0.14f else targetLookYaw
-        val desiredPitch = if (autoTourEnabled) cos(timeSec * 0.27f) * 0.08f else targetLookPitch
+        val stIdx = stationPos.roundToInt().coerceIn(0, 5)
+
+        // 2. Step Coupled Digestion, Audio-Reactive Motility & 3D Bolus Physics Engine
+        val snap = digestionEngine.step(
+            dtSec = dt,
+            bands = b,
+            isAudioPlaying = active,
+            reverbWet = latestReverbWet,
+            stationIndex = stIdx,
+        )
+        latestDigestionSnapshot = snap
+
+        val desiredYaw = if (autoTourEnabled) sin(snap.timeSec * 0.34f) * 0.14f else targetLookYaw
+        val desiredPitch = if (autoTourEnabled) cos(snap.timeSec * 0.27f) * 0.08f else targetLookPitch
         lookYawSpring.step(desiredYaw, dt, stiffnessIn = 11f, stiffnessOut = 11f, dampingRatio = 0.90f)
         lookPitchSpring.step(desiredPitch, dt, stiffnessIn = 11f, stiffnessOut = 11f, dampingRatio = 0.90f)
 
-        // 2. Smooth Broadband Audio Envelope & Spectral Onsets
+        // 3. Subtle Organic Handheld Endoscope Micro-Tremor
         val lowDelta = (b.lowBass - prevLowBass).coerceAtLeast(0f)
         prevLowBass += (b.lowBass - prevLowBass) * (dt * 7.5f).coerceAtMost(1f)
-        val energyDelta = (b.overallEnergy - prevEnergy).coerceAtLeast(0f)
-        prevEnergy += (b.overallEnergy - prevEnergy) * (dt * 6.5f).coerceAtMost(1f)
-
-        val pacemaker = 0.5f + 0.5f * sin(peristalsisPhase)
-        val envTarget = if (active) {
-            (b.overallEnergy * 0.54f + b.lowBass * 0.26f + b.midPeristalsis * 0.20f + energyDelta * 0.25f)
-                .coerceIn(0.08f, 1.0f)
-        } else {
-            0.08f + 0.05f * pacemaker
-        }
-        audioEnvSpring.step(envTarget, dt, stiffnessIn = 18f, stiffnessOut = 5.5f, dampingRatio = 0.88f)
-
-        // 3. Physiological 3-cpm Slow-Wave Pacemaker & Peristalsis Phase
-        val slowWaveOmega = 2f * PI.toFloat() * (slowWaveCpm / 60f) // ~0.314 rad/s (20 s physiological cycle)
-        val phaseRate = if (active) (slowWaveOmega * 2.1f + audioEnvelope * 1.45f) else (slowWaveOmega * 1.6f)
-        peristalsisPhase = (peristalsisPhase + dt * phaseRate) % (2f * PI.toFloat() * 1000f)
-
-        // 4. Organic Audio-Reactive Rugae Undulation (随音频上下起伏, smoothly damped, zero jitter)
-        val rugaeTarget = if (active) {
-            (0.16f + b.midPeristalsis * 0.42f + b.overallEnergy * 0.34f + b.lowBass * 0.16f +
-                0.06f * sin(peristalsisPhase)).coerceIn(0.12f, 1.0f)
-        } else {
-            0.14f + 0.07f * pacemaker
-        }
-        rugaeAmpSpring.step(rugaeTarget, dt, stiffnessIn = 14f, stiffnessOut = 4.6f, dampingRatio = 0.90f)
-
-        val waveFreqTarget = if (active) {
-            (0.80f + b.spectralCentroid * 0.68f + b.highBubble * 0.26f).coerceIn(0.72f, 1.80f)
-        } else {
-            0.86f
-        }
-        waveFreqSpring.step(waveFreqTarget, dt, stiffnessIn = 8f, stiffnessOut = 4.5f, dampingRatio = 0.94f)
-
-        // 5. Smooth-Muscle Antral/Wall Peristaltic Contraction Envelope
-        val peristalticCrest = pacemaker.pow(1.45f)
-        val clenchTarget = if (active) {
-            (0.14f + peristalticCrest * 0.24f + b.lowBass * 0.46f + lowDelta * 0.38f + b.midPeristalsis * 0.18f)
-                .coerceIn(0.10f, 1.0f)
-        } else {
-            0.10f + peristalticCrest * 0.14f
-        }
-        clenchSpring.step(clenchTarget, dt, stiffnessIn = 16f, stiffnessOut = 5.0f, dampingRatio = 0.90f)
-
-        // 6. Pyloric Sphincter Full Closure & Reopening Cycle (随音频起伏一张一合: 0.0 closed rosette <-> 1.0 wide open)
-        val cycleOmega = if (active) (0.72f + audioEnvelope * 0.60f) else 0.55f
-        pylorusCyclePhase = (pylorusCyclePhase + dt * cycleOmega) % (2f * PI.toFloat() * 1000f)
-        val rawCycle = 0.5f - 0.5f * cos(pylorusCyclePhase) // 0=relaxed open, 1=peak contraction
-        val smoothCycle = rawCycle * rawCycle * (3f - 2f * rawCycle)
-        val closureTarget = if (active) {
-            val bassPulse = b.lowBass * 0.78f + lowDelta * 0.85f + b.overallEnergy * 0.26f
-            val rhythmicWave = smoothCycle * 0.88f
-            val combined = bassPulse * 0.82f + rhythmicWave - 0.20f
-            val directBassClose = (b.lowBass - 0.38f) * 1.85f
-            val raw = max(combined, directBassClose).coerceIn(0f, 1f)
-            (raw * 1.12f - 0.06f).coerceIn(0f, 1f)
-        } else {
-            // Calm resting motility: dwells mostly wide open exposing duodenal bulb, with periodic full closure
-            (smoothCycle.pow(1.45f) * 0.96f).coerceIn(0f, 0.98f)
-        }
-        val apertureTarget = (1f - closureTarget).coerceIn(0f, 1f)
-        // Brisk muscular sphincter contraction (stiffnessOut=13.5), smoother elastic reopening (stiffnessIn=6.8)
-        pylorusApertureSpring.step(apertureTarget, dt, stiffnessIn = 6.8f, stiffnessOut = 13.5f, dampingRatio = 0.90f)
-
-        // 7. Gravity-Locked Fasting Mucus Lake Level (stable ~25 mL baseline around fluidLevel=0.35, subtle capillary ripple)
-        val fluidTarget = if (active) {
-            (0.32f + b.overallEnergy * 0.14f + wet * 0.07f + 0.02f * sin(timeSec * 1.1f)).coerceIn(0.24f, 0.56f)
-        } else {
-            0.35f + 0.015f * sin(timeSec * 0.45f)
-        }
-        fluidLevelSpring.step(fluidTarget, dt, stiffnessIn = 4.5f, stiffnessOut = 2.8f, dampingRatio = 0.94f)
-
-        val tiltTarget = if (active) {
-            (b.stereoTilt * 0.06f + sin(timeSec * 0.80f) * (0.014f + b.lowBass * 0.020f)).coerceIn(-0.10f, 0.10f)
-        } else {
-            sin(timeSec * 0.50f) * 0.010f
-        }
-        sloshTiltSpring.step(tiltTarget, dt, stiffnessIn = 8f, stiffnessOut = 7f, dampingRatio = 0.80f)
-
-        val bubTarget = if (active) {
-            (0.20f + b.highBubble * 0.52f + b.midPeristalsis * 0.22f).coerceIn(0.16f, 0.92f)
-        } else {
-            0.18f + 0.04f * pacemaker
-        }
-        bubbleActSpring.step(bubTarget, dt, stiffnessIn = 12f, stiffnessOut = 4.5f, dampingRatio = 0.90f)
-
-        // 8. Subtle Organic Handheld Endoscope Micro-Tremor
         val tremorTarget = if (active) {
-            (0.10f + b.lowBass * 0.34f + lowDelta * 0.95f).coerceIn(0.06f, 0.85f)
+            (0.10f + b.lowBass * 0.34f + lowDelta * 0.95f + snap.audioBeatPulse * 0.20f).coerceIn(0.06f, 0.85f)
         } else {
             0.06f
         }
@@ -1498,47 +1746,22 @@ internal class LivingGastricPhysicsEngine(
             camRollRad = 0f
         } else {
             val driftAmt = 0.008f + tremor * 0.015f
-            camShakeX = (sin(timeSec * 2.1f) * 0.58f + sin(timeSec * 6.1f + 1.2f) * 0.24f +
-                sin(timeSec * 13.5f) * 0.18f * tremor) * driftAmt
-            camShakeY = (cos(timeSec * 1.8f + 0.5f) * 0.58f + cos(timeSec * 5.4f) * 0.24f +
-                cos(timeSec * 11.9f) * 0.18f * tremor) * driftAmt
-            camRollRad = (sin(timeSec * 0.82f) * 0.010f + sin(timeSec * 3.2f) * 0.007f * tremor)
+            camShakeX = (sin(snap.timeSec * 2.1f) * 0.58f + sin(snap.timeSec * 6.1f + 1.2f) * 0.24f +
+                sin(snap.timeSec * 13.5f) * 0.18f * tremor) * driftAmt
+            camShakeY = (cos(snap.timeSec * 1.8f + 0.5f) * 0.58f + cos(snap.timeSec * 5.4f) * 0.24f +
+                cos(snap.timeSec * 11.9f) * 0.18f * tremor) * driftAmt
+            camRollRad = (sin(snap.timeSec * 0.82f) * 0.010f + sin(snap.timeSec * 3.2f) * 0.007f * tremor)
                 .coerceIn(-0.024f, 0.024f)
         }
 
-        // 9. Calibrated Clinical Telemetry Springs (Normothermic 36.9-37.1°C, 2.8-3.2 cpm, Spatial pH, mmHg, Labeled HR)
-        val stIdx = stationPos.roundToInt().coerceIn(0, 5)
-        val phTarget = GastricClinicalPhysiology.computeZoneLuminalPh(stIdx, pylorusAperture, timeSec)
+        // 4. Smooth Zone-Specific Luminal pH & Intraluminal Pressure (mmHg) from Digestion Engine
+        val phTarget = digestionEngine.computeStationLuminalPh(stIdx)
         phSpring.step(phTarget, dt, stiffnessIn = 11f, stiffnessOut = 11f, dampingRatio = 0.96f)
 
-        val tempTarget = (36.98f + rugaeAmplitude * 0.05f + clench * 0.03f + 0.02f * sin(timeSec * 0.22f))
-            .coerceIn(GastricClinicalPhysiology.CORE_TEMP_MIN_C, GastricClinicalPhysiology.CORE_TEMP_MAX_C)
-        tempSpring.step(tempTarget, dt, stiffnessIn = 1.6f, stiffnessOut = 1.4f, dampingRatio = 1.0f)
-
-        val slowWaveTarget = (2.94f + rugaeAmplitude * 0.14f + clench * 0.08f + 0.03f * sin(timeSec * 0.18f))
-            .coerceIn(GastricClinicalPhysiology.SLOW_WAVE_MIN_CPM, GastricClinicalPhysiology.SLOW_WAVE_MAX_CPM)
-        slowWaveSpring.step(slowWaveTarget, dt, stiffnessIn = 2.0f, stiffnessOut = 1.8f, dampingRatio = 1.0f)
-
-        val hrTarget = if (active) {
-            (66f + audioEnvelope * 10f + b.lowBass * 4f + 1.2f * sin(timeSec * 0.28f))
-                .coerceIn(
-                    GastricClinicalPhysiology.HEART_RATE_MIN_BPM.toFloat(),
-                    GastricClinicalPhysiology.HEART_RATE_MAX_BPM.toFloat(),
-                )
-        } else {
-            65.5f + 1.2f * sin(timeSec * 0.25f)
-        }
-        heartRateSpring.step(hrTarget, dt, stiffnessIn = 2.4f, stiffnessOut = 1.8f, dampingRatio = 1.0f)
-
-        val pressureTarget = GastricClinicalPhysiology.computeIntraluminalPressureMmHg(
-            stationIndex = stIdx,
-            clench = clench,
-            rugaeAmplitude = rugaeAmplitude,
-            pylorusAperture = pylorusAperture,
-        )
+        val pressureTarget = digestionEngine.computeStationPressureMmHg(stIdx)
         pressureSpring.step(pressureTarget, dt, stiffnessIn = 12f, stiffnessOut = 9f, dampingRatio = 0.92f)
 
-        // Zone-accurate physiological motility status (updates immediately on station change; hysteresis within station)
+        // 5. Zone-accurate physiological motility status (updates immediately on station change)
         stateHoldSec += dt
         val minHold = if (stIdx == 5) 0.45f else 0.95f
         if (stIdx != lastBioStationIdx || stateHoldSec >= minHold) {
@@ -1559,7 +1782,7 @@ internal class LivingGastricPhysicsEngine(
 // SHADOWED CLINICAL GASTROSCOPY CORNER OSD OVERLAY (INSIDE 1:1 SQUARE VIEWPORT)
 // =============================================================================
 
-private fun DrawScope.drawLivingGastroscopyOsd(
+internal fun DrawScope.drawLivingGastroscopyOsd(
     physics: LivingGastricPhysicsEngine,
     telemetry: AudioTelemetrySnapshot,
     osdStrings: LivingGastroOsdStrings,
@@ -1594,12 +1817,12 @@ private fun DrawScope.drawLivingGastroscopyOsd(
         x = padX + 8.5.dp.toPx(),
         y = topY,
         sizePx = 8.4.sp.toPx(),
-        color = OsdClinicalPearl.copy(alpha = 0.90f),
+        color = OsdClinicalPearl.copy(alpha = 0.92f),
         bold = false,
         align = Paint.Align.LEFT,
     )
 
-    // Top-right: Anatomical spatial luminal pH (e.g. pH 4.8->2.2, pH 1.7, pH 4.2) + delicate audio envelope trace
+    // Top-right: Anatomical spatial luminal pH (live digestion-aware) + delicate audio envelope trace
     val phText = GastricClinicalPhysiology.formatLuminalPh(stIdx, physics.dynamicPh)
     drawOsdTextShadowed(
         paint = osdPaint,
@@ -1619,7 +1842,7 @@ private fun DrawScope.drawLivingGastroscopyOsd(
         telemetry = telemetry,
         isPlaying = physics.latestIsPlaying,
         timeSec = physics.timeSec,
-        color = MucosaSalmonAccent.copy(alpha = 0.60f),
+        color = MucosaSalmonAccent.copy(alpha = 0.62f),
         path = wavePath,
     )
 
@@ -1632,7 +1855,7 @@ private fun DrawScope.drawLivingGastroscopyOsd(
         x = padX,
         y = botY - 6.dp.toPx(),
         sizePx = 8.1.sp.toPx(),
-        color = OsdClinicalPearl.copy(alpha = 0.88f),
+        color = OsdClinicalPearl.copy(alpha = 0.90f),
         bold = false,
         align = Paint.Align.LEFT,
     )
@@ -1675,7 +1898,7 @@ private fun DrawScope.drawLivingGastroscopyOsd(
         GastricMotilityState.MUCUS_RIPPLE, GastricMotilityState.PYLORUS_OPEN -> OsdClinicalCyan.copy(alpha = 0.94f)
         GastricMotilityState.ANTRAL_CONTRACTION, GastricMotilityState.PYLORUS_CLOSED, GastricMotilityState.CARDIA_TONE ->
             MucosaSalmonAccent.copy(alpha = 0.96f)
-        GastricMotilityState.RUGAE_MOTION, GastricMotilityState.BASAL_SLOW_WAVE -> OsdClinicalPearl.copy(alpha = 0.90f)
+        GastricMotilityState.RUGAE_MOTION, GastricMotilityState.BASAL_SLOW_WAVE -> OsdClinicalPearl.copy(alpha = 0.92f)
     }
     drawOsdTextShadowed(
         paint = osdPaint,
@@ -1779,7 +2002,7 @@ private fun sampleLivingGastroTelemetry(): AudioTelemetrySnapshot {
     )
 }
 
-@Preview(name = "Clinical Gastroscopy - 胃体 (Square)", widthDp = 390, heightDp = 470, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "Clinical Gastroscopy - 胃体 (Square)", widthDp = 390, heightDp = 460, showBackground = true, backgroundColor = 0xFF0B0D10)
 @Composable
 private fun PreviewLivingStomachBody() {
     DissolveTheme(oledPureBlack = false) {
@@ -1798,7 +2021,7 @@ private fun PreviewLivingStomachBody() {
     }
 }
 
-@Preview(name = "Clinical Gastroscopy - 胃底倒镜 (Square)", widthDp = 390, heightDp = 445, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "Clinical Gastroscopy - 胃底倒镜 (Square)", widthDp = 390, heightDp = 435, showBackground = true, backgroundColor = 0xFF0B0D10)
 @Composable
 private fun PreviewLivingStomachFundus() {
     DissolveTheme(oledPureBlack = false) {
@@ -1817,7 +2040,7 @@ private fun PreviewLivingStomachFundus() {
     }
 }
 
-@Preview(name = "Clinical Gastroscopy - 幽门环 (Landscape Square)", widthDp = 460, heightDp = 370, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "Clinical Gastroscopy - 幽门环 (Landscape Square)", widthDp = 460, heightDp = 365, showBackground = true, backgroundColor = 0xFF0B0D10)
 @Composable
 private fun PreviewLivingStomachPylorusLandscape() {
     DissolveTheme(oledPureBlack = false) {

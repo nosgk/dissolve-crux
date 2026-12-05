@@ -545,4 +545,58 @@
     <string name="endo_state_pylorus_closed">幽门环闭合</string>
     <string name="endo_state_pylorus_open">幽门口开放</string>
     <string name="endo_reset_view_hint">双击复位</string>
+
+    <!-- Phase 2: Fullscreen Gastroscopy & Interactive Digestion Simulation -->
+    <string name="endo_fullscreen_enter">全屏</string>
+    <string name="endo_fullscreen_exit">退出全屏</string>
+    <string name="endo_fullscreen_feed_cta">消化互动</string>
+    <string name="endo_action_drink_water">喝水</string>
+    <string name="endo_action_drink_cola">喝可乐</string>
+    <string name="endo_action_eat_rice">吃米饭</string>
+    <string name="endo_action_eat_meal">吃食物</string>
+    <string name="endo_action_secrete_acid">分泌胃液</string>
+    <string name="endo_action_trigger_emptying">幽门排空</string>
+    <string name="endo_action_reset_fasting">恢复空腹</string>
+
+    <string name="endo_toast_drink_water">清水 +120 mL 经贲门流入胃道</string>
+    <string name="endo_toast_drink_cola">可乐 +150 mL · 二氧化碳气泡涌动</string>
+    <string name="endo_toast_eat_rice">米饭食团吞咽进入 · 准备胃窦研磨</string>
+    <string name="endo_toast_eat_meal">混合食团进入 · 激发胃酸分泌浪潮</string>
+    <string name="endo_toast_secrete_acid">壁细胞胃酸分泌加速 · 促进食糜糜化</string>
+    <string name="endo_toast_trigger_emptying">胃窦推进蠕动 · 幽门开放排入十二指肠</string>
+    <string name="endo_toast_reset_fasting">已恢复健康空腹状态 (~25 mL 清亮黏液)</string>
+
+    <string name="endo_phase_fasting">空腹静息</string>
+    <string name="endo_phase_swallowing">吞咽进入</string>
+    <string name="endo_phase_accommodation">容受舒张</string>
+    <string name="endo_phase_secretion">胃酸分泌</string>
+    <string name="endo_phase_grinding">胃窦研磨</string>
+    <string name="endo_phase_emptying">幽门排空</string>
+
+    <string name="endo_dash_section_actions">交互进食与消化模拟</string>
+    <string name="endo_dash_section_telemetry">消化生理与饱腹遥测</string>
+    <string name="endo_dash_fullness_label">饱腹度 / 胃容积</string>
+    <string name="endo_dash_fullness_fmt">%1$d / %2$d mL (%3$d%%)</string>
+    <string name="endo_dash_chyme_progress_label">食糜糜化度</string>
+    <string name="endo_dash_acid_rate_label">胃液分泌</string>
+    <string name="endo_dash_rate_fmt">%1$.1f mL/min</string>
+    <string name="endo_dash_emptying_label">幽门排空</string>
+    <string name="endo_dash_emptied_total_fmt">已排入小肠 %1$d mL</string>
+    <string name="endo_dash_gas_pressure_label">胃内气压 / CO2</string>
+    <string name="endo_dash_gas_fmt">%1$d mmHg · %2$d mL</string>
+    <string name="endo_dash_audio_sync_label">音频节律联动</string>
+    <string name="endo_dash_slow_wave_label">胃慢波起搏</string>
+    <string name="endo_dash_vitals_label">心率与核心体温</string>
+    <string name="endo_dash_ph_barrier_label">实时 pH 与屏障</string>
+    <string name="endo_dash_particles_label">腔内动态内容物</string>
+    <string name="endo_dash_particles_fmt">食团 %1$d · 食糜 %2$d · 气泡 %3$d</string>
+    <string name="endo_dash_contents_prefix">胃内成分</string>
+    <string name="endo_dash_contents_fasting">空腹清亮黏液 (~25 mL)</string>
+    <string name="endo_dash_contents_water_fmt">清水 %1$dmL</string>
+    <string name="endo_dash_contents_cola_fmt">可乐 %1$dmL</string>
+    <string name="endo_dash_contents_rice_fmt">米饭 %1$dg</string>
+    <string name="endo_dash_contents_meal_fmt">食团 %1$dg</string>
+    <string name="endo_dash_contents_acid_fmt">胃液 %1$dmL</string>
+    <string name="endo_dash_fizz_fmt">气泡 %1$d%%</string>
+    <string name="endo_osd_pool_active_fmt">胃液 %1$d mL</string>
 </resources>

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -29,6 +30,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -73,6 +76,7 @@ fun SpatialDspRack(
     modifier: Modifier = Modifier,
 ) {
     val palette = StudioTheme.colors
+    val haptics = LocalHapticFeedback.current
     val filters = soundscape.filters
     val selectedIdx = soundscape.resolvedSelectedFilterIndex()
     val selectedFilter = soundscape.resolvedSelectedFilter()
@@ -110,6 +114,7 @@ fun SpatialDspRack(
                     val slotLabel = filterShortSlotName(flt)
                     Row(
                         modifier = Modifier
+                            .heightIn(min = 32.dp)
                             .clip(RoundedCornerShape(7.dp))
                             .background(if (isSel) palette.goldContainer else palette.surfaceCard)
                             .border(
@@ -117,8 +122,11 @@ fun SpatialDspRack(
                                 if (isSel) palette.goldPrimary else palette.borderSubtle,
                                 RoundedCornerShape(7.dp),
                             )
-                            .clickable { onSelectFilter(flt.id) }
-                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSelectFilter(flt.id)
+                            }
+                            .padding(horizontal = 9.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
@@ -143,11 +151,15 @@ fun SpatialDspRack(
 
                 Row(
                     modifier = Modifier
+                        .heightIn(min = 32.dp)
                         .clip(RoundedCornerShape(7.dp))
                         .background(palette.surfaceCard)
                         .border(1.dp, palette.borderHairline, RoundedCornerShape(7.dp))
-                        .clickable(onClick = onOpenAddFilterSheet)
-                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                        .clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onOpenAddFilterSheet()
+                        }
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                 ) {
@@ -174,68 +186,83 @@ fun SpatialDspRack(
                 ) {
                     if (filters.size > 1) {
                         IconButton(
-                            onClick = { if (selectedIdx > 0) onMoveFilter(selectedIdx, selectedIdx - 1) },
+                            onClick = {
+                                if (selectedIdx > 0) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onMoveFilter(selectedIdx, selectedIdx - 1)
+                                }
+                            },
                             enabled = selectedIdx > 0,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ChevronLeft,
                                 contentDescription = tr(R.string.action_move_up),
                                 tint = if (selectedIdx > 0) palette.textSecondary else palette.textMuted.copy(alpha = 0.35f),
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                         IconButton(
                             onClick = {
                                 if (selectedIdx in 0 until filters.lastIndex) {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onMoveFilter(selectedIdx, selectedIdx + 1)
                                 }
                             },
                             enabled = selectedIdx in 0 until filters.lastIndex,
-                            modifier = Modifier.size(28.dp),
+                            modifier = Modifier.size(34.dp),
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ChevronRight,
                                 contentDescription = tr(R.string.action_move_down),
                                 tint = if (selectedIdx < filters.lastIndex) palette.textSecondary else palette.textMuted.copy(alpha = 0.35f),
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(17.dp),
                             )
                         }
                     }
 
                     IconButton(
-                        onClick = { onUpdateFilter(selectedFilter.withActive(!selectedFilter.active)) },
-                        modifier = Modifier.size(28.dp),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onUpdateFilter(selectedFilter.withActive(!selectedFilter.active))
+                        },
+                        modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.PowerSettingsNew,
                             contentDescription = tr(R.string.section_filters, filters.size),
                             tint = if (selectedFilter.active) palette.cyanSpatial else palette.textMuted,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(17.dp),
                         )
                     }
 
                     IconButton(
-                        onClick = { onResetFilter(selectedFilter) },
-                        modifier = Modifier.size(28.dp),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onResetFilter(selectedFilter)
+                        },
+                        modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = tr(R.string.action_reset),
                             tint = palette.goldPrimary,
-                            modifier = Modifier.size(16.dp),
+                            modifier = Modifier.size(17.dp),
                         )
                     }
 
                     IconButton(
-                        onClick = { onDeleteFilter(selectedFilter) },
-                        modifier = Modifier.size(28.dp),
+                        onClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onDeleteFilter(selectedFilter)
+                        },
+                        modifier = Modifier.size(34.dp),
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
                             contentDescription = tr(R.string.action_delete),
                             tint = palette.coralRight.copy(alpha = 0.85f),
-                            modifier = Modifier.size(15.dp),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -277,11 +304,16 @@ fun SpatialDspRack(
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 34.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(palette.goldContainer)
                             .border(1.dp, palette.goldPrimary, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onQuickAddReverb)
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onQuickAddReverb()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = tr(R.string.spatial_quick_add_reverb),
@@ -292,11 +324,16 @@ fun SpatialDspRack(
                     }
                     Box(
                         modifier = Modifier
+                            .heightIn(min = 34.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(palette.surfaceCard)
                             .border(1.dp, palette.borderHairline, RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenAddFilterSheet)
-                            .padding(horizontal = 9.dp, vertical = 6.dp),
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onOpenAddFilterSheet()
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = tr(R.string.action_add_filter),
@@ -1133,8 +1170,10 @@ private fun QuickPresetChip(
     onClick: () -> Unit,
 ) {
     val palette = StudioTheme.colors
+    val haptics = LocalHapticFeedback.current
     Box(
         modifier = Modifier
+            .heightIn(min = 28.dp)
             .clip(RoundedCornerShape(6.dp))
             .background(if (active) palette.goldContainer else palette.surfaceCard)
             .border(
@@ -1142,8 +1181,12 @@ private fun QuickPresetChip(
                 if (active) palette.goldPrimary else palette.borderSubtle,
                 RoundedCornerShape(6.dp),
             )
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp, vertical = 3.5.dp),
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 8.dp, vertical = 4.5.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Text(
             text = label,
