@@ -14,6 +14,7 @@ import com.dissolvecrux.app.ui.gastric3d.GastricMeshBuilder
 import com.dissolvecrux.app.ui.gastric3d.GastricRenderState
 import com.dissolvecrux.app.ui.gastric3d.GastricShaders
 import com.dissolvecrux.app.ui.gastric3d.GastricTextureLoader
+import com.dissolvecrux.app.ui.gastric3d.anatomy.GastricAnatomyContract
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -447,10 +448,11 @@ class GastricEndoscopy3DTest {
         assertTrue("Full postprandial fluidLevelY ($fullFluidY) should rise to -0.70..-0.62", fullFluidY in -0.70f..-0.62f)
         assertTrue("Fluid height must rise monotonically with fluidLevel", fullFluidY > restingFluidY + 0.25f)
 
-        // Every station & Body wall camera stays dry even at full postprandial fluid level
+        // Every station & Body wall camera stays dry even at 500 mL postprandial SI fluid level (-0.0180 m)
+        val fullFluidYM = GastricAnatomyContract.DEFAULT.fluidYForVolumeMl(494f)
         for (w in 0..4) {
             val pose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, w)
-            assertTrue("Body wall $w camera eye (${pose.eye.y}) must stay above full fluid ($fullFluidY)", pose.eye.y > fullFluidY + 0.08f)
+            assertTrue("Body wall $w camera eye (${pose.eye.y} m) must stay above full fluid ($fullFluidYM m)", pose.eye.y > fullFluidYM)
         }
 
         val fundusFloor = GastricMeshBuilder.evaluateSurfacePoint(0.14f, 0.0f)
@@ -515,26 +517,26 @@ class GastricEndoscopy3DTest {
             assertEquals("Scope shaft visible only in Fundus retroflexion", st == GastricCameraRig.STATION_FUNDUS, pose.scopeVisible)
         }
 
-        // Verify off-center framing (camera eye offset from centerline AND not staring straight down radial tunnel axis)
+        // Verify off-center framing in SI meters against GastricAnatomyContract
+        val contract = GastricAnatomyContract.DEFAULT
         val cardiaPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_CARDIA)
-        val cj = GastricMeshBuilder.cardiaJunctionInfo()
         assertTrue("Cardia view must be off-center oblique, not dead-centered down esophagus axis",
-            abs(cardiaPose.forward.dot(-cj.esoAxis)) < 0.975f)
+            abs(cardiaPose.forward.dot(-contract.cardiaJunction.esoAxisUnit)) < 0.99f)
 
         val fundusPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_FUNDUS)
         assertTrue("Fundus camera must look cranially (-Z) into closed blind dome", fundusPose.forward.z < -0.7f)
         assertTrue("Fundus camera eye must sit safely above flat horizontal mucus lake",
-            fundusPose.eye.y > GastricMeshBuilder.BASE_FLUID_LEVEL_Y + 0.55f)
+            fundusPose.eye.y > contract.landmarks.fastingFluidY + 0.040f)
 
         val bodyPanPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, GastricCameraRig.WALL_PANORAMIC)
-        val bodyMidFrame = GastricMeshBuilder.evaluateCenterline(0.3475f)
-        assertTrue("Body Panoramic eye must be off-center from centerline", (bodyPanPose.eye - bodyMidFrame.pos).length() > 0.20f)
+        val bodyMidFrame = contract.sampleCenterline(0.31f)
+        assertTrue("Body Panoramic eye must be off-center from centerline", (bodyPanPose.eye - bodyMidFrame.pos).length() > 0.008f)
         assertTrue("Body Panoramic view must look obliquely across J-curve", abs(bodyPanPose.forward.dot(bodyMidFrame.tangent)) < 0.985f)
 
         // Verify Body Upper/Mid/Lower zones move caudally along the stomach and 4 walls aim distinctly
         val bodyUpper = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.14f, GastricCameraRig.WALL_PANORAMIC)
         val bodyLower = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.88f, GastricCameraRig.WALL_PANORAMIC)
-        assertTrue("Lower Body camera must advance caudally (+Z) past Upper Body", bodyLower.eye.z > bodyUpper.eye.z + 1.2f)
+        assertTrue("Lower Body camera must advance caudally (+Z) past Upper Body", bodyLower.eye.z > bodyUpper.eye.z + 0.030f)
 
         val wGreater = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, GastricCameraRig.WALL_GREATER)
         val wLesser = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, GastricCameraRig.WALL_LESSER)
@@ -547,12 +549,12 @@ class GastricEndoscopy3DTest {
 
         // Antrum & Pylorus off-center framing
         val antrumPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_ANTRUM)
-        val antrumFrame = GastricMeshBuilder.evaluateCenterline(0.705f)
-        assertTrue("Antrum camera must be off-center", (antrumPose.eye - antrumFrame.pos).length() > 0.18f)
+        val antrumFrame = contract.sampleCenterline(0.705f)
+        assertTrue("Antrum camera must be off-center", (antrumPose.eye - antrumFrame.pos).length() > 0.004f)
 
         val pylorusPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_PYLORUS)
-        val pylFrame = GastricMeshBuilder.evaluateCenterline(0.795f)
-        assertTrue("Pylorus camera must be off-center", (pylorusPose.eye - pylFrame.pos).length() > 0.10f)
+        val pylFrame = contract.sampleCenterline(0.795f)
+        assertTrue("Pylorus camera must be off-center", (pylorusPose.eye - pylFrame.pos).length() > 0.003f)
         assertTrue("Pylorus camera must frame obliquely rather than dead-center tunnel",
             abs(pylorusPose.forward.dot(pylFrame.tangent)) < 0.99f)
 

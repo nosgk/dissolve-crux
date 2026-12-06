@@ -21,3 +21,16 @@
 -keepclasseswithmembers class com.dissolvecrux.app.audio.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
+
+# Keep Google Filament JNI/native classes and reflection entrypoints
+-keep class com.google.android.filament.** { *; }
+-dontwarn com.google.android.filament.**
+
+# Keep kotlinx.serialization models for gastric3d anatomy contract
+-keep,includedescriptorclasses class com.dissolvecrux.app.ui.gastric3d.anatomy.**$$serializer { *; }
+-keepclassmembers class com.dissolvecrux.app.ui.gastric3d.anatomy.** {
+    *** Companion;
+}
+-keepclasseswithmembers class com.dissolvecrux.app.ui.gastric3d.anatomy.** {
+    kotlinx.serialization.KSerializer serializer(...);
+}

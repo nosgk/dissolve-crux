@@ -3,7 +3,8 @@ package com.dissolvecrux.app.ui.gastric3d
 import com.dissolvecrux.app.audio.AudioBandEnergies
 import com.dissolvecrux.app.audio.AudioSpectrumAnalyzer
 import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
-import com.dissolvecrux.app.ui.gastric3d.GastricMeshBuilder.Vec3
+import com.dissolvecrux.app.ui.gastric3d.anatomy.AnatVec3
+import com.dissolvecrux.app.ui.gastric3d.anatomy.GastricAnatomyContract
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -175,10 +176,10 @@ data class GastricDigestionSnapshot(
 /**
  * Pure-JVM Coupled Gastric Digestion, Audio-Reactive Motility & 3D Bolus-to-Chyme Physics Engine.
  *
- * Strictly zero Android / OpenGL ES imports so unit tests can execute the full digestive pipeline
- * deterministically on standard JVM. World-space 3D trajectories query [GastricMeshBuilder]'s
- * pure-math anatomical centerline, asymmetric radii, Cardia/Angle-of-His junction, and distal
- * Esophagus spline so every swallowed particle stays strictly inside the watertight 3D lumen.
+ * Strictly zero Android / OpenGL ES / Filament imports so unit tests can execute the full digestive
+ * pipeline deterministically on standard JVM. World-space 3D trajectories operate in glTF/Filament
+ * Y-Up SI meters querying [GastricAnatomyContract]'s centerline, 4-quadrant radii, Cardia/Angle-of-His
+ * junction, and distal Esophagus spline so every swallowed particle stays strictly inside the lumen.
  *
  * Physiological parameters are calibrated to clinical GI physiology (NCBI StatPearls, Chicago HRM,
  * 3.0 cpm ICC slow wave, <1-2 mm antral sieving & retropulsion, 2-5 mL transpyloric squirts,
@@ -187,6 +188,7 @@ data class GastricDigestionSnapshot(
  */
 class GastricDigestionEngine(
     initialTimeSec: Float = 0.6f,
+    val contract: GastricAnatomyContract = GastricAnatomyContract.DEFAULT,
 ) {
     companion object {
         const val MAX_BOLUS_PARTICLES: Int = 64
@@ -195,6 +197,7 @@ class GastricDigestionEngine(
 
         const val FASTING_FLUID_ML: Float = 25f
         const val MAX_CAPACITY_ML: Float = 1200f
+        const val PYLORUS_AXIAL_S: Float = 0.855f
 
         private const val FASTING_GAS_ML: Float = 28f
         private const val MAX_GAS_ML: Float = 380f
@@ -204,9 +207,9 @@ class GastricDigestionEngine(
 
         private const val CARDIA_EXIT_S: Float = 0.0f
         private const val POOL_ENTRY_S: Float = 0.22f
+        private const val PERISTALSIS_START_S: Float = 0.24f
         private const val ANTRUM_START_S: Float = 0.64f
         private const val RETROPULSION_ZONE_S: Float = 0.795f
-        private const val PYLORUS_S: Float = GastricMeshBuilder.PYLORUS_AXIAL_S // 0.855f
         private const val DUODENUM_EXIT_S: Float = 0.99f
 
         private const val DISSOLVE_SIEVING_THRESHOLD: Float = 0.72f
@@ -254,8 +257,8 @@ class GastricDigestionEngine(
         var radialA: Float = 0f
         var orbitAngle: Float = 0f
         var orbitSpeed: Float = 0.6f
-        var radius: Float = 0.08f
-        var baseRadius: Float = 0.08f
+        var radius: Float = 0.0030f
+        var baseRadius: Float = 0.0030f
         var dissolve: Float = 0f
         var squish: Float = 0f
         var phase: Float = 0f
@@ -266,8 +269,8 @@ class GastricDigestionEngine(
         var retropulsionCount: Int = 0
         var volumeMl: Float = 6f
         var countedEmptied: Boolean = false
-        var bubbleY: Float = -1.10f
-        var acidStartY: Float = -0.15f
+        var bubbleY: Float = -0.070f
+        var acidStartY: Float = -0.025f
         var colorR: Float = 0.85f
         var colorG: Float = 0.90f
         var colorB: Float = 0.94f
@@ -296,8 +299,12 @@ class GastricDigestionEngine(
     // Fixed-capacity 3D particle pool (zero per-frame allocations)
     private val pool: Array<MutableParticle> = Array(MAX_BOLUS_PARTICLES) { MutableParticle(it) }
 
-    // Cached Cardia geometry anchor (pure math, immutable)
-    private val cardiaInfo = GastricMeshBuilder.cardiaJunctionInfo()
+    // Cached Cardia & pylorus geometry anchors from GastricAnatomyContract (pure-JVM SI meters)
+    private val cardiaCenter: AnatVec3 = contract.cardiaJunction.collarCenterVec
+    private val esoAxis: AnatVec3 = contract.cardiaJunction.esoAxisUnit
+    private val esoUAxis: AnatVec3 = contract.cardiaJunction.esophagusBasis().first
+    private val esoVAxis: AnatVec3 = contract.cardiaJunction.esophagusBasis().second
+    private val pylorusS: Float = contract.landmarks.pylorusS
 
     // Simulation clock & pacemaker phases
     private var timeSec: Float = initialTimeSec
@@ -350,6 +357,7 @@ class GastricDigestionEngine(
     private val cavityDistensionSpring = ViscoSpring(0.0f)
 
     private val fluidLevelNormSpring = ViscoSpring(0.35f)
+    private val fluidYMSpring = ViscoSpring(contract.landmarks.fastingFluidY)
     private val fluidTintRSpring = ViscoSpring(0.86f)
     private val fluidTintGSpring = ViscoSpring(0.90f)
     private val fluidTintBSpring = ViscoSpring(0.92f)
@@ -409,6 +417,7 @@ class GastricDigestionEngine(
         pylorusApertureSpring.reset(0.76f)
         cavityDistensionSpring.reset(0f)
         fluidLevelNormSpring.reset(0.35f)
+        fluidYMSpring.reset(contract.landmarks.fastingFluidY)
         fluidTintRSpring.reset(0.86f)
         fluidTintGSpring.reset(0.90f)
         fluidTintBSpring.reset(0.92f)
@@ -547,7 +556,7 @@ class GastricDigestionEngine(
         }
         peristalsisPhase = (peristalsisPhase + dt * phaseRate) % (TWO_PI * 1000f)
 
-        // Wave ring cycles smoothly from upper corpus (0.20) -> angularis -> accelerating antral systole -> pylorus (0.855)
+        // Wave ring cycles strictly downstream of non-peristaltic Fundus (0.24 -> pylorusS=0.855)
         val baseCycleHz = when {
             emptyingBoostSec > 0f -> 0.34f
             isAudioPlaying -> 0.16f + audioEnv * 0.11f + digestLoad * 0.06f
@@ -557,7 +566,8 @@ class GastricDigestionEngine(
         waveCycle = (waveCycle + dt * baseCycleHz) % 1.0f
         // Slight physiological acceleration in distal antrum (antral systole)
         val curvedCycle = 0.78f * waveCycle + 0.22f * waveCycle * waveCycle
-        peristalsisWaveS = (0.20f + curvedCycle * (PYLORUS_S - 0.20f)).coerceIn(0.20f, PYLORUS_S)
+        peristalsisWaveS = (PERISTALSIS_START_S + curvedCycle * (pylorusS - PERISTALSIS_START_S))
+            .coerceIn(PERISTALSIS_START_S, pylorusS)
 
         val pacemakerWave = 0.5f + 0.5f * sin(peristalsisPhase)
         val waveStrengthTarget = when {
@@ -768,13 +778,13 @@ class GastricDigestionEngine(
 
         val digestionPct = computeDigestionProgressPercent()
         val fluidNorm = fluidLevelNormSpring.value.coerceIn(0.12f, 0.95f)
-        val fluidY = computeFluidLevelYFromNormalized(fluidNorm)
+        val fluidY = currentFluidLevelYM()
 
         return GastricDigestionSnapshot(
             rugaeUndulation = rugaeUndulationSpring.value.coerceIn(0.08f, 1f),
             rugaeContraction = rugaeContractionSpring.value.coerceIn(0f, 1f),
             peristalsisPhase = peristalsisPhase,
-            peristalsisWaveS = peristalsisWaveS.coerceIn(0.20f, PYLORUS_S),
+            peristalsisWaveS = peristalsisWaveS.coerceIn(PERISTALSIS_START_S, pylorusS),
             peristalsisWaveStrength = waveStrengthSpring.value.coerceIn(0.18f, 1f),
             cardiaAperture = cardiaApertureSpring.value.coerceIn(0.05f, 1f),
             esophagusWaveU = esophagusWaveU.coerceIn(0f, 1f),
@@ -793,7 +803,10 @@ class GastricDigestionEngine(
             fluidTurbidity = fluidTurbiditySpring.value.coerceIn(0.06f, 0.78f),
             fluidCarbonation = fluidCarbonationSpring.value.coerceIn(0f, 1f),
             fluidEmptyingFlow = fluidEmptyingFlowSpring.value.coerceIn(0f, 1f),
-            fluidSloshTilt = fluidSloshSpring.value.coerceIn(-0.14f, 0.14f),
+            fluidSloshTilt = fluidSloshSpring.value.coerceIn(
+                -GastricAnatomyContract.MAX_SLOSH_TILT_RAD,
+                GastricAnatomyContract.MAX_SLOSH_TILT_RAD,
+            ),
             bubbleActivity = bubbleActivitySpring.value.coerceIn(0f, 1f),
             phase = currentPhase,
             totalVolumeMl = totalVol,
@@ -993,11 +1006,11 @@ class GastricDigestionEngine(
             slot.s = -0.17f - i * 0.024f
             slot.sVel = nextRandRange(0.32f, 0.42f)
             slot.delaySec = if (i < 2) 0f else (i - 1) * 0.11f
-            slot.radialG = nextRandRange(-0.07f, 0.07f)
-            slot.radialA = nextRandRange(-0.07f, 0.07f)
+            slot.radialG = nextRandRange(-0.0022f, 0.0022f)
+            slot.radialA = nextRandRange(-0.0022f, 0.0022f)
             slot.orbitAngle = nextRandRange(0f, TWO_PI)
             slot.orbitSpeed = nextRandRange(0.5f, 1.1f)
-            slot.baseRadius = nextRandRange(0.055f, 0.082f)
+            slot.baseRadius = nextRandRange(0.0020f, 0.0032f)
             slot.radius = slot.baseRadius
             slot.dissolve = 1.0f
             slot.squish = 0.25f
@@ -1012,7 +1025,7 @@ class GastricDigestionEngine(
             slot.colorG = 0.92f
             slot.colorB = 0.98f
             slot.colorA = 0.62f
-            evaluateParticleWorldTransform(slot, computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+            evaluateParticleWorldTransform(slot, currentFluidLevelYM())
         }
     }
 
@@ -1038,11 +1051,11 @@ class GastricDigestionEngine(
             slot.s = -0.18f - i * 0.026f
             slot.sVel = nextRandRange(0.30f, 0.39f)
             slot.delaySec = if (i < 2) 0f else (i - 1) * 0.12f
-            slot.radialG = nextRandRange(-0.07f, 0.07f)
-            slot.radialA = nextRandRange(-0.07f, 0.07f)
+            slot.radialG = nextRandRange(-0.0022f, 0.0022f)
+            slot.radialA = nextRandRange(-0.0022f, 0.0022f)
             slot.orbitAngle = nextRandRange(0f, TWO_PI)
             slot.orbitSpeed = nextRandRange(0.7f, 1.3f)
-            slot.baseRadius = nextRandRange(0.062f, 0.090f)
+            slot.baseRadius = nextRandRange(0.0022f, 0.0034f)
             slot.radius = slot.baseRadius
             slot.dissolve = 1.0f
             slot.squish = 0.25f
@@ -1057,11 +1070,11 @@ class GastricDigestionEngine(
             slot.colorG = 0.22f
             slot.colorB = 0.08f
             slot.colorA = 0.80f
-            evaluateParticleWorldTransform(slot, computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+            evaluateParticleWorldTransform(slot, currentFluidLevelYM())
         }
 
         // 2. Immediate effervescent CO2 bubbles rising through the Fundus/Body pool
-        val fluidY = computeFluidLevelYFromNormalized(fluidLevelNormSpring.value)
+        val fluidY = currentFluidLevelYM()
         for (i in 0 until 8) {
             spawnCo2Bubble(fluidY)
         }
@@ -1094,11 +1107,11 @@ class GastricDigestionEngine(
             slot.s = -0.18f - i * 0.028f
             slot.sVel = nextRandRange(0.21f, 0.27f)
             slot.delaySec = if (i < 2) 0f else (i - 1) * 0.18f
-            slot.radialG = nextRandRange(-0.06f, 0.06f)
-            slot.radialA = nextRandRange(-0.06f, 0.06f)
+            slot.radialG = nextRandRange(-0.0018f, 0.0018f)
+            slot.radialA = nextRandRange(-0.0018f, 0.0018f)
             slot.orbitAngle = nextRandRange(0f, TWO_PI)
             slot.orbitSpeed = nextRandRange(0.35f, 0.75f)
-            slot.baseRadius = nextRandRange(0.098f, 0.132f)
+            slot.baseRadius = nextRandRange(0.0038f, 0.0054f)
             slot.radius = slot.baseRadius
             slot.dissolve = 0.0f
             slot.squish = 0.18f
@@ -1113,7 +1126,7 @@ class GastricDigestionEngine(
             slot.colorG = 0.93f
             slot.colorB = 0.87f
             slot.colorA = 0.96f
-            evaluateParticleWorldTransform(slot, computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+            evaluateParticleWorldTransform(slot, currentFluidLevelYM())
         }
     }
 
@@ -1143,11 +1156,11 @@ class GastricDigestionEngine(
             slot.s = -0.18f - i * 0.026f
             slot.sVel = nextRandRange(0.19f, 0.25f)
             slot.delaySec = if (i < 2) 0f else (i - 1) * 0.20f
-            slot.radialG = nextRandRange(-0.06f, 0.06f)
-            slot.radialA = nextRandRange(-0.06f, 0.06f)
+            slot.radialG = nextRandRange(-0.0018f, 0.0018f)
+            slot.radialA = nextRandRange(-0.0018f, 0.0018f)
             slot.orbitAngle = nextRandRange(0f, TWO_PI)
             slot.orbitSpeed = nextRandRange(0.30f, 0.65f)
-            slot.baseRadius = nextRandRange(0.110f, 0.148f)
+            slot.baseRadius = nextRandRange(0.0045f, 0.0064f)
             slot.radius = slot.baseRadius
             slot.dissolve = 0.0f
             slot.squish = 0.22f
@@ -1165,11 +1178,11 @@ class GastricDigestionEngine(
                 else -> { slot.colorR = 0.64f; slot.colorG = 0.36f; slot.colorB = 0.21f }
             }
             slot.colorA = 0.98f
-            evaluateParticleWorldTransform(slot, computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+            evaluateParticleWorldTransform(slot, currentFluidLevelYM())
         }
 
         // Immediate reflex parietal acid droplets accompanying gastrin phase
-        val fluidY = computeFluidLevelYFromNormalized(fluidLevelNormSpring.value)
+        val fluidY = currentFluidLevelYM()
         for (i in 0 until 3) {
             spawnAcidDroplet(fluidY)
         }
@@ -1183,7 +1196,7 @@ class GastricDigestionEngine(
         // Sharp parietal HCl drop toward peak pepsin activation pH (1.4..1.65)
         luminalPh = lerp(luminalPh, 1.48f, 0.58f).coerceIn(1.38f, 5.2f)
 
-        val fluidY = computeFluidLevelYFromNormalized(fluidLevelNormSpring.value)
+        val fluidY = currentFluidLevelYM()
         for (i in 0 until 6) {
             spawnAcidDroplet(fluidY)
         }
@@ -1194,13 +1207,14 @@ class GastricDigestionEngine(
         // Jump wave ring into propulsive antral systole if it is far back in upper corpus
         if (waveCycle < 0.55f || waveCycle > 0.92f) {
             waveCycle = 0.64f
-            peristalsisWaveS = 0.20f + (0.78f * waveCycle + 0.22f * waveCycle * waveCycle) * (PYLORUS_S - 0.20f)
+            peristalsisWaveS = PERISTALSIS_START_S +
+                (0.78f * waveCycle + 0.22f * waveCycle * waveCycle) * (pylorusS - PERISTALSIS_START_S)
         }
         // Immediately spawn visible transpyloric squirt globs entering the open Pyloric Ring if contents exist
         val fluidVol = currentFluidVolumeMl()
         val solidMass = riceGrams + mealGrams
         if (fluidVol > 12f || solidMass > 1f) {
-            val fluidY = computeFluidLevelYFromNormalized(fluidLevelNormSpring.value)
+            val fluidY = currentFluidLevelYM()
             for (i in 0 until 3) {
                 spawnTranspyloricJetParticle(i, fluidY)
             }
@@ -1241,7 +1255,7 @@ class GastricDigestionEngine(
             acidDropSpawnAccumSec += dt * (0.4f + excessSec * 0.42f)
             if (acidDropSpawnAccumSec >= 1.0f) {
                 acidDropSpawnAccumSec = 0f
-                spawnAcidDroplet(computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+                spawnAcidDroplet(currentFluidLevelYM())
             }
         }
 
@@ -1288,7 +1302,7 @@ class GastricDigestionEngine(
             co2SpawnAccumSec += dt * bubbleRate
             if (co2SpawnAccumSec >= 1.0f) {
                 co2SpawnAccumSec -= 1.0f
-                spawnCo2Bubble(computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+                spawnCo2Bubble(currentFluidLevelYM())
             }
         }
         // Gas vents gradually back to fasting Magenblase (~28 mL)
@@ -1363,7 +1377,7 @@ class GastricDigestionEngine(
                 emptyingJetAccumSec += dt * (0.45f + pylorusGate * 0.85f)
                 if (emptyingJetAccumSec >= 1.0f) {
                     emptyingJetAccumSec = 0f
-                    spawnTranspyloricJetParticle(0, computeFluidLevelYFromNormalized(fluidLevelNormSpring.value))
+                    spawnTranspyloricJetParticle(0, currentFluidLevelYM())
                 }
             }
         } else if (basalMucusMl < FASTING_FLUID_ML && emptyingBoostSec <= 0f) {
@@ -1391,7 +1405,7 @@ class GastricDigestionEngine(
     // =========================================================================
 
     private fun stepParticles(dt: Float, pylorusAperture: Float, audioEnv: Float) {
-        val fluidY = computeFluidLevelYFromNormalized(fluidLevelNormSpring.value)
+        val fluidY = currentFluidLevelYM()
         val acidityMult = ((4.6f - luminalPh) / 2.7f).coerceIn(0.40f, 1.85f)
         val acidBoostMult = if (acidBoostSec > 0f) 1.85f else 1.0f
         val mechGrind = 0.65f + rugaeContractionSpring.value * 0.55f + audioEnv * 0.35f
@@ -1436,14 +1450,14 @@ class GastricDigestionEngine(
     }
 
     private fun stepCo2Bubble(p: MutableParticle, dt: Float, fluidY: Float, audioEnv: Float) {
-        p.bubbleY += dt * (0.28f + fluidCarbonationSpring.value * 0.24f + audioEnv * 0.14f)
+        p.bubbleY += dt * (0.010f + fluidCarbonationSpring.value * 0.009f + audioEnv * 0.005f)
         p.orbitAngle += dt * p.orbitSpeed
-        p.radialA += sin(p.orbitAngle * 2.3f) * dt * 0.14f
+        p.radialA += sin(p.orbitAngle * 2.3f) * dt * 0.0045f
         p.squish = (0.08f + 0.10f * sin(p.phase * 1.5f)).coerceIn(0f, 0.3f)
 
-        val frame = GastricMeshBuilder.evaluateCenterline(p.s.coerceIn(0.08f, 0.56f))
-        val radii = GastricMeshBuilder.evaluateRadii(p.s.coerceIn(0.08f, 0.56f))
-        val maxA = (radii.rAntPost * 0.65f - p.radius).coerceAtLeast(0.05f)
+        val frame = contract.sampleCenterline(p.s.coerceIn(0.08f, 0.56f))
+        val rAntPost = 0.5f * (frame.rAnt + frame.rPost)
+        val maxA = (rAntPost * 0.65f - p.radius).coerceAtLeast(0.0015f)
         val clampedA = p.radialA.coerceIn(-maxA, maxA)
         val worldX = frame.pos.x + frame.anteriorDir.x * clampedA
         val worldZ = frame.pos.z + frame.anteriorDir.z * clampedA
@@ -1455,17 +1469,17 @@ class GastricDigestionEngine(
         p.tangentZ = 0f
 
         // Pop cleanly shortly after breaching the horizontal fluid surface
-        if (p.bubbleY > fluidY + 0.08f || p.ageSec > 3.2f) {
+        if (p.bubbleY > fluidY + 0.003f || p.ageSec > 3.2f) {
             p.active = false
         }
     }
 
     private fun stepAcidDroplet(p: MutableParticle, dt: Float, fluidY: Float) {
-        p.sVel += dt * 0.85f // gravity acceleration
-        p.acidStartY -= dt * (0.42f + p.sVel * 0.55f)
+        p.sVel += dt * 0.030f // SI gravity acceleration
+        p.acidStartY -= dt * (0.015f + p.sVel * 0.55f)
         p.squish = 0.45f // teardrop elongation falling vertically
 
-        val frame = GastricMeshBuilder.evaluateCenterline(p.s.coerceIn(0.14f, 0.52f))
+        val frame = contract.sampleCenterline(p.s.coerceIn(0.14f, 0.52f))
         p.x = frame.pos.x + frame.anteriorDir.x * p.radialA
         p.y = p.acidStartY
         p.z = frame.pos.z + frame.anteriorDir.z * p.radialA
@@ -1473,7 +1487,7 @@ class GastricDigestionEngine(
         p.tangentY = -1f
         p.tangentZ = 0f
 
-        if (p.acidStartY <= fluidY - 0.03f || p.ageSec > 2.6f) {
+        if (p.acidStartY <= fluidY - 0.0015f || p.ageSec > 2.6f) {
             p.active = false
         }
     }
@@ -1502,7 +1516,7 @@ class GastricDigestionEngine(
                 p.squish = lerp(p.squish, 0.35f, (dt * 4f).coerceAtMost(1f))
             }
             // Stage 3: Gastric pool -> Antrum -> Open Pylorus -> Duodenum
-            p.s < PYLORUS_S -> {
+            p.s < pylorusS -> {
                 val waveDist = p.s - waveS
                 val wavePush = if (waveDist in -0.06f..0.16f) waveStr * 0.22f else 0.05f
                 val targetVel = when {
@@ -1522,15 +1536,15 @@ class GastricDigestionEngine(
                     }
                     p.squish = 0.35f
                 } else {
-                    val pylProx = exp(-((p.s - PYLORUS_S) / 0.045f).let { it * it })
+                    val pylProx = exp(-((p.s - pylorusS) / 0.045f).let { it * it })
                     p.squish = (0.16f + 0.68f * pylProx).coerceIn(0f, 0.92f)
                 }
 
                 // Non-shortcut pool droplets gradually merge into the rising horizontal fluid lake
                 if (!p.magenstrasseShortcut && p.s in 0.24f..0.52f && p.ageSec > 4.2f && emptyingBoostSec <= 0f) {
-                    p.radius = max(0f, p.radius - dt * 0.08f)
+                    p.radius = max(0f, p.radius - dt * 0.0028f)
                     p.colorA = max(0f, p.colorA - dt * 0.45f)
-                    if (p.radius <= 0.008f || p.colorA <= 0.04f) {
+                    if (p.radius <= 0.0003f || p.colorA <= 0.04f) {
                         p.active = false
                         return
                     }
@@ -1540,7 +1554,7 @@ class GastricDigestionEngine(
             else -> {
                 p.sVel = lerp(p.sVel, 0.34f, (dt * 5f).coerceAtMost(1f))
                 p.s += p.sVel * dt
-                val pylProx = exp(-((p.s - PYLORUS_S) / 0.042f).let { it * it })
+                val pylProx = exp(-((p.s - pylorusS) / 0.042f).let { it * it })
                 p.squish = (0.28f + 0.68f * pylProx).coerceIn(0f, 0.96f)
                 p.radialG *= exp(-dt * 8f)
                 p.radialA *= exp(-dt * 8f)
@@ -1591,7 +1605,7 @@ class GastricDigestionEngine(
             }
 
             // Stage 3: Gastric Pool Churning & Antral Grinding / Retropulsion
-            p.s < PYLORUS_S -> {
+            p.s < pylorusS -> {
                 // Enzymatic + acid + mechanical breakdown into chyme
                 val baseDissolveRate = if (isMeal) 0.032f else 0.048f
                 val antralBonus = if (p.s > ANTRUM_START_S) 1.55f else 1.0f
@@ -1645,7 +1659,7 @@ class GastricDigestionEngine(
                     } else {
                         // Accelerate cleanly into the open Pyloric Ring!
                         p.sVel = max(p.sVel, 0.26f)
-                        val pylProx = exp(-((p.s - PYLORUS_S) / 0.042f).let { it * it })
+                        val pylProx = exp(-((p.s - pylorusS) / 0.042f).let { it * it })
                         p.squish = (0.25f + 0.72f * pylProx).coerceIn(0f, 0.96f)
                     }
                 } else {
@@ -1658,7 +1672,7 @@ class GastricDigestionEngine(
             else -> {
                 p.sVel = lerp(p.sVel, 0.28f, (dt * 4.5f).coerceAtMost(1f))
                 p.s += p.sVel * dt
-                val pylProx = exp(-((p.s - PYLORUS_S) / 0.045f).let { it * it })
+                val pylProx = exp(-((p.s - pylorusS) / 0.045f).let { it * it })
                 p.squish = (0.28f + 0.70f * pylProx).coerceIn(0f, 0.98f)
                 p.radialG *= exp(-dt * 9f)
                 p.radialA *= exp(-dt * 9f)
@@ -1697,23 +1711,24 @@ class GastricDigestionEngine(
     }
 
     /**
-     * Evaluates a strictly wall-safe 3D world-space position `(x, y, z)` and unit flow tangent
-     * `(tangentX, tangentY, tangentZ)` along the true Esophagus -> Cardia -> J-Stomach -> Duodenum anatomy.
+     * Evaluates a strictly wall-safe SI-meter 3D world-space position `(x, y, z)` and unit flow
+     * tangent `(tangentX, tangentY, tangentZ)` along [contract]'s Esophagus -> Cardia -> J-Stomach -> Duodenum.
      */
     private fun evaluateParticleWorldTransform(p: MutableParticle, fluidY: Float) {
         if (p.s < CARDIA_EXIT_S) {
             // Inside Distal Esophagus: u = 1.0 (proximal cap) .. 0.0 (Cardia collar)
             val u = (-p.s / 0.35f).coerceIn(0f, 1f)
-            val c = GastricMeshBuilder.evaluateEsophagusCenter(u)
-            val cNext = GastricMeshBuilder.evaluateEsophagusCenter((u - 0.03f).coerceAtLeast(0f))
+            val c = contract.evaluateEsophagusCenter(u)
+            val cNext = contract.evaluateEsophagusCenter((u - 0.03f).coerceAtLeast(0f))
             val flowTan = (cNext - c).normalized()
 
-            // Narrow cleanly at LES pinch (u ≈ 0.14) so bolus never clips esophageal wall
             val pinch = exp(-((u - 0.14f) / 0.095f).let { it * it })
-            val esoSafeR = max(0.03f, (0.24f - 0.06f * pinch) - p.radius * 0.75f)
+            val collarOpenR = contract.cardiaJunction.collarRestRadiusM + cardiaApertureSpring.value.coerceIn(0f, 1f) * 0.0083f
+            val esoWallR = lerp(collarOpenR, contract.cardiaJunction.esoRadiusM, smoothstep(0f, 0.22f, u))
+            val esoSafeR = max(0.0008f, (esoWallR - 0.0015f * pinch) - p.radius * 0.75f)
             val offU = p.radialG.coerceIn(-esoSafeR, esoSafeR)
             val offV = p.radialA.coerceIn(-esoSafeR, esoSafeR)
-            val pos = c + cardiaInfo.uAxis * offU + cardiaInfo.vAxis * offV
+            val pos = c + esoUAxis * offU + esoVAxis * offV
 
             p.x = pos.x; p.y = pos.y; p.z = pos.z
             p.tangentX = flowTan.x; p.tangentY = flowTan.y; p.tangentZ = flowTan.z
@@ -1724,19 +1739,18 @@ class GastricDigestionEngine(
             // Smooth gravity-curved quadratic Bezier drop from Cardia collar directly into Upper Body/Fundus pool
             val t = (p.s / POOL_ENTRY_S).coerceIn(0f, 1f)
             val omt = 1f - t
-            val p0 = cardiaInfo.center + cardiaInfo.esoAxis * 0.04f
-            val p1 = cardiaInfo.center - cardiaInfo.esoAxis * 0.38f + Vec3(0f, -0.34f, 0.08f)
+            val p0 = cardiaCenter + esoAxis * 0.0015f
+            val p1 = cardiaCenter - esoAxis * 0.014f + AnatVec3(0f, -0.012f, 0.003f)
 
-            val landFrame = GastricMeshBuilder.evaluateCenterline(p.targetLandingS)
-            val landRadii = GastricMeshBuilder.evaluateRadii(p.targetLandingS)
+            val landFrame = contract.sampleCenterline(p.targetLandingS)
+            val landRAntPost = 0.5f * (landFrame.rAnt + landFrame.rPost)
             val gLanding = if (p.magenstrasseShortcut) {
-                -landRadii.rLesser * 0.35f
+                -landFrame.rL * 0.35f
             } else {
-                // Drop right onto the horizontal fluid level along Greater Curvature
-                val dyPool = (landFrame.pos.y - fluidY).coerceIn(-0.15f, landRadii.rGreater * 0.68f)
+                val dyPool = (landFrame.pos.y - fluidY).coerceIn(-0.005f, landFrame.rG * 0.68f)
                 dyPool
             }
-            val aLanding = p.radialA.coerceIn(-landRadii.rAntPost * 0.45f, landRadii.rAntPost * 0.45f)
+            val aLanding = p.radialA.coerceIn(-landRAntPost * 0.45f, landRAntPost * 0.45f)
             val p2 = landFrame.pos + landFrame.greaterDir * gLanding + landFrame.anteriorDir * aLanding
 
             val pos = p0 * (omt * omt) + p1 * (2f * omt * t) + p2 * (t * t)
@@ -1750,41 +1764,41 @@ class GastricDigestionEngine(
 
         // Main J-Stomach Body -> Angularis -> Antrum -> Pyloric Ring -> Duodenal Bulb
         val stomachS = if (p.s < 0.36f) {
-            // Smoothly join from particle's targetLandingS (0.16..0.34) onto axial s
             val blend = smoothstep(POOL_ENTRY_S, 0.36f, p.s)
             lerp(p.targetLandingS, p.s, blend).coerceIn(0.08f, 0.985f)
         } else {
             p.s.coerceIn(0.08f, 0.985f)
         }
 
-        val frame = GastricMeshBuilder.evaluateCenterline(stomachS)
-        val radii = GastricMeshBuilder.evaluateRadii(stomachS)
+        val frame = contract.sampleCenterline(stomachS)
+        val rAntPost = 0.5f * (frame.rAnt + frame.rPost)
+        val pylorusMask = exp(-((stomachS - pylorusS) / 0.038f).let { it * it })
 
-        // Compute dynamic safe cross-section ellipse accounting for pyloric closure & traveling wave ring
-        val pylCloseScale = 1f - (1f - pylorusApertureSpring.value.coerceIn(0f, 1f)) * radii.pylorusMask * 0.85f
+        // Dynamic safe cross-section respecting non-peristaltic Fundus (mobility == 0 for s <= 0.21)
+        val pylCloseScale = 1f - (1f - pylorusApertureSpring.value.coerceIn(0f, 1f)) * pylorusMask * 0.85f
         val waveProx = exp(-((stomachS - peristalsisWaveS) / 0.06f).let { it * it })
-        val waveScale = 1f - waveStrengthSpring.value * 0.16f * waveProx
+        val waveMobility = contract.peristalsisMobilityForS(stomachS)
+        val waveScale = 1f - waveStrengthSpring.value * 0.16f * waveProx * waveMobility
         val distendScale = 1f + cavityDistensionSpring.value * smoothstep(0.65f, 0.25f, stomachS) * 0.45f
         val effScale = (pylCloseScale * waveScale * distendScale).coerceIn(0.12f, 1.15f)
 
-        val gHalf = max(0.03f, 0.5f * (radii.rGreater + radii.rLesser) * 0.72f * effScale - p.radius * 0.85f)
-        val aHalf = max(0.03f, radii.rAntPost * 0.72f * effScale - p.radius * 0.85f)
-        val gCenter = 0.5f * (radii.rGreater - radii.rLesser) * 0.55f * effScale
+        val gHalf = max(0.0010f, 0.5f * (frame.rG + frame.rL) * 0.72f * effScale - p.radius * 0.85f)
+        val aHalf = max(0.0010f, rAntPost * 0.72f * effScale - p.radius * 0.85f)
+        val gCenter = 0.5f * (frame.rG - frame.rL) * 0.55f * effScale
 
         // Center tightly through Pyloric Ring (s ≈ 0.855), ride dependent fluid lake in Body (s < 0.56)
-        val pylCenterPin = 1f - smoothstep(0.76f, 0.855f, stomachS) * (1f - smoothstep(0.855f, 0.92f, stomachS)) * 0.92f
+        val pylCenterPin = 1f - smoothstep(0.76f, pylorusS, stomachS) * (1f - smoothstep(pylorusS, 0.92f, stomachS)) * 0.92f
         val tumbleG = sin(p.orbitAngle) * 0.16f * gHalf * pylCenterPin
         val tumbleA = cos(p.orbitAngle * 1.17f) * 0.38f * aHalf * pylCenterPin
 
         val gDesired = when {
             stomachS < 0.58f && !p.magenstrasseShortcut -> {
-                // Rest/churn near the gravity-locked horizontal fluid pool level in Fundus & Body
-                val targetY = fluidY + if (p.kind == GastricBolusKind.CHYME_GLOB) 0.02f else -0.04f
+                val targetY = fluidY + if (p.kind == GastricBolusKind.CHYME_GLOB) 0.0008f else -0.0015f
                 val desiredDy = (frame.pos.y - targetY)
                 (desiredDy + tumbleG).coerceIn(gCenter - gHalf, gCenter + gHalf)
             }
             p.magenstrasseShortcut && stomachS < 0.64f -> {
-                (-radii.rLesser * 0.34f + tumbleG * 0.4f).coerceIn(gCenter - gHalf, gCenter + gHalf)
+                (-frame.rL * 0.34f + tumbleG * 0.4f).coerceIn(gCenter - gHalf, gCenter + gHalf)
             }
             else -> {
                 (gCenter * 0.35f + tumbleG).coerceIn(gCenter - gHalf, gCenter + gHalf)
@@ -1843,14 +1857,16 @@ class GastricDigestionEngine(
         wet: Float,
         pylorusAperture: Float,
     ) {
-        // 1. Dynamic Fluid Level Normalized [0.12..0.95] -> World Y [-1.08 .. -0.66]
-        // Anchored so resting fasting 25 mL maps cleanly to 0.35f -> BASE_FLUID_LEVEL_Y (-0.98f)!
+        // 1. Dynamic Fluid Level Normalized [0.12..0.95] & Exact SI-meter Horizontal World Y via Contract LUT
         val fluidVol = currentFluidVolumeMl()
         val effectivePoolVol = fluidVol + currentSolidVolumeMl() * 0.45f
         val baseFluidNorm = mapVolumeMlToFluidLevelNormalized(effectivePoolVol)
         val audioFluidRipple = if (isAudioPlaying) (audioEnv * 0.025f + wet * 0.015f) else (0.008f * sin(timeSec * 0.45f))
         val targetFluidNorm = (baseFluidNorm + audioFluidRipple).coerceIn(0.12f, 0.95f)
         fluidLevelNormSpring.step(targetFluidNorm, dt, stiffnessIn = 4.8f, stiffnessOut = 3.2f, dampingRatio = 0.94f)
+
+        val targetFluidYM = contract.fluidYForVolumeMl(effectivePoolVol)
+        fluidYMSpring.step(targetFluidYM, dt, stiffnessIn = 5.0f, stiffnessOut = 3.5f, dampingRatio = 0.95f)
 
         // 2. Fluid Color Tint & Turbidity Blending Across Contents
         // Fasting/Clear mucus & water: pale opalescent (0.86, 0.90, 0.92), turbidity ~0.07
@@ -1875,13 +1891,16 @@ class GastricDigestionEngine(
         fluidTintBSpring.step(targetB, dt, stiffnessIn = 3.2f, stiffnessOut = 3.2f, dampingRatio = 0.96f)
         fluidTurbiditySpring.step(targetTurb, dt, stiffnessIn = 3.2f, stiffnessOut = 2.6f, dampingRatio = 0.96f)
 
-        // 3. Slosh Tilt coupled to stereo audio & peristaltic contraction
+        // 3. Slosh Tilt coupled to stereo audio & peristaltic contraction, strictly capped at ±2.5° (§3.3)
+        val maxSlosh = GastricAnatomyContract.MAX_SLOSH_TILT_RAD
         val sloshTarget = if (isAudioPlaying) {
-            (tilt * 0.07f + sin(timeSec * 0.85f) * (0.016f + bass * 0.025f + mid * 0.015f)).coerceIn(-0.12f, 0.12f)
+            (tilt * 0.028f + sin(timeSec * 0.85f) * (0.008f + bass * 0.014f + mid * 0.008f))
+                .coerceIn(-maxSlosh, maxSlosh)
         } else {
-            (sin(timeSec * 0.55f) * (0.010f + fluidEmptyingFlowSpring.value * 0.018f)).coerceIn(-0.08f, 0.08f)
+            (sin(timeSec * 0.55f) * (fluidEmptyingFlowSpring.value * 0.010f))
+                .coerceIn(-maxSlosh, maxSlosh)
         }
-        fluidSloshSpring.step(sloshTarget, dt, stiffnessIn = 8f, stiffnessOut = 7f, dampingRatio = 0.82f)
+        fluidSloshSpring.step(sloshTarget, dt, stiffnessIn = 10f, stiffnessOut = 10f, dampingRatio = 0.90f)
 
         // 4. Intragastric Resting Pressure (IGP: 5-8 mmHg fasting, +4-9 mmHg on CO2 gas / fullness)
         val volPressure = ((currentTotalContentsMl() - FASTING_FLUID_ML).coerceAtLeast(0f) / 1000f) * 6.5f
@@ -1921,16 +1940,16 @@ class GastricDigestionEngine(
         slot.sVel = 0f
         slot.delaySec = 0f
         slot.radialG = 0f
-        slot.radialA = nextRandRange(-0.48f, 0.48f)
+        slot.radialA = nextRandRange(-0.016f, 0.016f)
         slot.orbitAngle = nextRandRange(0f, TWO_PI)
         slot.orbitSpeed = nextRandRange(1.4f, 2.8f)
-        slot.baseRadius = nextRandRange(0.024f, 0.054f)
+        slot.baseRadius = nextRandRange(0.0009f, 0.0020f)
         slot.radius = slot.baseRadius
         slot.dissolve = 1.0f
         slot.squish = 0.08f
         slot.phase = nextRandRange(0f, TWO_PI)
         slot.ageSec = 0f
-        slot.bubbleY = fluidY - nextRandRange(0.08f, 0.36f)
+        slot.bubbleY = fluidY - nextRandRange(0.003f, 0.012f)
         slot.volumeMl = 0f
         slot.countedEmptied = true
         slot.colorR = 0.96f
@@ -1938,7 +1957,7 @@ class GastricDigestionEngine(
         slot.colorB = 0.83f
         slot.colorA = 0.64f
 
-        val frame = GastricMeshBuilder.evaluateCenterline(slot.s)
+        val frame = contract.sampleCenterline(slot.s)
         slot.x = frame.pos.x + frame.anteriorDir.x * slot.radialA
         slot.y = slot.bubbleY
         slot.z = frame.pos.z + frame.anteriorDir.z * slot.radialA
@@ -1960,14 +1979,14 @@ class GastricDigestionEngine(
         slot.sVel = 0f
         slot.delaySec = nextRandRange(0f, 0.25f)
         slot.radialG = 0f
-        slot.radialA = nextRandRange(-0.55f, 0.55f)
-        slot.baseRadius = nextRandRange(0.028f, 0.044f)
+        slot.radialA = nextRandRange(-0.018f, 0.018f)
+        slot.baseRadius = nextRandRange(0.0010f, 0.0017f)
         slot.radius = slot.baseRadius
         slot.dissolve = 1.0f
         slot.squish = 0.45f
         slot.phase = nextRandRange(0f, TWO_PI)
         slot.ageSec = 0f
-        slot.acidStartY = (fluidY + nextRandRange(0.45f, 0.88f)).coerceAtMost(0.35f)
+        slot.acidStartY = (fluidY + nextRandRange(0.018f, 0.034f)).coerceAtMost(0.008f)
         slot.volumeMl = 0f
         slot.countedEmptied = true
         slot.colorR = 0.84f
@@ -1975,7 +1994,7 @@ class GastricDigestionEngine(
         slot.colorB = 0.97f
         slot.colorA = 0.72f
 
-        val frame = GastricMeshBuilder.evaluateCenterline(slot.s)
+        val frame = contract.sampleCenterline(slot.s)
         slot.x = frame.pos.x + frame.anteriorDir.x * slot.radialA
         slot.y = slot.acidStartY
         slot.z = frame.pos.z + frame.anteriorDir.z * slot.radialA
@@ -2003,10 +2022,10 @@ class GastricDigestionEngine(
         slot.sVel = 0.30f
         slot.delaySec = index * 0.14f
         slot.radialG = 0f
-        slot.radialA = nextRandRange(-0.04f, 0.04f)
+        slot.radialA = nextRandRange(-0.0015f, 0.0015f)
         slot.orbitAngle = nextRandRange(0f, TWO_PI)
         slot.orbitSpeed = 1.0f
-        slot.baseRadius = nextRandRange(0.068f, 0.095f)
+        slot.baseRadius = nextRandRange(0.0024f, 0.0038f)
         slot.radius = slot.baseRadius
         slot.dissolve = 0.90f
         slot.squish = 0.55f
@@ -2085,16 +2104,8 @@ class GastricDigestionEngine(
         return (0.35f + excess.pow(0.62f) * 0.60f).coerceIn(0.35f, 0.95f)
     }
 
-    private fun computeFluidLevelYFromNormalized(fluidNorm: Float): Float {
-        val n = fluidNorm.coerceIn(0.12f, 0.95f)
-        return if (n <= 0.35f) {
-            val t = ((n - 0.12f) / (0.35f - 0.12f)).coerceIn(0f, 1f)
-            lerp(-1.08f, GastricMeshBuilder.BASE_FLUID_LEVEL_Y, t)
-        } else {
-            val t = ((n - 0.35f) / (0.95f - 0.35f)).coerceIn(0f, 1f)
-            lerp(GastricMeshBuilder.BASE_FLUID_LEVEL_Y, -0.66f, t)
-        }
-    }
+    private fun currentFluidLevelYM(): Float =
+        fluidYMSpring.value.coerceIn(contract.landmarks.fundusFloorY, -0.0120f)
 
     private fun computeDigestionProgressPercent(): Int {
         val remainingActive = waterMl + colaMl + currentSolidVolumeMl()

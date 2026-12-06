@@ -195,6 +195,7 @@ internal fun GastricFullscreenDialog(
                                 resetViewHintLabel = tr(R.string.endo_reset_view_hint),
                                 mountGlSurface = !isPreview,
                                 isPreview = isPreview,
+                                isFullscreen = true,
                                 actionBannerText = actionBanner,
                                 modifier = Modifier
                                     .fillMaxHeight()
@@ -283,6 +284,7 @@ internal fun GastricFullscreenDialog(
                             resetViewHintLabel = tr(R.string.endo_reset_view_hint),
                             mountGlSurface = !isPreview,
                             isPreview = isPreview,
+                            isFullscreen = true,
                             actionBannerText = actionBanner,
                             modifier = Modifier
                                 .widthIn(max = 460.dp)

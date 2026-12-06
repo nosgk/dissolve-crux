@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
@@ -83,6 +84,8 @@ import com.dissolvecrux.app.ui.gastric3d.GastricDigestionSnapshot
 import com.dissolvecrux.app.ui.gastric3d.GastricEndoscopyTextureView
 import com.dissolvecrux.app.ui.gastric3d.GastricIngestAction
 import com.dissolvecrux.app.ui.gastric3d.GastricRenderState
+import com.dissolvecrux.app.ui.gastric3d.filament.GastricFilamentRuntime
+import com.dissolvecrux.app.ui.gastric3d.filament.GastricFilamentViewportHost
 import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
 import kotlinx.coroutines.delay
@@ -447,6 +450,19 @@ fun GastricEndoscopyVisualizer(
 ) {
     val isPreview = LocalInspectionMode.current
     val haptics = LocalHapticFeedback.current
+    val appContext = LocalContext.current
+
+    // Retain single persistent Filament 1.75.1 Engine + loaded assets across Inline <-> Fullscreen toggles
+    DisposableEffect(isPreview) {
+        val heldRuntime = if (!isPreview) {
+            runCatching { GastricFilamentRuntime.acquire(appContext) }.getOrNull()
+        } else {
+            null
+        }
+        onDispose {
+            heldRuntime?.release()
+        }
+    }
 
     // Optimistic local station mirror synced with upstream viewMode so taps respond on frame 0
     var localViewMode by remember(viewMode) { mutableStateOf(viewMode) }
@@ -804,6 +820,7 @@ fun GastricEndoscopyVisualizer(
                 resetViewHintLabel = resetViewHintLabel,
                 mountGlSurface = !isPreview && !isFullscreen,
                 isPreview = isPreview,
+                isFullscreen = false,
                 modifier = Modifier
                     .widthIn(
                         max = if (isLandscape) {
@@ -898,6 +915,7 @@ internal fun GastricViewportCanvasSurface(
     mountGlSurface: Boolean,
     isPreview: Boolean,
     modifier: Modifier = Modifier,
+    isFullscreen: Boolean = false,
     actionBannerText: String? = null,
 ) {
     val osdWavePath = remember { Path() }
@@ -941,8 +959,9 @@ internal fun GastricViewportCanvasSurface(
             },
     ) {
         if (mountGlSurface) {
-            GastricGl3ViewportHost(
+            GastricFilamentViewportHost(
                 renderState = renderState,
+                isFullscreen = isFullscreen,
                 modifier = Modifier.fillMaxSize(),
             )
         }
@@ -1686,6 +1705,7 @@ internal class LivingGastricPhysicsEngine(
         target.audioBeatPulse = snap.audioBeatPulse
 
         // Phase 2 Dynamic Fluid Chemistry & Emptying Flow
+        target.fluidVolumeMl = snap.fluidVolumeMl
         target.fluidLevelY = snap.fluidLevelY
         target.fluidColorTintR = snap.fluidColorTintR
         target.fluidColorTintG = snap.fluidColorTintG

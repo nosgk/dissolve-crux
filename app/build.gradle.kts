@@ -1,3 +1,4 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
 plugins {
@@ -16,7 +17,8 @@ val targetAbis: List<String> = providers.gradleProperty("targetAbis")
 
 android {
     namespace = "com.dissolvecrux.app"
-    compileSdk = 35
+    compileSdk = 37
+    buildToolsVersion = "36.0.0"
     ndkVersion = "27.1.12297006"
 
     defaultConfig {
@@ -103,10 +105,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    kotlinOptions {
-        jvmTarget = "17"
-    }
-
     buildFeatures {
         compose = true
         prefab = true
@@ -121,13 +119,22 @@ android {
     }
 
     androidResources {
-        noCompress += "ogg"
+        noCompress += listOf("ogg", "glb", "ktx", "ktx2", "filamat")
     }
 
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
         }
+        jniLibs {
+            pickFirsts += "**/libc++_shared.so"
+        }
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(JvmTarget.JVM_17)
     }
 }
 
@@ -148,6 +155,11 @@ dependencies {
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.google.oboe)
+
+    implementation(libs.filament.android)
+    implementation(libs.filament.gltfio)
+    implementation(libs.filament.utils)
+    implementation(libs.filament.filamat)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
 
