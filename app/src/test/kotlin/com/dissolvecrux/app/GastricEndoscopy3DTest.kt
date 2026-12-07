@@ -1,6 +1,7 @@
 package com.dissolvecrux.app
 
 import com.dissolvecrux.app.audio.AudioBandEnergies
+import com.dissolvecrux.app.ui.components.ClinicalHudBarSnapshot
 import com.dissolvecrux.app.ui.components.EndoscopyScopeMode
 import com.dissolvecrux.app.ui.components.GastricClinicalPhysiology
 import com.dissolvecrux.app.ui.components.GastricMotilityState
@@ -512,9 +513,14 @@ class GastricEndoscopy3DTest {
             assertEquals(0f, pose.right.dot(pose.up), 1e-3f)
 
             val hudProfile = GastricClinicalPhysiology.profileForStation(st)
-            val expectedRetro = hudProfile.scopeMode == EndoscopyScopeMode.RETROFLEXION
-            assertEquals("Station $st retroflexion mismatch between camera & HUD", expectedRetro, pose.isRetroflexed)
-            assertEquals("Scope shaft visible only in Fundus retroflexion", st == GastricCameraRig.STATION_FUNDUS, pose.scopeVisible)
+            val expectedHudDomeOrRetro = st == GastricCameraRig.STATION_FUNDUS || st == GastricCameraRig.STATION_ANGLE
+            assertEquals("Station $st HUD scopeMode mismatch", expectedHudDomeOrRetro, hudProfile.scopeMode == EndoscopyScopeMode.RETROFLEXION)
+            assertEquals(
+                "Station $st camera retroflex flag must match contract",
+                GastricAnatomyContract.DEFAULT.cameraStationForIndex(st).retroflex,
+                pose.isRetroflexed,
+            )
+            assertFalse("Black J-turn scope shaft must remain permanently disabled on station $st", pose.scopeVisible)
         }
 
         // Verify off-center framing in SI meters against GastricAnatomyContract v2
@@ -601,7 +607,7 @@ class GastricEndoscopy3DTest {
         assertTrue("Luminal pH must rise monotonically from Fundus -> Antrum -> Pylorus -> Duodenum",
             phFundus < phBody && phBody < phAngle && phAngle < phAntrum && phAntrum < phPylorus && phPylorus < phDuodenum)
 
-        // Context-aware mucus lake presence (ONLY Fundus & Body; Duodenum strictly dry!) + fasting volume ~25 mL
+        // Context-aware mucus lake presence (ONLY Fundus & Body; Duodenum strictly dry!) + enlarged fasting lake ~85 mL
         assertFalse(GastricClinicalPhysiology.profileForStation(0).hasDependentMucusPool)
         assertTrue(GastricClinicalPhysiology.profileForStation(1).hasDependentMucusPool)
         assertTrue(GastricClinicalPhysiology.profileForStation(2).hasDependentMucusPool)
@@ -611,8 +617,10 @@ class GastricEndoscopy3DTest {
         assertFalse(GastricClinicalPhysiology.profileForStation(6).hasDependentMucusPool)
         assertEquals(GastricMotilityState.DUODENAL_SEGMENTATION,
             GastricClinicalPhysiology.resolveMotilityState(6, 0.5f, 0.5f, 0.2f, 0.6f))
+        assertEquals(85, GastricClinicalPhysiology.FASTING_MUCUS_LAKE_NOMINAL_ML)
+        assertEquals(85, ClinicalHudBarSnapshot().mucusLakeMl)
         val restingMl = GastricClinicalPhysiology.computeMucusLakeVolumeMl(0.35f)
-        assertTrue("Resting fasting mucus lake volume should be ~25 mL ($restingMl)", restingMl in 23..27)
+        assertTrue("Resting fasting fluid lake volume should be ~85 mL ($restingMl)", restingMl in 82..88)
 
         // Intraluminal contraction pressure in mmHg
         val pBodyBasal = GastricClinicalPhysiology.computeIntraluminalPressureMmHg(2, 0.05f, 0.10f, 0.7f)
@@ -661,7 +669,7 @@ class GastricEndoscopy3DTest {
             peakRugae = max(peakRugae, engine.rugaeAmplitude)
         }
         assertTrue("Audio playback must elevate rugae undulation ($peakRugae > $idleRugae)", peakRugae > idleRugae + 0.25f)
-        assertTrue("Pylorus must contract nearly/fully closed during audio peaks (minAperture=$minAperture)", minAperture < 0.15f)
+        assertTrue("Pylorus must contract strongly via organic antral-linked spring during audio peaks (minAperture=$minAperture)", minAperture < 0.25f)
         assertTrue("Pylorus must relax wide open exposing duodenal bulb (maxAperture=$maxAperture)", maxAperture > 0.78f)
     }
 
@@ -671,28 +679,248 @@ class GastricEndoscopy3DTest {
         val zhXml = File(appDir, "src/main/res/values/strings.xml").readText()
         val enXml = File(appDir, "src/main/res/values-en/strings.xml").readText()
 
-        // Zero legacy terminology errors
+        // Zero legacy terminology errors & removed Fundus J-turn shaft wording
         assertFalse("Chinese strings.xml must NOT contain deprecated '幽门瓣口'", zhXml.contains("幽门瓣口"))
         assertFalse("English strings.xml must NOT contain deprecated 'Pyloric Valve'", enXml.contains("Pyloric Valve", ignoreCase = true))
+        assertFalse("Chinese strings.xml must NOT contain deprecated Fundus '倒镜反转'", zhXml.contains("倒镜反转"))
+        assertFalse("English strings.xml must NOT contain deprecated Fundus 'J-Turn'", enXml.contains("J-Turn"))
+        assertFalse("Chinese strings.xml must NOT contain stale '~25 mL' fasting text", zhXml.contains("~25 mL"))
+        assertFalse("English strings.xml must NOT contain stale '~25 mL' fasting text", enXml.contains("~25 mL"))
 
         // Required clinical terminology present
         assertTrue("Chinese strings must use 幽门环/幽门口", zhXml.contains("幽门环") && zhXml.contains("幽门口"))
         assertTrue("English strings must use Pyloric Ring", enXml.contains("Pyloric Ring"))
-        assertTrue("Chinese strings must include 左侧卧位, 倒镜反转, 慢波, mmHg, mL",
-            zhXml.contains("左侧卧位") && zhXml.contains("倒镜反转") && zhXml.contains("慢波") && zhXml.contains("mmHg") && zhXml.contains("mL"))
-        assertTrue("English strings must include Left Lateral, J-Turn, Slow Wave, mmHg, mL",
-            enXml.contains("Left Lateral") && enXml.contains("J-Turn") && enXml.contains("Slow Wave") && enXml.contains("mmHg") && enXml.contains("mL"))
+        assertTrue("Chinese strings must include 左侧卧位, 穹顶视角, ~85 mL, 慢波, mmHg, mL",
+            zhXml.contains("左侧卧位") && zhXml.contains("穹顶视角") && zhXml.contains("~85 mL") &&
+                zhXml.contains("慢波") && zhXml.contains("mmHg") && zhXml.contains("mL"))
+        assertTrue("English strings must include Left Lateral, Dome View, ~85 mL, Slow Wave, mmHg, mL",
+            enXml.contains("Left Lateral") && enXml.contains("Dome View") && enXml.contains("~85 mL") &&
+                enXml.contains("Slow Wave") && enXml.contains("mmHg") && enXml.contains("mL"))
 
-        // Every endo_* key matches 1:1 between Chinese and English resources (Phase 2: 90 keys incl. fullscreen & feeding)
+        // Bilingual Free Camera & Audio Motion fullscreen control labels
+        assertTrue("Chinese strings must include free camera & audio motility labels",
+            zhXml.contains("自由镜头与音频动态") && zhXml.contains("音频蠕动强度") &&
+                zhXml.contains("上仰") && zhXml.contains("下俯") && zhXml.contains("左转") &&
+                zhXml.contains("右转") && zhXml.contains("前进") && zhXml.contains("后退") && zhXml.contains("复位"))
+        assertTrue("English strings must include free camera & audio motility labels",
+            enXml.contains("Free Camera &amp; Audio Motion") && enXml.contains("Audio Motility") &&
+                enXml.contains("Tilt Up") && enXml.contains("Tilt Down") && enXml.contains("Pan Left") &&
+                enXml.contains("Pan Right") && enXml.contains("Advance") && enXml.contains("Retreat") && enXml.contains("Reset"))
+
+        // Every endo_* key matches 1:1 between Chinese and English resources
         val keyRegex = Regex("""name="(endo_[^"]+)"""")
         val zhKeys = keyRegex.findAll(zhXml).map { it.groupValues[1] }.toSet()
         val enKeys = keyRegex.findAll(enXml).map { it.groupValues[1] }.toSet()
-        assertTrue("Expected >= 85 endo_* keys, found ${zhKeys.size}", zhKeys.size >= 85)
+        assertTrue("Expected >= 98 endo_* keys, found ${zhKeys.size}", zhKeys.size >= 98)
         assertEquals("Mismatch between Chinese and English endo_* string keys", zhKeys, enKeys)
         assertTrue("Chinese strings must include fullscreen & digestion actions",
             zhXml.contains("喝水") && zhXml.contains("喝可乐") && zhXml.contains("吃米饭") && zhXml.contains("吃食物") && zhXml.contains("全屏"))
         assertTrue("English strings must include fullscreen & digestion actions",
             enXml.contains("Water") && enXml.contains("Cola") && enXml.contains("Rice") && enXml.contains("Meal") && enXml.contains("Full"))
+    }
+
+    @Test
+    fun livingPhysicsEngine_smoothDuodenumAndBodyWallTransitionsAndRapidClickInterruption() {
+        val contract = GastricAnatomyContract.DEFAULT
+        val state = GastricRenderState()
+
+        // 1. Smooth D1 <-> D2 <-> D3 Duodenum spline glide + rapid-click interruption
+        val duodEngine = LivingGastricPhysicsEngine(initialStation = 6f, isPreview = false)
+        assertEquals(1.0f, duodEngine.smoothDuodenumPreset, 1e-4f)
+
+        duodEngine.targetDuodenumPreset = GastricCameraRig.DUOD_D1_BULB
+        var prevSmooth = duodEngine.smoothDuodenumPreset
+        for (i in 0 until 6) {
+            duodEngine.step(0.03f)
+            duodEngine.publishTo(state)
+            assertTrue("D2->D1 glide must decrease smoothly without jumping", duodEngine.smoothDuodenumPreset <= prevSmooth + 1e-4f)
+            assertEquals(duodEngine.smoothDuodenumPreset, state.smoothDuodenumPreset, 1e-5f)
+            val pose = GastricCameraRig.evaluateLivePose(state, contract)
+            assertTrue(pose.eye.x.isFinite() && pose.eye.y.isFinite() && pose.eye.z.isFinite())
+            assertEquals(1f, pose.forward.length(), 1e-3f)
+            prevSmooth = duodEngine.smoothDuodenumPreset
+        }
+        assertTrue("Mid-glide smoothDuodenumPreset must lie smoothly between D1 and D2 ($prevSmooth)",
+            prevSmooth in 0.08f..0.96f)
+
+        // Rapid-click interruption mid-flight: D1 -> D3 without snap!
+        val beforeInterrupt = duodEngine.smoothDuodenumPreset
+        duodEngine.targetDuodenumPreset = GastricCameraRig.DUOD_D3_HORIZ
+        duodEngine.step(0.02f)
+        val afterOneFrame = duodEngine.smoothDuodenumPreset
+        assertTrue("Rapid D1->D3 interruption must NOT snap (delta=${abs(afterOneFrame - beforeInterrupt)})",
+            abs(afterOneFrame - beforeInterrupt) < 0.15f)
+        for (i in 0 until 100) {
+            duodEngine.step(0.03f)
+        }
+        duodEngine.publishTo(state)
+        assertTrue("Duodenum glide must converge cleanly to D3 (2.0): ${duodEngine.smoothDuodenumPreset}",
+            duodEngine.smoothDuodenumPreset in 1.95f..2.0f)
+
+        // 2. Smooth Body 5-wall transition (~450 ms) + rapid-click reversal continuity
+        val bodyEngine = LivingGastricPhysicsEngine(initialStation = 2f, isPreview = false)
+        assertEquals(0, bodyEngine.bodyWallPreset)
+        assertEquals(1.0f, bodyEngine.bodyWallTransitionT, 1e-4f)
+
+        bodyEngine.targetBodyWallPreset = GastricCameraRig.WALL_GREATER
+        for (i in 0 until 4) {
+            bodyEngine.step(0.045f)
+        }
+        bodyEngine.publishTo(state)
+        assertEquals(0, bodyEngine.prevBodyWallPreset)
+        assertEquals(GastricCameraRig.WALL_GREATER, bodyEngine.bodyWallPreset)
+        assertTrue("Body wall transition mid-flight should be in (0.25..0.60): ${bodyEngine.bodyWallTransitionT}",
+            bodyEngine.bodyWallTransitionT in 0.25f..0.60f)
+        assertEquals(bodyEngine.bodyWallTransitionT, state.bodyWallTransitionT, 1e-5f)
+        assertEquals(bodyEngine.prevBodyWallPreset, state.prevBodyWallPreset)
+        assertTrue("Transition lens breath FOV boost should activate gently", bodyEngine.transitionFovBoostDeg > 0f)
+        assertTrue("Transition lens breath vignette boost should activate gently", bodyEngine.transitionVignetteBoost > 0f)
+
+        // Rapid reversal back to Panoramic (0) must continue from exact pose without snap!
+        val poseBeforeReverse = GastricCameraRig.evaluateLivePose(state, contract)
+        bodyEngine.targetBodyWallPreset = GastricCameraRig.WALL_PANORAMIC
+        bodyEngine.publishTo(state)
+        val poseAtReverse = GastricCameraRig.evaluateLivePose(state, contract)
+        val reverseJumpM = (poseAtReverse.eye - poseBeforeReverse.eye).length()
+        assertTrue("Body wall reversal must preserve exact interpolated pose (jump=$reverseJumpM m)",
+            reverseJumpM < 1e-4f)
+
+        // Redirect to 3rd wall (Anterior) and settle cleanly over 600 ms
+        bodyEngine.targetBodyWallPreset = GastricCameraRig.WALL_ANTERIOR
+        for (i in 0 until 20) {
+            bodyEngine.step(0.03f)
+        }
+        bodyEngine.publishTo(state)
+        assertEquals(GastricCameraRig.WALL_ANTERIOR, bodyEngine.bodyWallPreset)
+        assertEquals(GastricCameraRig.WALL_ANTERIOR, bodyEngine.prevBodyWallPreset)
+        assertEquals(1.0f, bodyEngine.bodyWallTransitionT, 1e-4f)
+
+        // 3. Multi-station rapid-click interruption (Cardia -> Duodenum -> Fundus) + reducedMotion lens breath off
+        val stationEngine = LivingGastricPhysicsEngine(initialStation = 0f, isPreview = false)
+        stationEngine.targetStationIndex = 6f
+        for (i in 0 until 10) stationEngine.step(0.03f)
+        val posMidJump = stationEngine.stationPos
+        assertTrue("Mid-flight station glide should be well inside (0.2..5.8): $posMidJump", posMidJump in 0.2f..5.8f)
+        assertTrue("Active multi-station glide must lift transitionFovBoostDeg", stationEngine.transitionFovBoostDeg > 0.2f)
+        assertTrue("Active multi-station glide must lift transitionVignetteBoost", stationEngine.transitionVignetteBoost > 0.005f)
+
+        stationEngine.targetStationIndex = 1f
+        stationEngine.step(0.02f)
+        assertTrue("Rapid station interruption must not snap (delta=${abs(stationEngine.stationPos - posMidJump)})",
+            abs(stationEngine.stationPos - posMidJump) < 0.25f)
+        for (i in 0 until 140) stationEngine.step(0.03f)
+        stationEngine.publishTo(state)
+        assertEquals(1.0f, stationEngine.stationPos, 0.05f)
+        assertTrue("Settled camera must relax transitionFovBoostDeg to ~0", state.transitionFovBoostDeg < 0.1f)
+        assertTrue("Settled camera must relax transitionVignetteBoost to ~0", state.transitionVignetteBoost < 0.005f)
+    }
+
+    @Test
+    fun livingPhysicsEngine_clampsMotionIntensityAndFreeCameraWallSafeBounds() {
+        val contract = GastricAnatomyContract.DEFAULT
+        val engine = LivingGastricPhysicsEngine(initialStation = 2f, isPreview = false)
+        val state = GastricRenderState()
+
+        // 1. motionIntensity clamping strictly within [0.0f .. 2.0f]
+        assertEquals(1.0f, engine.motionIntensity, 1e-6f)
+        engine.motionIntensity = -1.5f
+        assertEquals(0.0f, engine.motionIntensity, 1e-6f)
+        engine.step(0.03f)
+        engine.publishTo(state)
+        assertEquals(0.0f, state.motionIntensity, 1e-6f)
+        assertEquals(0.0f, engine.camShakeX, 1e-6f)
+        assertEquals(0.0f, engine.camShakeY, 1e-6f)
+        assertEquals(0.0f, engine.camRollRad, 1e-6f)
+
+        engine.motionIntensity = 4.25f
+        assertEquals(2.0f, engine.motionIntensity, 1e-6f)
+        engine.step(0.03f)
+        engine.publishTo(state)
+        assertEquals(2.0f, state.motionIntensity, 1e-6f)
+        assertTrue("hrPulseWave must stay finite in [-1..1]", state.hrPulseWave in -1f..1f)
+
+        // 2. freeCamForwardM clamping strictly within [-0.065f .. +0.065f] m
+        for (i in 0 until 12) engine.nudgeFreeForward(+0.02f)
+        assertEquals(0.065f, engine.freeCamForwardTarget, 1e-6f)
+        for (i in 0 until 90) engine.step(0.03f)
+        engine.publishTo(state)
+        assertTrue("freeCamForwardM must reach near +0.065 m without exceeding bound (${engine.freeCamForwardM})",
+            engine.freeCamForwardM in 0.060f..0.065f)
+        assertEquals(engine.freeCamForwardM, state.freeCamForwardM, 1e-6f)
+
+        for (i in 0 until 24) engine.nudgeFreeForward(-0.02f)
+        assertEquals(-0.065f, engine.freeCamForwardTarget, 1e-6f)
+        for (i in 0 until 100) engine.step(0.03f)
+        engine.publishTo(state)
+        assertTrue("freeCamForwardM must reach near -0.065 m without exceeding bound (${engine.freeCamForwardM})",
+            engine.freeCamForwardM in -0.065f..-0.060f)
+
+        // 3. Free look yaw/pitch clamping + wall-safe camera evaluation across all 7 stations at extremes
+        for (i in 0 until 12) engine.nudgeFreeLook(+0.35f, +0.25f)
+        assertEquals(LivingGastricPhysicsEngine.MAX_LOOK_YAW_RAD, engine.targetLookYaw, 1e-6f)
+        assertEquals(LivingGastricPhysicsEngine.MAX_LOOK_PITCH_RAD, engine.targetLookPitch, 1e-6f)
+        for (i in 0 until 90) engine.step(0.03f)
+        engine.publishTo(state)
+        assertTrue(engine.lookYaw in 1.15f..1.25f)
+        assertTrue(engine.lookPitch in 0.78f..0.85f)
+
+        val esoAnchor = contract.evaluateEsophagusCenter(0.16f)
+        for (st in 0..GastricCameraRig.MAX_STATION_INDEX) {
+            for (fwd in listOf(-0.065f, 0.0f, 0.065f)) {
+                val pose = GastricCameraRig.evaluateLivePose(
+                    stationPos = st.toFloat(),
+                    lookYaw = 1.25f,
+                    lookPitch = -0.85f,
+                    freeCamForwardM = fwd,
+                    contract = contract,
+                )
+                assertTrue("Pose eye must remain finite at st=$st fwd=$fwd",
+                    pose.eye.x.isFinite() && pose.eye.y.isFinite() && pose.eye.z.isFinite())
+                assertEquals(1f, pose.forward.length(), 1e-3f)
+                assertEquals(0f, pose.forward.dot(pose.up), 1e-3f)
+                if (st == GastricCameraRig.STATION_CARDIA) {
+                    if (fwd == 0f) {
+                        val clearance = contract.wallClearanceM(pose.eye, isEsophagus = true)
+                        assertTrue("Cardia base pose must have positive esophagus clearance ($clearance m)", clearance > 0f)
+                    } else {
+                        val distFromEsoAnchor = (pose.eye - esoAnchor).length()
+                        assertTrue("Cardia free-camera travel must stay clamped inside esophagus cylinder ($distFromEsoAnchor m)",
+                            distFromEsoAnchor <= 0.050f)
+                    }
+                } else {
+                    val clearance = contract.wallClearanceM(pose.eye, isEsophagus = false)
+                    assertTrue("Free-camera travel must remain wall-safe inside lumen at st=$st fwd=$fwd (clearance=$clearance m)",
+                        clearance > 0.004f)
+                }
+            }
+        }
+
+        // 4. resetFreeCamera smoothly returns yaw, pitch, and forward offset to 0
+        engine.resetFreeCamera()
+        assertEquals(0f, engine.targetLookYaw, 1e-6f)
+        assertEquals(0f, engine.targetLookPitch, 1e-6f)
+        assertEquals(0f, engine.freeCamForwardTarget, 1e-6f)
+        for (i in 0 until 100) engine.step(0.03f)
+        assertTrue("lookYaw must settle to ~0 after reset (${engine.lookYaw})", abs(engine.lookYaw) < 0.01f)
+        assertTrue("lookPitch must settle to ~0 after reset (${engine.lookPitch})", abs(engine.lookPitch) < 0.01f)
+        assertTrue("freeCamForwardM must settle to ~0 after reset (${engine.freeCamForwardM})", abs(engine.freeCamForwardM) < 0.002f)
+    }
+
+    @Test
+    fun composeUi90FpsDecoupling_eliminatesPerFrameFrameTickRecomposition() {
+        val appDir = resolveAppDir()
+        val visSrc = File(appDir, "src/main/kotlin/com/dissolvecrux/app/ui/components/GastricEndoscopyVisualizer.kt").readText()
+        val dlgSrc = File(appDir, "src/main/kotlin/com/dissolvecrux/app/ui/components/GastricFullscreenDialog.kt").readText()
+
+        assertFalse("GastricEndoscopyVisualizer must NOT pass per-frame frameTick into composables",
+            visSrc.contains("frameTick: Long") || visSrc.contains("frameTick = nowNs"))
+        assertFalse("GastricFullscreenDialog must NOT accept per-frame frameTick",
+            dlgSrc.contains("frameTick: Long"))
+        assertTrue("GastricEndoscopyVisualizer must decouple OSD via draw-phase osdTickState",
+            visSrc.contains("osdTickState = remember { mutableLongStateOf(0L) }") &&
+                visSrc.contains("osdTickState.longValue"))
+        assertTrue("GastricFullscreenDialog must include FreeCameraAndMotionDeck & Slider",
+            dlgSrc.contains("FreeCameraAndMotionDeck") && dlgSrc.contains("Slider("))
     }
 
     // =========================================================================
@@ -712,11 +940,11 @@ class GastricEndoscopy3DTest {
             stereoTilt = 0.1f,
         )
 
-        // 1. Healthy fasting baseline (~25 mL clear mucus, pH ~1.8, 0 particles)
+        // 1. Healthy fasting baseline (~85 mL deepened Fundus clear fluid lake, pH ~1.8, 0 particles)
         engine.triggerAction(GastricIngestAction.RESET_FASTING)
         val fasting = engine.step(0.05f, AudioBandEnergies.Silent, isAudioPlaying = false)
         assertEquals(GastricDigestionPhase.FASTING_REST, fasting.phase)
-        assertTrue("Fasting fluid expected ~25 mL (${fasting.fluidVolumeMl})", fasting.fluidVolumeMl in 22f..28f)
+        assertTrue("Fasting fluid expected ~85 mL (${fasting.fluidVolumeMl})", fasting.fluidVolumeMl in 80f..90f)
         assertTrue("Fasting pH expected ~1.8 (${fasting.luminalPh})", fasting.luminalPh in 1.65f..1.95f)
         assertEquals(0, fasting.activeParticleCount)
 
@@ -738,7 +966,7 @@ class GastricEndoscopy3DTest {
         val afterWater = engine.snapshot(2)
         assertTrue("DRINK_WATER must spawn water stream through Esophagus/Cardia", sawEsophagusWater)
         assertTrue("Swallowing water must dilate Cardia LES aperture ($peakCardiaWater)", peakCardiaWater > 0.45f)
-        assertTrue("DRINK_WATER must raise fluid volume above fasting ($waterPeakFluid)", waterPeakFluid > 90f)
+        assertTrue("DRINK_WATER must raise fluid volume above fasting ($waterPeakFluid)", waterPeakFluid > 150f)
         assertTrue("DRINK_WATER must empty liquid into duodenum (${afterWater.emptiedVolumeMl})", afterWater.emptiedVolumeMl > 1f)
         assertTrue("Fluid volume must drop as water empties (${afterWater.fluidVolumeMl} < $waterPeakFluid)", afterWater.fluidVolumeMl < waterPeakFluid)
 

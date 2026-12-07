@@ -82,8 +82,19 @@ class GastricFilamentSession private constructor(
     private var surfaceWidth: Int = 0
     private var surfaceHeight: Int = 0
 
-    // Offscreen RenderTargets (capped at 640 inline / 960 fullscreen)
+    // Offscreen RenderTargets (90 FPS capped: 512 inline / 720 fullscreen + dynamic resolution scaling)
     var currentRtSize: Int = INLINE_RT_SIZE
+        private set
+    private var targetBaseRtSize: Int = INLINE_RT_SIZE
+    private var adaptiveScaleStep: Int = 0 // 0=base, 1=-15%, 2=-25%
+    private var slowFrameStreak: Int = 0
+    private var fastFrameStreak: Int = 0
+    private var lastFrameStartNs: Long = 0L
+    @Volatile var rollingFrameMs: Float = 8.0f
+        private set
+    @Volatile var rollingFps: Float = 90.0f
+        private set
+    @Volatile var lastGpuSubmitMs: Float = 2.0f
         private set
     private var rtSceneColor: Texture? = null
     private var rtSceneDepth: Texture? = null
@@ -185,7 +196,7 @@ class GastricFilamentSession private constructor(
         }
         lensScene = engine.createScene()
 
-        // View 1: OpaqueAnatomyView -> RT_Scene (RGBA16F + DEPTH32F, half-res SSAO, no post-processing)
+        // View 1: OpaqueAnatomyView -> RT_Scene (RGBA16F + DEPTH32F, 90 FPS: runtime SSAO disabled in favor of warm baked AO+SSS!)
         opaqueView = engine.createView().apply {
             setName("OpaqueAnatomyView")
             scene = opaqueScene
@@ -194,12 +205,7 @@ class GastricFilamentSession private constructor(
             setShadowingEnabled(false)
             antiAliasing = View.AntiAliasing.NONE
             ambientOcclusionOptions = View.AmbientOcclusionOptions().apply {
-                enabled = true
-                resolution = 0.5f
-                radius = 0.014f
-                power = 1.6f
-                bias = 0.0004f
-                intensity = 1.15f
+                enabled = false
             }
             dynamicResolutionOptions = View.DynamicResolutionOptions().apply {
                 // Keep offscreen RT_Scene 1:1 with viewport so scene_backdrop & gastric_fluid UVs stay aligned
@@ -219,7 +225,7 @@ class GastricFilamentSession private constructor(
             antiAliasing = View.AntiAliasing.NONE
         }
 
-        // View 2: FluidAndBloomView -> RT_Composite (RGBA8, AgX ToneMapper + Bloom + FXAA + Temporal Dither)
+        // View 2: FluidAndBloomView -> RT_Composite (RGBA8, lightweight AgX ToneMapper; 4-level Bloom & FXAA disabled for 90 FPS!)
         fluidBloomView = engine.createView().apply {
             setName("FluidAndBloomView")
             scene = fluidScene
@@ -228,14 +234,10 @@ class GastricFilamentSession private constructor(
             setShadowingEnabled(false)
             colorGrading = this@GastricFilamentSession.colorGrading
             bloomOptions = View.BloomOptions().apply {
-                enabled = true
-                strength = 0.14f
-                threshold = true
-                highlight = 1.15f
-                levels = 4
+                enabled = false
             }
-            antiAliasing = View.AntiAliasing.FXAA
-            dithering = View.Dithering.TEMPORAL
+            antiAliasing = View.AntiAliasing.NONE
+            dithering = View.Dithering.NONE
         }
 
         // View 3: EndoscopeLensView -> Active SwapChain (Rounded-Octagon SDF, Barrel Warp, Radial CA)
@@ -312,7 +314,9 @@ class GastricFilamentSession private constructor(
     /** Attaches a [TextureView] by swapping ONLY the [SwapChain] (`< 5 ms`, zero asset reload). */
     fun attachSurface(textureView: TextureView, isFullscreen: Boolean) {
         if (isDestroyed) return
-        val desiredRt = if (isFullscreen) FULLSCREEN_RT_SIZE else INLINE_RT_SIZE
+        val desiredBase = if (isFullscreen) FULLSCREEN_RT_SIZE else INLINE_RT_SIZE
+        targetBaseRtSize = desiredBase
+        val desiredRt = computeAdaptiveRtSize(desiredBase, adaptiveScaleStep)
         if (desiredRt != currentRtSize) {
             rebuildRenderTargets(desiredRt)
         }
@@ -332,18 +336,28 @@ class GastricFilamentSession private constructor(
         attachedView = null
     }
 
-    /** Executes the 3-view Filament frame graph into the currently attached [SwapChain]. */
+    /** Executes the 90 FPS 3-view Filament frame graph with rolling frame-time tracking & adaptive RT scaling. */
     fun renderFrame(
         frameTimeNanos: Long,
         timeSec: Float,
+        transitionVignetteBoost: Float = 0f,
         onToggleLinearDepthPass: ((Boolean) -> Unit)? = null,
         onPrepareFrame: (GastricFilamentSession) -> Unit,
     ): Boolean {
         val sc = swapChain ?: return false
         if (isDestroyed || !uiHelper.isReadyToRender || surfaceWidth <= 0 || surfaceHeight <= 0) return false
 
+        val cpuStartNs = System.nanoTime()
+        if (lastFrameStartNs != 0L) {
+            val deltaMs = ((cpuStartNs - lastFrameStartNs) * 1e-6f).coerceIn(1.0f, 100.0f)
+            rollingFrameMs += (deltaMs - rollingFrameMs) * 0.12f
+            rollingFps = (1000f / rollingFrameMs.coerceAtLeast(1f)).coerceIn(10f, 144f)
+        }
+        lastFrameStartNs = cpuStartNs
+
         onPrepareFrame(this)
-        lensMatInst.setParameter("lensParams", timeSec % 1000f, 0.24f, 0.0012f, 1.0f)
+        val vig = (0.22f + transitionVignetteBoost.coerceIn(0f, 0.16f))
+        lensMatInst.setParameter("lensParams", timeSec % 1000f, vig, 0.0010f, 1.0f)
 
         if (!renderer.beginFrame(sc, frameTimeNanos)) return false
         renderer.render(opaqueView)
@@ -355,7 +369,51 @@ class GastricFilamentSession private constructor(
         renderer.render(fluidBloomView)
         renderer.render(lensView)
         renderer.endFrame()
+
+        val submitMs = ((System.nanoTime() - cpuStartNs) * 1e-6f).coerceIn(0.1f, 50.0f)
+        lastGpuSubmitMs += (submitMs - lastGpuSubmitMs) * 0.15f
+
+        // Lightweight dynamic resolution scaling if sustained frame budget exceeds 10.5 ms (target 90 FPS <= 10 ms)
+        if (lastGpuSubmitMs > 10.5f && adaptiveScaleStep < 2) {
+            slowFrameStreak++
+            fastFrameStreak = 0
+            if (slowFrameStreak >= 24) {
+                slowFrameStreak = 0
+                adaptiveScaleStep++
+                val nextRt = computeAdaptiveRtSize(targetBaseRtSize, adaptiveScaleStep)
+                if (nextRt != currentRtSize) {
+                    Log.i(TAG, "90 FPS dynamic RT scale down -> ${nextRt}px (submit=${"%.1f".format(lastGpuSubmitMs)}ms)")
+                    rebuildRenderTargets(nextRt)
+                }
+            }
+        } else if (lastGpuSubmitMs < 6.5f && adaptiveScaleStep > 0) {
+            fastFrameStreak++
+            slowFrameStreak = 0
+            if (fastFrameStreak >= 120) {
+                fastFrameStreak = 0
+                adaptiveScaleStep--
+                val nextRt = computeAdaptiveRtSize(targetBaseRtSize, adaptiveScaleStep)
+                if (nextRt != currentRtSize) {
+                    Log.i(TAG, "90 FPS dynamic RT scale up -> ${nextRt}px (submit=${"%.1f".format(lastGpuSubmitMs)}ms)")
+                    rebuildRenderTargets(nextRt)
+                }
+            }
+        } else {
+            slowFrameStreak = 0
+            fastFrameStreak = 0
+        }
         return true
+    }
+
+    private fun computeAdaptiveRtSize(basePx: Int, step: Int): Int {
+        val factor = when (step) {
+            0 -> 1.0f
+            1 -> 0.85f
+            else -> 0.72f
+        }
+        val raw = (basePx * factor).toInt()
+        val aligned = (raw / 16) * 16
+        return aligned.coerceIn(MIN_ADAPTIVE_RT_SIZE, FULLSCREEN_RT_SIZE)
     }
 
     fun retain(): GastricFilamentSession {
@@ -525,8 +583,9 @@ class GastricFilamentSession private constructor(
 
     companion object {
         private const val TAG = "GastricFilamentSession"
-        const val INLINE_RT_SIZE: Int = 640
-        const val FULLSCREEN_RT_SIZE: Int = 960
+        const val INLINE_RT_SIZE: Int = 512
+        const val FULLSCREEN_RT_SIZE: Int = 720
+        const val MIN_ADAPTIVE_RT_SIZE: Int = 416
 
         private val libsInitialized = AtomicBoolean(false)
         private val SESSION_LOCK = Any()

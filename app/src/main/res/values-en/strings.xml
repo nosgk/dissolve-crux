@@ -534,7 +534,7 @@
 
     <string name="endo_patient_position">Left Lateral</string>
     <string name="endo_scope_forward">Forward</string>
-    <string name="endo_scope_retroflex">J-Turn</string>
+    <string name="endo_scope_retroflex">Dome View</string>
     <string name="endo_osd_slow_wave_fmt">Slow Wave %1$.1f cpm</string>
     <string name="endo_osd_hr_fmt">HR %1$d bpm</string>
     <string name="endo_osd_pressure_fmt">Lumen %1$d mmHg</string>
@@ -574,7 +574,7 @@
     <string name="endo_toast_eat_meal">Solid meal swallowed · HCl surge active</string>
     <string name="endo_toast_secrete_acid">Parietal HCl surge · faster breakdown</string>
     <string name="endo_toast_trigger_emptying">Antral systole · pyloric emptying squirt</string>
-    <string name="endo_toast_reset_fasting">Reset to healthy fasting (~25 mL clear)</string>
+    <string name="endo_toast_reset_fasting">Reset to healthy fasting (~85 mL clear)</string>
 
     <string name="endo_phase_fasting">Fasting Rest</string>
     <string name="endo_phase_swallowing">Swallowing</string>
@@ -601,7 +601,7 @@
     <string name="endo_dash_particles_label">Active Tract Contents</string>
     <string name="endo_dash_particles_fmt">Bolus %1$d · Chyme %2$d · Fizz %3$d</string>
     <string name="endo_dash_contents_prefix">Contents</string>
-    <string name="endo_dash_contents_fasting">Clear Fasting Mucus (~25 mL)</string>
+    <string name="endo_dash_contents_fasting">Clear Fasting Fluid (~85 mL)</string>
     <string name="endo_dash_contents_water_fmt">Water %1$dmL</string>
     <string name="endo_dash_contents_cola_fmt">Cola %1$dmL</string>
     <string name="endo_dash_contents_rice_fmt">Rice %1$dg</string>
@@ -609,4 +609,18 @@
     <string name="endo_dash_contents_acid_fmt">HCl %1$dmL</string>
     <string name="endo_dash_fizz_fmt">Fizz %1$d%%</string>
     <string name="endo_osd_pool_active_fmt">Pool %1$d mL</string>
+
+    <!-- Free Camera & Audio Motility Controls -->
+    <string name="endo_dash_section_camera_motion">Free Camera &amp; Audio Motion</string>
+    <string name="endo_ctrl_audio_motility">Audio Motility</string>
+    <string name="endo_cam_tilt_up">Tilt Up</string>
+    <string name="endo_cam_tilt_down">Tilt Down</string>
+    <string name="endo_cam_pan_left">Pan Left</string>
+    <string name="endo_cam_pan_right">Pan Right</string>
+    <string name="endo_cam_advance">Advance</string>
+    <string name="endo_cam_retreat">Retreat</string>
+    <string name="endo_cam_reset">Reset</string>
+    <string name="endo_cam_offset_fmt">Depth %1$+.1f cm</string>
+    <string name="endo_cam_look_label">Camera Look</string>
+    <string name="endo_cam_travel_label">Lumen Depth</string>
 </resources>

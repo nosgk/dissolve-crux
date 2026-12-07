@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,9 +25,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.BubbleChart
+import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.DoubleArrow
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowLeft
+import androidx.compose.material.icons.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.RiceBowl
@@ -34,9 +43,12 @@ import androidx.compose.material.icons.rounded.Science
 import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,7 +67,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.dissolvecrux.app.R
-import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.data.EndoscopyVisualizerMode
 import com.dissolvecrux.app.ui.gastric3d.GastricDigestionEngine
 import com.dissolvecrux.app.ui.gastric3d.GastricDigestionPhase
@@ -66,24 +77,29 @@ import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
 import kotlinx.coroutines.delay
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private const val FREE_LOOK_STEP_YAW_RAD: Float = 0.18f
+private const val FREE_LOOK_STEP_PITCH_RAD: Float = 0.14f
+private const val FREE_TRAVEL_STEP_M: Float = 0.013f
 
 /**
  * Edge-to-edge Full-Screen Living Gastroscopy & Interactive Digestion Console.
  *
  * Shares the exact live [GastricRenderState] and [LivingGastricPhysicsEngine] (backed by
- * [GastricDigestionEngine]) with the inline rack view while ensuring only ONE OpenGL ES 3.0
- * surface is mounted at any time.
+ * [GastricDigestionEngine]) with the inline rack view while ensuring only ONE Filament surface
+ * is mounted at any time and zero 90 FPS Compose recomposition occurs (`osdTickState` is read
+ * exclusively inside the OSD `Canvas` draw phase, telemetry refreshes at ~6 Hz).
  */
 @Composable
 internal fun GastricFullscreenDialog(
     renderState: GastricRenderState,
     physics: LivingGastricPhysicsEngine,
-    telemetry: AudioTelemetrySnapshot,
     digestionSnapshot: GastricDigestionSnapshot,
     hudBarSnapshot: ClinicalHudBarSnapshot,
     osdStrings: LivingGastroOsdStrings,
-    frameTick: Long,
+    osdTickState: LongState,
     isPreview: Boolean,
     isLandscape: Boolean,
     selectedViewMode: EndoscopyVisualizerMode,
@@ -94,6 +110,8 @@ internal fun GastricFullscreenDialog(
     autoTour: Boolean,
     dragYawOffset: Float,
     dragPitchOffset: Float,
+    freeCamForwardOffsetM: Float,
+    motionIntensity: Float,
     stationNames: List<String>,
     zoneLabels: List<String>,
     wallLabels: List<String>,
@@ -106,7 +124,10 @@ internal fun GastricFullscreenDialog(
     onSelectBodyWall: (GastricBodyWall) -> Unit,
     onSelectDuodenumView: (GastricDuodenumView) -> Unit,
     onUpdateDragOffset: (Float, Float) -> Unit,
-    onResetDragOffset: () -> Unit,
+    onNudgeFreeLook: (Float, Float) -> Unit,
+    onNudgeFreeForward: (Float) -> Unit,
+    onResetFreeCamera: () -> Unit,
+    onChangeMotionIntensity: (Float) -> Unit,
     onTriggerDigestionAction: (GastricIngestAction) -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -191,13 +212,13 @@ internal fun GastricFullscreenDialog(
                             GastricViewportCanvasSurface(
                                 renderState = renderState,
                                 physics = physics,
-                                telemetry = telemetry,
                                 osdStrings = osdStrings,
-                                frameTick = frameTick,
+                                osdTickState = osdTickState,
                                 dragYawOffset = dragYawOffset,
                                 dragPitchOffset = dragPitchOffset,
+                                freeCamForwardOffsetM = freeCamForwardOffsetM,
                                 onUpdateDragOffset = onUpdateDragOffset,
-                                onResetDragOffset = onResetDragOffset,
+                                onResetDragOffset = onResetFreeCamera,
                                 resetViewHintLabel = tr(R.string.endo_reset_view_hint),
                                 mountGlSurface = !isPreview,
                                 isPreview = isPreview,
@@ -210,7 +231,7 @@ internal fun GastricFullscreenDialog(
                         }
                     }
 
-                    // Right pane: Exit Header + Interactive Feeding Buttons + Expanded Physiology Dashboard
+                    // Right pane: Exit Header + Interactive Feeding Buttons + Free Camera & Motion + Telemetry
                     Column(
                         modifier = Modifier
                             .weight(1.0f)
@@ -231,6 +252,17 @@ internal fun GastricFullscreenDialog(
                             lastAction = recentBannerAction ?: digestionSnapshot.lastAction,
                             lastActionElapsedSec = if (recentBannerAction != null) 0f else digestionSnapshot.lastActionElapsedSec,
                             onTriggerAction = onActionWithBanner,
+                        )
+
+                        FreeCameraAndMotionDeck(
+                            motionIntensity = motionIntensity,
+                            dragYawOffset = dragYawOffset,
+                            dragPitchOffset = dragPitchOffset,
+                            freeCamForwardM = freeCamForwardOffsetM,
+                            onChangeMotionIntensity = onChangeMotionIntensity,
+                            onNudgeFreeLook = onNudgeFreeLook,
+                            onNudgeFreeForward = onNudgeFreeForward,
+                            onResetFreeCamera = onResetFreeCamera,
                         )
 
                         ExpandedDigestionTelemetryDashboard(
@@ -283,13 +315,13 @@ internal fun GastricFullscreenDialog(
                         GastricViewportCanvasSurface(
                             renderState = renderState,
                             physics = physics,
-                            telemetry = telemetry,
                             osdStrings = osdStrings,
-                            frameTick = frameTick,
+                            osdTickState = osdTickState,
                             dragYawOffset = dragYawOffset,
                             dragPitchOffset = dragPitchOffset,
+                            freeCamForwardOffsetM = freeCamForwardOffsetM,
                             onUpdateDragOffset = onUpdateDragOffset,
-                            onResetDragOffset = onResetDragOffset,
+                            onResetDragOffset = onResetFreeCamera,
                             resetViewHintLabel = tr(R.string.endo_reset_view_hint),
                             mountGlSurface = !isPreview,
                             isPreview = isPreview,
@@ -306,6 +338,17 @@ internal fun GastricFullscreenDialog(
                         lastAction = recentBannerAction ?: digestionSnapshot.lastAction,
                         lastActionElapsedSec = if (recentBannerAction != null) 0f else digestionSnapshot.lastActionElapsedSec,
                         onTriggerAction = onActionWithBanner,
+                    )
+
+                    FreeCameraAndMotionDeck(
+                        motionIntensity = motionIntensity,
+                        dragYawOffset = dragYawOffset,
+                        dragPitchOffset = dragPitchOffset,
+                        freeCamForwardM = freeCamForwardOffsetM,
+                        onChangeMotionIntensity = onChangeMotionIntensity,
+                        onNudgeFreeLook = onNudgeFreeLook,
+                        onNudgeFreeForward = onNudgeFreeForward,
+                        onResetFreeCamera = onResetFreeCamera,
                     )
 
                     ExpandedDigestionTelemetryDashboard(
@@ -705,6 +748,342 @@ private fun DigestionActionButton(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             fontSize = 10.6.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = OsdClinicalPearl,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun FreeCameraAndMotionDeck(
+    motionIntensity: Float,
+    dragYawOffset: Float,
+    dragPitchOffset: Float,
+    freeCamForwardM: Float,
+    onChangeMotionIntensity: (Float) -> Unit,
+    onNudgeFreeLook: (Float, Float) -> Unit,
+    onNudgeFreeForward: (Float) -> Unit,
+    onResetFreeCamera: () -> Unit,
+) {
+    val intensityPct = (motionIntensity.coerceIn(0f, 2f) * 100f).roundToInt()
+    val sliderAccent = when {
+        intensityPct <= 2 -> OsdClinicalMuted
+        intensityPct > 130 -> ColaAmberAccent
+        else -> MucusClearCyan
+    }
+    val hasOffset = abs(dragYawOffset) > 0.02f ||
+        abs(dragPitchOffset) > 0.02f ||
+        abs(freeCamForwardM) > 0.002f
+    val depthCm = freeCamForwardM * 100f
+    val depthFrac = ((freeCamForwardM / LivingGastricPhysicsEngine.MAX_FREE_CAM_FORWARD_M) * 0.5f + 0.5f)
+        .coerceIn(0.04f, 0.96f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(ScopeBezelSurface)
+            .border(0.8.dp, ScopeBezelHairline, RoundedCornerShape(10.dp))
+            .padding(horizontal = 9.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        // Section header + live ±cm offset readout
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = tr(R.string.endo_dash_section_camera_motion),
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = OsdClinicalMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(ScopeBezelVoid.copy(alpha = 0.80f))
+                    .border(
+                        width = 0.6.dp,
+                        color = if (abs(freeCamForwardM) > 0.002f) MucusClearCyan.copy(alpha = 0.60f) else ScopeBezelHairline,
+                        shape = RoundedCornerShape(5.dp),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 1.5.dp),
+            ) {
+                Text(
+                    text = String.format(Locale.US, tr(R.string.endo_cam_offset_fmt), depthCm),
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    fontSize = 8.8.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (abs(freeCamForwardM) > 0.002f) OsdClinicalCyan else OsdClinicalMuted,
+                    maxLines = 1,
+                )
+            }
+        }
+
+        // 1. Audio / Motility Intensity Slider (0%..200%, default 100%)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(7.dp))
+                .background(ScopeBezelVoid.copy(alpha = 0.65f))
+                .padding(horizontal = 8.dp, vertical = 5.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = tr(R.string.endo_ctrl_audio_motility),
+                        tint = sliderAccent,
+                        modifier = Modifier.size(13.dp),
+                    )
+                    Text(
+                        text = tr(R.string.endo_ctrl_audio_motility),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 9.4.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = OsdClinicalPearl,
+                        maxLines = 1,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(sliderAccent.copy(alpha = 0.18f))
+                        .border(0.6.dp, sliderAccent.copy(alpha = 0.55f), RoundedCornerShape(4.dp))
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                ) {
+                    Text(
+                        text = "$intensityPct%",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        fontSize = 9.4.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = sliderAccent,
+                        maxLines = 1,
+                    )
+                }
+            }
+            Slider(
+                value = motionIntensity.coerceIn(
+                    LivingGastricPhysicsEngine.MIN_MOTION_INTENSITY,
+                    LivingGastricPhysicsEngine.MAX_MOTION_INTENSITY,
+                ),
+                onValueChange = onChangeMotionIntensity,
+                valueRange = LivingGastricPhysicsEngine.MIN_MOTION_INTENSITY..LivingGastricPhysicsEngine.MAX_MOTION_INTENSITY,
+                colors = SliderDefaults.colors(
+                    thumbColor = sliderAccent,
+                    activeTrackColor = sliderAccent,
+                    inactiveTrackColor = ScopeBezelHairline,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp),
+            )
+        }
+
+        // 2. Free Camera Controls: Directional Look Pad (上仰/下俯/左转/右转/复位) + Wall-Safe Depth (前进/后退)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            // Left: Directional Look D-Pad + Center Reset
+            Column(
+                modifier = Modifier.weight(1.62f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = tr(R.string.endo_cam_look_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.6.sp,
+                    color = OsdClinicalMuted.copy(alpha = 0.82f),
+                    maxLines = 1,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Spacer(modifier = Modifier.weight(0.65f))
+                    FreeCameraControlButton(
+                        label = tr(R.string.endo_cam_tilt_up),
+                        icon = Icons.Rounded.KeyboardArrowUp,
+                        accent = MucosaSalmonAccent,
+                        container = MucosaSalmonSoft,
+                        highlighted = dragPitchOffset > 0.04f,
+                        onClick = { onNudgeFreeLook(0f, FREE_LOOK_STEP_PITCH_RAD) },
+                        modifier = Modifier.weight(1.7f),
+                    )
+                    Spacer(modifier = Modifier.weight(0.65f))
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    FreeCameraControlButton(
+                        label = tr(R.string.endo_cam_pan_left),
+                        icon = Icons.Rounded.KeyboardArrowLeft,
+                        accent = MucosaSalmonAccent,
+                        container = MucosaSalmonSoft,
+                        highlighted = dragYawOffset < -0.04f,
+                        onClick = { onNudgeFreeLook(-FREE_LOOK_STEP_YAW_RAD, 0f) },
+                        modifier = Modifier.weight(1f),
+                    )
+                    FreeCameraControlButton(
+                        label = tr(R.string.endo_cam_reset),
+                        icon = Icons.Rounded.CenterFocusStrong,
+                        accent = if (hasOffset) MucusClearCyan else OsdClinicalMuted,
+                        container = if (hasOffset) MucusClearSoft else ScopeBezelVoid,
+                        highlighted = hasOffset,
+                        onClick = onResetFreeCamera,
+                        modifier = Modifier.weight(1f),
+                    )
+                    FreeCameraControlButton(
+                        label = tr(R.string.endo_cam_pan_right),
+                        icon = Icons.Rounded.KeyboardArrowRight,
+                        accent = MucosaSalmonAccent,
+                        container = MucosaSalmonSoft,
+                        highlighted = dragYawOffset > 0.04f,
+                        onClick = { onNudgeFreeLook(FREE_LOOK_STEP_YAW_RAD, 0f) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Spacer(modifier = Modifier.weight(0.65f))
+                    FreeCameraControlButton(
+                        label = tr(R.string.endo_cam_tilt_down),
+                        icon = Icons.Rounded.KeyboardArrowDown,
+                        accent = MucosaSalmonAccent,
+                        container = MucosaSalmonSoft,
+                        highlighted = dragPitchOffset < -0.04f,
+                        onClick = { onNudgeFreeLook(0f, -FREE_LOOK_STEP_PITCH_RAD) },
+                        modifier = Modifier.weight(1.7f),
+                    )
+                    Spacer(modifier = Modifier.weight(0.65f))
+                }
+            }
+
+            // Right: Wall-Safe Centerline Advance / Live ±cm Indicator / Retreat
+            Column(
+                modifier = Modifier.weight(0.95f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(
+                    text = tr(R.string.endo_cam_travel_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    fontSize = 8.6.sp,
+                    color = OsdClinicalMuted.copy(alpha = 0.82f),
+                    maxLines = 1,
+                )
+                FreeCameraControlButton(
+                    label = tr(R.string.endo_cam_advance),
+                    icon = Icons.Rounded.ArrowUpward,
+                    accent = MucusClearCyan,
+                    container = MucusClearSoft,
+                    highlighted = freeCamForwardM > 0.004f,
+                    onClick = { onNudgeFreeForward(FREE_TRAVEL_STEP_M) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 36.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(ScopeBezelVoid.copy(alpha = 0.78f))
+                        .border(0.65.dp, ScopeBezelHairline, RoundedCornerShape(7.dp))
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = String.format(Locale.US, "%+.1f cm", depthCm),
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        fontSize = 9.4.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (abs(freeCamForwardM) > 0.002f) OsdClinicalCyan else OsdClinicalPearl.copy(alpha = 0.78f),
+                        maxLines = 1,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(3.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(ScopeBezelHairline),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(depthFrac)
+                                .fillMaxHeight()
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(Brush.horizontalGradient(listOf(MucosaSalmonAccent, MucusClearCyan))),
+                        )
+                    }
+                }
+                FreeCameraControlButton(
+                    label = tr(R.string.endo_cam_retreat),
+                    icon = Icons.Rounded.ArrowDownward,
+                    accent = MucusClearCyan,
+                    container = MucusClearSoft,
+                    highlighted = freeCamForwardM < -0.004f,
+                    onClick = { onNudgeFreeForward(-FREE_TRAVEL_STEP_M) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FreeCameraControlButton(
+    label: String,
+    icon: ImageVector,
+    accent: Color,
+    container: Color,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .heightIn(min = 36.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (highlighted) accent.copy(alpha = 0.24f) else container.copy(alpha = 0.62f))
+            .border(
+                width = if (highlighted) 1.1.dp else 0.7.dp,
+                color = if (highlighted) accent else accent.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(7.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterHorizontally),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = accent,
+            modifier = Modifier.size(13.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 9.4.sp,
             fontWeight = FontWeight.SemiBold,
             color = OsdClinicalPearl,
             maxLines = 1,

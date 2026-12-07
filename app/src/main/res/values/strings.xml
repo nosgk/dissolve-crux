@@ -534,7 +534,7 @@
 
     <string name="endo_patient_position">左侧卧位</string>
     <string name="endo_scope_forward">顺镜</string>
-    <string name="endo_scope_retroflex">倒镜反转</string>
+    <string name="endo_scope_retroflex">穹顶视角</string>
     <string name="endo_osd_slow_wave_fmt">慢波 %1$.1f cpm</string>
     <string name="endo_osd_hr_fmt">心率 HR %1$d bpm</string>
     <string name="endo_osd_pressure_fmt">腔内压 %1$d mmHg</string>
@@ -574,7 +574,7 @@
     <string name="endo_toast_eat_meal">混合食团进入 · 激发胃酸分泌浪潮</string>
     <string name="endo_toast_secrete_acid">壁细胞胃酸分泌加速 · 促进食糜糜化</string>
     <string name="endo_toast_trigger_emptying">胃窦推进蠕动 · 幽门开放排入十二指肠</string>
-    <string name="endo_toast_reset_fasting">已恢复健康空腹状态 (~25 mL 清亮黏液)</string>
+    <string name="endo_toast_reset_fasting">已恢复健康空腹状态 (~85 mL 清亮胃液)</string>
 
     <string name="endo_phase_fasting">空腹静息</string>
     <string name="endo_phase_swallowing">吞咽进入</string>
@@ -601,7 +601,7 @@
     <string name="endo_dash_particles_label">腔内动态内容物</string>
     <string name="endo_dash_particles_fmt">食团 %1$d · 食糜 %2$d · 气泡 %3$d</string>
     <string name="endo_dash_contents_prefix">胃内成分</string>
-    <string name="endo_dash_contents_fasting">空腹清亮黏液 (~25 mL)</string>
+    <string name="endo_dash_contents_fasting">空腹清亮胃液 (~85 mL)</string>
     <string name="endo_dash_contents_water_fmt">清水 %1$dmL</string>
     <string name="endo_dash_contents_cola_fmt">可乐 %1$dmL</string>
     <string name="endo_dash_contents_rice_fmt">米饭 %1$dg</string>
@@ -609,4 +609,18 @@
     <string name="endo_dash_contents_acid_fmt">胃液 %1$dmL</string>
     <string name="endo_dash_fizz_fmt">气泡 %1$d%%</string>
     <string name="endo_osd_pool_active_fmt">胃液 %1$d mL</string>
+
+    <!-- Free Camera & Audio Motility Controls -->
+    <string name="endo_dash_section_camera_motion">自由镜头与音频动态</string>
+    <string name="endo_ctrl_audio_motility">音频蠕动强度</string>
+    <string name="endo_cam_tilt_up">上仰</string>
+    <string name="endo_cam_tilt_down">下俯</string>
+    <string name="endo_cam_pan_left">左转</string>
+    <string name="endo_cam_pan_right">右转</string>
+    <string name="endo_cam_advance">前进</string>
+    <string name="endo_cam_retreat">后退</string>
+    <string name="endo_cam_reset">复位</string>
+    <string name="endo_cam_offset_fmt">进退 %1$+.1f cm</string>
+    <string name="endo_cam_look_label">镜头朝向</string>
+    <string name="endo_cam_travel_label">腔内进退</string>
 </resources>

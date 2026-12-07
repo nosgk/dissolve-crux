@@ -56,7 +56,7 @@ class CompiledGastricMaterials(
 object GastricMaterialCompiler {
     private const val TAG = "GastricMatCompiler"
     private const val CACHE_DIR_NAME = "filament_materials"
-    private const val SHADER_ABI_REV = "f1811_v5"
+    private const val SHADER_ABI_REV = "f1811_v6_90fps"
 
     fun compileAll(context: Context, engine: Engine): CompiledGastricMaterials {
         val targetApi = if (engine.backend == Engine.Backend.VULKAN) TargetApi.VULKAN else TargetApi.OPENGL
@@ -247,43 +247,70 @@ object GastricMaterialCompiler {
         }
     }
 
-    // 1. Stomach & Duodenum Mucosa: dual-frequency Tier-3 motility (3.0 cpm Gastric vs 11.5 cpm Duodenal)
-    //    strictly gated to 0.0 at Esophagus, Fundus, and Pyloric quiescent electrical barrier (vc.g == 0)
+    // 1. Stomach & Duodenum Mucosa: 90 FPS GPU audio-EMA + 3.0 cpm slow-wave + HR pulse deformation
+    //    with analytical tangent-space normal flow (wet specular visibly glides across living waves!),
+    //    db6bf51-inspired asymmetric antral wave train, pyloric tension flattening & warm dark-red/amber crevices!
     private const val MUCOSA_VERT = """
         void materialVertex(inout MaterialVertexInputs material) {
             vec4 vc = material.color;
             vec2 anat = material.uv1;
             material.vAnatMasks = vc;
-            material.vAnatParam = vec4(anat, 0.0, 0.0);
 
-            highp float t = materialParams.timeAudio.x;
-            float rugaeAmp = materialParams.timeAudio.z;
-            float beat = materialParams.timeAudio.w;
+            highp float t = mod(materialParams.timeAudio.x, 628.3185);
+            float audioEma = clamp(materialParams.timeAudio.y, 0.0, 1.5);
+            float rugaeAmp = clamp(materialParams.timeAudio.z, 0.0, 1.5);
+            float hrPulse  = clamp(materialParams.timeAudio.w, -1.0, 1.0);
+
             highp float waveS = materialParams.peristalsisParams.x;
-            float waveStr = materialParams.peristalsisParams.y;
-            highp float wavePhase = materialParams.peristalsisParams.z;
+            float waveStr     = clamp(materialParams.peristalsisParams.y, 0.0, 1.5);
+            highp float wavePhase = mod(materialParams.peristalsisParams.z, 628.3185);
+            float motionScale = clamp(materialParams.peristalsisParams.w, 0.0, 2.0);
 
             highp float peristalsisStartS = materialParams.anatGates.x;
             highp float pylQuiescentS = materialParams.anatGates.y;
             highp float duodStartS = materialParams.anatGates.z;
-            highp float duodPhase = materialParams.anatGates.w;
+            highp float duodPhase = mod(materialParams.anatGates.w, 628.3185);
 
-            // Hard physiological invariant: 0.0 throughout Esophagus (s < 0), Fundus (s <= peristalsisStartS),
-            // AND Pyloric quiescent electrical insulator barrier (pylQuiescentS .. duodStartS)
+            // Hard physiological gate: traveling gastric peristalsis strictly 0 in Esophagus, Fundus, & Pyloric barrier
             float gMob = vc.g * step(peristalsisStartS, anat.x) * step(anat.x, pylQuiescentS);
-            float dWave = (anat.x - waveS) / 0.068;
+            float isStomachWall = step(0.0, anat.x) * step(anat.x, pylQuiescentS);
+            float foldMask = clamp(vc.r, 0.0, 1.0);
+
+            // (A) Macro 3.0 cpm traveling peristaltic ring + db6bf51-inspired asymmetric antral wave train
+            float dWave = (anat.x - waveS) / 0.064;
             float waveBell = exp(-dWave * dWave) * waveStr * gMob;
-            float fineRipple = sin(anat.x * 26.0 - wavePhase * 1.4 + anat.y * 6.28318) * (0.00042 + 0.00050 * rugaeAmp);
-            float beatMicro = sin(mod(t, 628.3185) * 7.5 + anat.x * 18.0) * beat * 0.00032;
-            float gDispM = (fineRipple + beatMicro) * gMob - waveBell * 0.0011;
+            float dWaveBellDs = (-2.0 * dWave / 0.064) * waveBell;
 
-            // Independent 11.5 cpm duodenal segmentation + rapid aboral micro-wave strictly in Duodenum (s >= duodStartS)
+            float trainPh = anat.x * 26.0 - wavePhase * 1.35 + anat.y * 1.4;
+            float trainSin = sin(trainPh);
+            float trainCos = cos(trainPh);
+            float antrumBoost = smoothstep(0.35, 0.45, anat.x) * (1.0 - smoothstep(0.495, 0.514, anat.x));
+            float trainAmp = (0.00055 + 0.00075 * audioEma + 0.00045 * antrumBoost) * motionScale * gMob;
+            float trainDisp = trainSin * trainAmp;
+            float dTrainDs  = trainCos * 26.0 * trainAmp;
+
+            // (B) Audio-EMA smooth fold heave + gentle physiological HR pulse (~1.1 Hz) across stomach & rugae
+            float heavePh = anat.x * 16.0 - wavePhase * 0.85 + anat.y * 6.28318;
+            float heaveAmp = (0.00038 + 0.00150 * audioEma * (0.45 + 0.55 * foldMask) + 0.00040 * rugaeAmp) * motionScale * isStomachWall;
+            float heaveDisp = sin(heavePh) * heaveAmp + hrPulse * 0.00028 * motionScale * isStomachWall;
+            float dHeaveDs  = cos(heavePh) * 16.0 * heaveAmp;
+            float dHeaveDth = cos(heavePh) * 6.28318 * heaveAmp;
+
+            // (C) Independent 11.5 cpm duodenal segmentation strictly in Duodenum (s >= duodStartS)
             float dMob = vc.g * smoothstep(duodStartS, duodStartS + 0.028, anat.x);
-            highp float dFreqPhase = (abs(duodPhase) > 1e-4) ? mod(duodPhase, 628.3185) : (mod(t, 520.0) * 1.204277);
-            float dSeg = sin(anat.x * 48.0 - dFreqPhase * 2.2) * cos(anat.x * 24.0 + dFreqPhase * 1.1);
-            float dDispM = dSeg * (0.00048 + 0.00040 * materialParams.fluidDynamics.w) * dMob;
+            float dSegPh = anat.x * 42.0 - duodPhase * 2.0;
+            float dSegAmp = (0.00042 + 0.00038 * materialParams.fluidDynamics.w + 0.00035 * audioEma) * motionScale * dMob;
+            float dDispM = sin(dSegPh) * dSegAmp;
+            float dDuodDs = cos(dSegPh) * 42.0 * dSegAmp;
 
+            float gDispM = (trainDisp + heaveDisp) - waveBell * (0.00135 * motionScale);
             float dispM = gDispM + dDispM;
+
+            // Pack lightweight analytical normal-slope perturbation into vAnatParam.zw (zero extra varyings!)
+            float slopeS  = clamp((dTrainDs + dHeaveDs - dWaveBellDs * (0.00135 * motionScale) + dDuodDs) * 14.0, -0.42, 0.42);
+            float slopeTh = clamp(dHeaveDth * 16.0, -0.35, 0.35);
+            material.vAnatParam = vec4(anat, slopeS, slopeTh);
+
             vec3 wn = material.worldNormal;
             float wnLen = length(wn);
             if (wnLen > 1e-5) {
@@ -295,38 +322,47 @@ object GastricMaterialCompiler {
     private const val MUCOSA_FRAG = """
         vec3 blendNormalRNM(vec3 n1, vec3 n2, float w) {
             vec3 d = normalize(mix(vec3(0.0, 0.0, 1.0), n2, clamp(w, 0.0, 1.0)));
-            return normalize(vec3(n1.xy + d.xy, max(n1.z, 0.05) * max(d.z, 0.05)));
+            return normalize(vec3(n1.xy + d.xy, max(n1.z, 0.08) * max(d.z, 0.08)));
         }
 
         void material(inout MaterialInputs material) {
             vec2 uv0 = getUV0();
             vec4 vc = variable_vAnatMasks;
             float sArc = variable_vAnatParam.x;
+            float waveSlopeS  = variable_vAnatParam.z;
+            float waveSlopeTh = variable_vAnatParam.w;
 
-            // 6-band Col_AnatMask.A optical material classification (Stage 4 v2):
-            // 0.00 = Esophagus squamous, 0.25 = Gastric rugae, 0.50 = Smooth Antrum/Pylorus,
-            // 0.75 = D1 Smooth Bulb (velvety Brunner matte), 0.92 = D2-D4 Kerckring plush villi, 1.00 = Major/Minor Papilla
+            // 6-band Col_AnatMask.A optical classification:
+            // 0.00 = Esophagus squamous, 0.25 = Gastric rugae, 0.50 = Angulus/Antrum/Pylorus,
+            // 0.75 = D1 Smooth Bulb, 0.92 = D2-D4 Kerckring plush villi, 1.00 = Major/Minor Papilla
             float esophMask = 1.0 - smoothstep(0.06, 0.18, vc.a);
             float smoothGastricMask = smoothstep(0.36, 0.48, vc.a) * (1.0 - smoothstep(0.58, 0.68, vc.a));
             float duodAllMask = smoothstep(0.62, 0.72, vc.a);
             float d2VilliMask = smoothstep(0.82, 0.90, vc.a);
             float papillaMask = smoothstep(0.95, 0.99, vc.a);
 
+            // Pyloric ring tension flattening: folds smoothly relax/flatten as pylorus opens, plump when contracting
+            float pylOpen = clamp(materialParams.sphincterParams.x, 0.0, 1.0);
+            float pylZone = exp(-pow((sArc - 0.5205) / 0.022, 2.0)) * step(0.45, sArc);
+            float pylFlatten = pylZone * smoothstep(0.30, 0.92, pylOpen);
+
             vec3 nMaster = texture(materialParams_masterNormal, uv0).xyz * 2.0 - 1.0;
+            nMaster = normalize(mix(nMaster, vec3(0.0, 0.0, 1.0), pylFlatten * 0.36));
+
             vec2 detailUv = uv0 * 14.0;
             vec3 nMucosa = texture(materialParams_detailMucosaNormal, detailUv).xyz * 2.0 - 1.0;
-            vec3 nVilli = texture(materialParams_detailVilliNormal, uv0 * 26.0).xyz * 2.0 - 1.0;
+            vec3 nVilli = texture(materialParams_detailVilliNormal, uv0 * 28.0).xyz * 2.0 - 1.0;
 
-            float gastricDetailW = mix(0.28, 0.15, max(smoothGastricMask, esophMask * 0.85));
-            float duodDetailW = mix(mix(0.30, 0.48, d2VilliMask), 0.26, papillaMask);
-            vec3 nDuodDetail = mix(nVilli, nMucosa, papillaMask * 0.50);
+            float gastricDetailW = mix(0.24, 0.16, max(smoothGastricMask, esophMask * 0.85));
+            float duodDetailW = mix(mix(0.32, 0.54, d2VilliMask), 0.28, papillaMask);
+            vec3 nDuodDetail = mix(nVilli, nMucosa, papillaMask * 0.45);
             vec3 nDetail = mix(nMucosa, nDuodDetail, duodAllMask);
             float detailStrength = mix(gastricDetailW, duodDetailW, duodAllMask);
             vec3 nCombined = blendNormalRNM(nMaster, nDetail, detailStrength);
 
-            // Wet mucus film clearCoat normal is smoother than underlying micro-textured mucosa
-            material.normal = nCombined;
-            material.clearCoatNormal = normalize(mix(vec3(0.0, 0.0, 1.0), nMaster, mix(0.40, 0.62, duodAllMask)));
+            // Analytical GPU wave-slope normal flow -> wet mucus specular visibly glides with audio & 3.0 cpm slow wave!
+            vec3 nDynamic = normalize(vec3(nCombined.x - waveSlopeTh, nCombined.y - waveSlopeS, max(nCombined.z, 0.12)));
+            material.normal = nDynamic;
             prepareMaterial(material);
 
             vec3 albedo = texture(materialParams_masterBaseColor, uv0).rgb;
@@ -334,46 +370,66 @@ object GastricMaterialCompiler {
             vec4 thickCoat = texture(materialParams_masterThicknessCoat, uv0);
             vec3 capMask = texture(materialParams_detailCapillaryMask, detailUv * 0.75).rgb;
 
-            // Subtle anatomical vascularity & crevice darkening (zero neon red)
-            float vesselMask = clamp(thickCoat.a * 0.65 + capMask.r * 0.35 * (1.0 - duodAllMask * 0.65), 0.0, 1.0);
-            vec3 venuleTint = vec3(0.32, 0.06, 0.07);
-            albedo = mix(albedo, albedo * 0.76 + venuleTint * 0.24, vesselMask * mix(0.26, 0.16, duodAllMask));
+            // Warm dark-red subsurface crevice enrichment (NO pitch-black shadows or dark ring outlines!)
+            float creviceDepth = clamp((1.0 - orm.r) * 2.2, 0.0, 1.0);
+            vec3 gastricCreviceTint = vec3(0.60, 0.24, 0.22);
+            vec3 duodCreviceTint    = vec3(0.62, 0.35, 0.24);
+            vec3 warmCrevice = mix(gastricCreviceTint, duodCreviceTint, duodAllMask);
+            albedo = mix(albedo, albedo * warmCrevice + warmCrevice * 0.08, creviceDepth * 0.52);
 
-            // Slight moist mucus film deepening in stomach (suppressed on dry matte-velvet duodenum)
+            // Soft dusky rose-plum fold blush ONLY when pylorus contracts (db6bf51-inspired, never pitch black!)
+            float pylClosure = (1.0 - pylOpen) * pylZone * (1.0 - vc.b);
+            albedo = mix(albedo, albedo * vec3(0.74, 0.48, 0.50), clamp(pylClosure * 0.55, 0.0, 0.42));
+
+            // Subtle anatomical vascularity & fine longitudinal esophageal vessels (zero neon red)
+            float vesselMask = clamp(thickCoat.a * 0.65 + capMask.r * 0.35 * (1.0 - duodAllMask * 0.65), 0.0, 1.0);
+            vec3 venuleTint = vec3(0.32, 0.07, 0.07);
+            albedo = mix(albedo, albedo * 0.78 + venuleTint * 0.22, vesselMask * mix(0.24, 0.14, duodAllMask));
+
+            // Keep Duodenum rich warm peach-pink velvet (suppress chalky whitewash under close endoscopic LED!)
+            albedo *= mix(vec3(1.0), vec3(0.92, 0.85, 0.80), duodAllMask * (1.0 - papillaMask * 0.35));
+
+            // Moist mucus film sheen in stomach (softer velvety-satin on duodenal villi)
             float fluidTurb = materialParams.fluidChem.w;
             float wetBoost = clamp(0.08 + capMask.g * 0.14 + fluidTurb * 0.06, 0.0, 0.24) * (1.0 - duodAllMask * 0.75);
 
             material.baseColor = vec4(albedo, 1.0);
             material.metallic = 0.0;
-            material.reflectance = mix(0.48, 0.40, duodAllMask * (1.0 - papillaMask * 0.5));
-            material.roughness = clamp(orm.g * (1.0 - wetBoost * 0.16), 0.18, 0.86);
-            material.ambientOcclusion = clamp(orm.r, 0.18, 1.0);
+            material.reflectance = mix(0.46, 0.34, duodAllMask * (1.0 - papillaMask * 0.4));
+            material.roughness = clamp(orm.g * (1.0 - wetBoost * 0.15), 0.20, 0.88);
+            // Soft AO floor >= 0.62 guarantees zero hard black crevices anywhere in the GI tract!
+            material.ambientOcclusion = clamp(0.62 + 0.38 * orm.r, 0.62, 1.0);
 
-            // Optical stomach-vs-intestine separation: mirror-wet gastric mucus vs matte-velvet D1/D2/D3 villi
-            float gastricCoat = clamp(thickCoat.g * (1.0 + wetBoost * 0.14), 0.0, 1.0);
-            float duodCoat = clamp(thickCoat.g * mix(0.92, 1.08, papillaMask), 0.0, 0.64);
-            material.clearCoat = mix(gastricCoat, duodCoat, duodAllMask);
-            float gastricCoatRough = clamp(thickCoat.b, 0.045, 0.16);
-            float duodCoatRough = clamp(mix(thickCoat.b, 0.17, (1.0 - papillaMask) * 0.35), 0.09, 0.24);
-            material.clearCoatRoughness = mix(gastricCoatRough, duodCoatRough, duodAllMask);
-
-            // Exposure-coupled (emissive.w = 1.0) variable-wall coaxial hemoglobin SSS driven by ThicknessCoat.r
+            // View-dependent grazing angle (used for both SSS & ClearCoat grazing-attenuation guard)
             vec3 worldPos = getWorldPosition();
             vec3 camPos = getWorldCameraPosition();
             vec3 toCam = camPos - worldPos;
             float dist = length(toCam);
             vec3 V = toCam / max(dist, 1e-5);
             vec3 N = getWorldNormalVector();
+            vec3 Ng = getWorldGeometricNormalVector();
             float ndotv = clamp(dot(N, V), 0.0, 1.0);
+            float geoNdotv = clamp(dot(Ng, V), 0.0, 1.0);
+
+            // Clearcoat wet mucus film (tapered at grazing silhouettes because intracavity IBL has no radiance cubemap,
+            // preventing Filament's (1 - Fc) energy conservation from creating dark 1px silhouette outlines!)
+            float clearCoatGrazingGuard = smoothstep(0.14, 0.52, min(ndotv, geoNdotv));
+            float gastricCoat = clamp(thickCoat.g * (1.0 + wetBoost * 0.12), 0.0, 0.96);
+            float duodCoat = clamp(thickCoat.g * mix(0.72, 0.95, papillaMask), 0.0, 0.46);
+            material.clearCoat = mix(gastricCoat, duodCoat, duodAllMask) * clearCoatGrazingGuard;
+            float gastricCoatRough = clamp(thickCoat.b, 0.05, 0.16);
+            float duodCoatRough = clamp(mix(thickCoat.b, 0.20, (1.0 - papillaMask) * 0.45), 0.11, 0.26);
+            material.clearCoatRoughness = mix(gastricCoatRough, duodCoatRough, duodAllMask);
+
+            // Exposure-coupled warm hemoglobin SSS (calibrated lower in narrow Duodenum to prevent whitewash!)
             float wrapL = clamp((ndotv + 0.55) / 1.55, 0.0, 1.0);
-            float alcAtten = (1.0 / (1.0 + dist * dist * 16.0)) / (1.0 + 0.55 * exp(-dist * dist * 450.0));
+            float alcAtten = (1.0 / (1.0 + dist * dist * 16.0)) / (1.0 + 0.85 * exp(-dist * dist * 550.0));
             float thinness = 1.0 - clamp(thickCoat.r, 0.0, 1.0);
-            float ridgeGlow = mix(0.45, 1.0, vc.b);
-            vec3 deepHemo = mix(vec3(0.58, 0.095, 0.085), vec3(0.56, 0.18, 0.13), duodAllMask);
-            vec3 shallowRose = mix(vec3(0.84, 0.34, 0.28), vec3(0.84, 0.48, 0.38), duodAllMask);
-            vec3 sssRgb = mix(deepHemo, shallowRose, thinness * 0.65) * (0.13 + 0.32 * thinness) * wrapL * ridgeGlow * alcAtten;
-            // Gently modulate SSS on pale squamous esophagus and preserve warm thin-rim Kerckring edge glow
-            float sssZone = mix(1.0, 0.66, max(esophMask, 1.0 - step(-0.081, sArc))) * mix(1.0, 0.74, duodAllMask * (1.0 - vc.b * 0.35));
+            float ridgeGlow = mix(0.50, 1.0, vc.b);
+            vec3 deepHemo = mix(vec3(0.56, 0.10, 0.085), vec3(0.48, 0.16, 0.10), duodAllMask);
+            vec3 shallowRose = mix(vec3(0.82, 0.33, 0.26), vec3(0.74, 0.38, 0.26), duodAllMask);
+            vec3 sssRgb = mix(deepHemo, shallowRose, thinness * 0.60) * (0.12 + 0.28 * thinness) * wrapL * ridgeGlow * alcAtten;
+            float sssZone = mix(1.0, 0.64, max(esophMask, 1.0 - step(-0.081, sArc))) * mix(1.0, 0.54, duodAllMask * (1.0 - vc.b * 0.25));
             material.emissive = vec4(sssRgb * sssZone, 1.0);
         }
     """

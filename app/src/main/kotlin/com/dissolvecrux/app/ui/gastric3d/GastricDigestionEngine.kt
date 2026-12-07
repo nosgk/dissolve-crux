@@ -197,7 +197,7 @@ class GastricDigestionEngine(
         const val BOLUS_INSTANCE_FLOATS: Int = 16
         const val BOLUS_BUFFER_FLOATS: Int = MAX_BOLUS_PARTICLES * BOLUS_INSTANCE_FLOATS
 
-        const val FASTING_FLUID_ML: Float = 25f
+        const val FASTING_FLUID_ML: Float = 85f
         const val MAX_CAPACITY_ML: Float = 1200f
         const val PYLORUS_AXIAL_S: Float = 0.5205f
         const val DUODENAL_SEGMENTATION_CPM: Float = 11.5f
@@ -326,11 +326,15 @@ class GastricDigestionEngine(
     private var duodenalSegmentationPhase: Float = 0.0f
     private var duodenalSegmentationCpm: Float = DUODENAL_SEGMENTATION_CPM
 
-    // Audio envelope & transient beat tracking
+    // Smooth Fast-Attack / Slow-Release Audio EMA (low-frequency + RMS loudness, zero high-freq jitter!)
     private var prevLowBass: Float = 0f
     private var prevOverall: Float = 0f
+    private var audioEma: Float = 0.08f
     private var audioBeatPulse: Float = 0f
     private var audioSyncSmoothed: Float = 0f
+    private var hrPulsePhase: Float = 0f
+    var hrPulseWave: Float = 0f
+        private set
 
     // Luminal chemical & volumetric compartments
     private var basalMucusMl: Float = FASTING_FLUID_ML
@@ -524,30 +528,40 @@ class GastricDigestionEngine(
         recentRetropulsionSec = max(0f, recentRetropulsionSec - dt)
 
         // ---------------------------------------------------------------------
-        // 1. AUDIO RHYTHM ENVELOPE & BEAT TRANSIENT EXTRACTION
+        // 1. FAST-ATTACK / SLOW-RELEASE AUDIO EMA (LOW-FREQ + RMS LOUDNESS) & HR PULSE
+        //    Eliminates sharp spectral jitter/twitching while preserving lush organic audio-sync!
         // ---------------------------------------------------------------------
         val bassDelta = (bass - prevLowBass).coerceAtLeast(0f)
-        prevLowBass += (bass - prevLowBass) * (dt * 7.5f).coerceAtMost(1f)
+        prevLowBass += (bass - prevLowBass) * (1f - exp(-dt * 5.0f))
         val energyDelta = (overall - prevOverall).coerceAtLeast(0f)
-        prevOverall += (overall - prevOverall) * (dt * 6.5f).coerceAtMost(1f)
+        prevOverall += (overall - prevOverall) * (1f - exp(-dt * 4.5f))
 
-        val beatInject = (bassDelta * 2.15f + energyDelta * 1.45f + max(0f, bass - 0.58f) * 0.55f).coerceIn(0f, 1f)
-        audioBeatPulse = max(beatInject, audioBeatPulse * exp(-dt * 5.8f)).coerceIn(0f, 1f)
+        val beatInject = (bassDelta * 1.40f + energyDelta * 0.95f + max(0f, bass - 0.62f) * 0.40f).coerceIn(0f, 0.85f)
+        audioBeatPulse = max(beatInject, audioBeatPulse * exp(-dt * 3.6f)).coerceIn(0f, 0.85f)
 
-        val envTarget = if (isAudioPlaying) {
-            (overall * 0.52f + bass * 0.28f + mid * 0.20f + audioBeatPulse * 0.22f).coerceIn(0.08f, 1f)
+        // Asymmetric fast-attack (tau~0.14s) / slow-release (tau~0.62s) EMA fusing low-frequency + RMS energy
+        val rawAudioTarget = if (isAudioPlaying) {
+            (bass * 0.56f + overall * 0.34f + mid * 0.10f).coerceIn(0.06f, 1.0f)
         } else {
-            0.07f + 0.04f * (0.5f + 0.5f * sin(peristalsisPhase))
+            0.05f + 0.03f * (0.5f + 0.5f * sin(peristalsisPhase))
         }
-        audioEnvSpring.step(envTarget, dt, stiffnessIn = 20f, stiffnessOut = 6.0f, dampingRatio = 0.86f)
+        val emaRate = if (rawAudioTarget > audioEma) 7.2f else 1.65f
+        audioEma += (rawAudioTarget - audioEma) * (1f - exp(-dt * emaRate))
+
+        audioEnvSpring.step(audioEma, dt, stiffnessIn = 12f, stiffnessOut = 4.2f, dampingRatio = 0.94f)
         val audioEnv = audioEnvSpring.value.coerceIn(0f, 1f)
 
+        // Subtle physiological cardiac pulse (~66 bpm -> ~1.1 Hz gentle soft arterial throb)
+        val hrOmega = TWO_PI * (heartRateSpring.value.coerceIn(58f, 84f) / 60f)
+        hrPulsePhase = (hrPulsePhase + dt * hrOmega) % (TWO_PI * 1000f)
+        hrPulseWave = (0.65f * sin(hrPulsePhase) + 0.35f * sin(hrPulsePhase * 2f - 0.6f)).coerceIn(-1f, 1f)
+
         val syncTarget = if (isAudioPlaying) {
-            (28f + audioEnv * 58f + audioBeatPulse * 24f).coerceIn(15f, 100f)
+            (28f + audioEnv * 60f + audioBeatPulse * 18f).coerceIn(15f, 100f)
         } else {
             0f
         }
-        audioSyncSmoothed += (syncTarget - audioSyncSmoothed) * (dt * 5.0f).coerceAtMost(1f)
+        audioSyncSmoothed += (syncTarget - audioSyncSmoothed) * (dt * 4.5f).coerceAtMost(1f)
 
         // ---------------------------------------------------------------------
         // 2. AUTONOMOUS 3.0 CPM PACEMAKER + TRAVELING PERISTALTIC RING (0.20 -> 0.855)
@@ -690,59 +704,57 @@ class GastricDigestionEngine(
         cardiaApertureSpring.step(cardiaTarget, dt, stiffnessIn = 14f, stiffnessOut = 6.5f, dampingRatio = 0.88f)
 
         // ---------------------------------------------------------------------
-        // 5. COUPLED ANTRAL WAVE <-> PYLORIC SPHINCTER OPEN / CLOSE MECHANICS
+        // 5. PHYSIOLOGICAL ANTRAL-WAVE-LINKED PYLORIC SPHINCTER OPEN / CLOSE
+        //    Proximal antral wave advances -> pre-pyloric ring thickens & contracts ->
+        //    asymmetric damped relaxation opens orifice smoothly while folds flatten under tension!
         // ---------------------------------------------------------------------
-        val cycleOmega = if (isAudioPlaying) (0.76f + audioEnv * 0.62f) else (0.58f + digestLoad * 0.25f)
+        val cycleOmega = if (isAudioPlaying) (0.52f + audioEnv * 0.42f) else (0.44f + digestLoad * 0.20f)
         pylorusCyclePhase = (pylorusCyclePhase + dt * cycleOmega) % (TWO_PI * 1000f)
-        val rawCycle = 0.5f - 0.5f * cos(pylorusCyclePhase) // 0=open, 1=closed
+        // Asymmetric physiological waveform (slower relaxed open plateau, deliberate muscular contraction crest)
+        val rawCycle = (0.5f - 0.5f * cos(pylorusCyclePhase) + 0.12f * sin(2f * pylorusCyclePhase)).coerceIn(0f, 1f)
         val smoothCycle = rawCycle * rawCycle * (3f - 2f * rawCycle)
 
-        // Coupled wave-driven terminal antral closure: closes tightly as peristalsis arrives at terminal antrum
-        // when grinding solids, then opens cleanly during transpyloric propulsion!
-        val terminalSystoleStartS = lerp(antrumStartS, pylorusEntryS, 0.50f)
+        // Coupling to traveling gastric antral peristalsis wave (peristalsisWaveS)
+        val terminalSystoleStartS = lerp(antrumStartS, pylorusEntryS, 0.52f)
         val propWindowStartS = lerp(peristalsisStartS, antrumStartS, 0.65f)
-        val propWindowEndS = lerp(antrumStartS, pylorusEntryS, 0.55f)
+        val propWindowEndS = lerp(antrumStartS, pylorusEntryS, 0.50f)
         val inTerminalSystole = peristalsisWaveS in terminalSystoleStartS..pylorusEntryS
         val inPropulsionWindow = peristalsisWaveS in propWindowStartS..propWindowEndS
+        // Smooth wave arrival bell right at distal antrum (triggers pyloric thickening & contraction!)
+        val distToPyl = (peristalsisWaveS - (pylorusEntryS - 0.014f)) / 0.032f
+        val waveArrival = exp(-distToPyl * distToPyl).coerceIn(0f, 1f)
 
         val pylorusApertureTarget = when {
             // Forced transpyloric emptying pulse opens sphincter cleanly wide!
-            emptyingBoostSec > 0f -> (0.90f + 0.10f * sin(timeSec * 4.5f).coerceAtLeast(0f)).coerceIn(0.86f, 1.0f)
+            emptyingBoostSec > 0f -> (0.90f + 0.08f * sin(timeSec * 3.2f).coerceAtLeast(0f)).coerceIn(0.86f, 1.0f)
 
-            // Active audio playback: rhythmic open/close synchronized with bass beats + antral wave coupling
+            // Active audio playback: smooth EMA + antral wave arrival drives organic pyloric rhythm (no twitch!)
             isAudioPlaying -> {
-                val bassClose = bass * 0.78f + bassDelta * 0.90f + overall * 0.22f
-                val rhythmicClose = smoothCycle * 0.86f
-                var closure = max(bassClose * 0.84f + rhythmicClose - 0.22f, (bass - 0.36f) * 1.85f).coerceIn(0f, 1f)
-                // Solid boluses pressing at antrum reinforce terminal systole closure for retropulsion
+                val antralLinkClose = waveArrival * 0.68f + audioEnv * 0.46f + smoothCycle * 0.28f
+                var closure = antralLinkClose.coerceIn(0f, 0.96f)
                 if (solidPressingAntrum && inTerminalSystole) {
-                    closure = max(closure, 0.90f)
+                    closure = max(closure, 0.92f)
                 }
-                // Liquefied chyme/fluid in propulsion window nudges opening when bass releases
-                if (readyChymeAtPylorus && inPropulsionWindow && bass < 0.35f) {
+                if (readyChymeAtPylorus && inPropulsionWindow && audioEnv < 0.42f) {
                     closure = min(closure, 0.14f)
                 }
-                (1f - (closure * 1.12f - 0.05f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                (1f - closure).coerceIn(0.04f, 0.98f)
             }
 
-            // Autonomous coupled digestive motility (no audio)
+            // Autonomous coupled digestive motility (no audio): traveling antral wave drives organic open/close!
             else -> {
                 val baseClosure = when {
-                    solidPressingAntrum && inTerminalSystole -> 0.95f
-                    solidPressingAntrum && smoothCycle > 0.42f -> 0.88f
+                    solidPressingAntrum && inTerminalSystole -> 0.94f
+                    solidPressingAntrum && smoothCycle > 0.45f -> 0.85f
                     readyChymeAtPylorus && inPropulsionWindow -> 0.08f
-                    (fluidVol > FASTING_FLUID_ML + 12f || solidMass > 2f) -> {
-                        // Phase-locked peristaltic squirts alternating cleanly with terminal closure
-                        val waveClose = if (inTerminalSystole) 0.90f else if (inPropulsionWindow) 0.10f else smoothCycle * 0.65f
-                        waveClose
-                    }
-                    else -> (smoothCycle.pow(1.45f) * 0.96f).coerceIn(0f, 0.97f)
+                    else -> (waveArrival * 0.72f + smoothCycle * 0.34f).coerceIn(0.06f, 0.92f)
                 }
-                (1f - baseClosure).coerceIn(0f, 1f)
+                (1f - baseClosure).coerceIn(0.06f, 0.96f)
             }
         }
-        // Brisk muscular closure (stiffnessOut=14.5), elastic smooth reopening (stiffnessIn=7.2)
-        pylorusApertureSpring.step(pylorusApertureTarget, dt, stiffnessIn = 7.2f, stiffnessOut = 14.5f, dampingRatio = 0.88f)
+        // Organic asymmetric viscoelastic damping: deliberate muscular contraction (stiffnessOut=9.2),
+        // silky damped elastic relaxation opening (stiffnessIn=4.2, dampingRatio=0.95 -> zero rigid bounce!)
+        pylorusApertureSpring.step(pylorusApertureTarget, dt, stiffnessIn = 4.2f, stiffnessOut = 9.2f, dampingRatio = 0.95f)
         val pylorusAperture = pylorusApertureSpring.value.coerceIn(0f, 1f)
 
         // ---------------------------------------------------------------------

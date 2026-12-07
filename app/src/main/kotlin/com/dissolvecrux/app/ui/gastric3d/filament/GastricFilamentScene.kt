@@ -59,19 +59,21 @@ class GastricFilamentScene(
     private val opaqueLedEntities: IntArray
     private val fluidLedEntities: IntArray
     private var shaftInScene: Boolean = false
+    private var lastAppliedFovDeg: Float = GastricCameraRig.FOV_Y_DEG
     private var isDestroyed: Boolean = false
 
-    private val repeatAnisoSampler = TextureSampler(
+    // 90 FPS texture bandwidth optimization: trilinear on repeating detail maps, 2x aniso on hero master maps
+    private val repeatDetailSampler = TextureSampler(
         TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
         TextureSampler.MagFilter.LINEAR,
         TextureSampler.WrapMode.REPEAT,
-    ).apply { anisotropy = 4.0f }
+    )
 
     private val clampAnisoSampler = TextureSampler(
         TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
         TextureSampler.MagFilter.LINEAR,
         TextureSampler.WrapMode.CLAMP_TO_EDGE,
-    ).apply { anisotropy = 4.0f }
+    ).apply { anisotropy = 2.0f }
 
     init {
         val assets = session.appContext.assets
@@ -123,12 +125,12 @@ class GastricFilamentScene(
             setParameter("masterNormal", masterNormal, clampAnisoSampler)
             setParameter("masterOrm", masterOrm, clampAnisoSampler)
             setParameter("masterThicknessCoat", masterThickCoat, clampAnisoSampler)
-            setParameter("detailMucosaNormal", detailMucosaNorm, repeatAnisoSampler)
-            setParameter("detailVilliNormal", detailVilliNorm, repeatAnisoSampler)
-            setParameter("detailCapillaryMask", detailCapMask, repeatAnisoSampler)
+            setParameter("detailMucosaNormal", detailMucosaNorm, repeatDetailSampler)
+            setParameter("detailVilliNormal", detailVilliNorm, repeatDetailSampler)
+            setParameter("detailCapillaryMask", detailCapMask, repeatDetailSampler)
             setParameter("timeAudio", 0f, 0.15f, 0.2f, 0f)
-            setParameter("peristalsisParams", if (contract.isV2) 0.25f else 0.45f, 0.2f, 0f, 0.15f)
-            setParameter("sphincterParams", 0.65f, 0.22f, 0.85f, 0f)
+            setParameter("peristalsisParams", if (contract.isV2) 0.25f else 0.45f, 0.2f, 0f, 1.0f)
+            setParameter("sphincterParams", 0.65f, 0.22f, 0.0f, 0.65f)
             setParameter("fluidChem", 0.88f, 0.90f, 0.92f, 0.08f)
             setParameter("fluidDynamics", contract.landmarks.fastingFluidY, 0f, 0f, 0f)
             val led = contract.optics.ledOffsetVec
@@ -144,8 +146,8 @@ class GastricFilamentScene(
         }
 
         fluidMatInst = session.materials.gastricFluid.createInstance("gastric_fluid_inst").apply {
-            setParameter("fluidNormalTex", fluidNormalTex, repeatAnisoSampler)
-            setParameter("fluidFoamTex", fluidFoamTex, repeatAnisoSampler)
+            setParameter("fluidNormalTex", fluidNormalTex, repeatDetailSampler)
+            setParameter("fluidFoamTex", fluidFoamTex, repeatDetailSampler)
             setParameter("timeAudio", 0f, 0.15f, 0.2f, 0f)
             setParameter("fluidChem", 0.88f, 0.90f, 0.92f, 0.08f)
             setParameter("fluidDynamics", contract.landmarks.fastingFluidY, 0f, 0f, 0f)
@@ -158,14 +160,12 @@ class GastricFilamentScene(
             )
         }
 
-        // Load all 6 canonical .glb models from assets/models/
+        // Load runtime .glb models (black Fundus endoscope shaft permanently disabled for pure unobstructed dome view!)
         lumenAsset = loadSingleGlb(assets, "models/SM_Stomach_Lumen_Runtime.glb")?.also { asset ->
             bindMaterialToAllPrimitives(asset.renderableEntities, mucosaMatInst)
             session.opaqueScene.addEntities(asset.entities)
         }
-        shaftAsset = loadSingleGlb(assets, "models/SM_Endoscope_Shaft_JTurn.glb")?.also { asset ->
-            bindMaterialToAllPrimitives(asset.renderableEntities, shaftMatInst)
-        }
+        shaftAsset = null
         fluidAsset = loadSingleGlb(assets, "models/SM_Gastric_FluidLake_Dynamic.glb")?.also { asset ->
             bindMaterialToAllPrimitives(asset.renderableEntities, fluidMatInst, disableCulling = true)
             session.fluidScene.addEntities(asset.entities)
@@ -209,9 +209,22 @@ class GastricFilamentScene(
         )
     }
 
-    /** Updates camera projection/pose and parented dual coaxial 5800 K LEDs with clinical near-field ALC. */
-    fun updateCameraAndLights(pose: GastricCameraRig.CameraPose) {
+    /**
+     * Zero-alloc camera & dual coaxial 5800 K LED update with smooth zone-aware near-field ALC
+     * (prevents narrow-lumen Duodenum whitewash while keeping spacious enlarged Fundus/Body rich & luminous).
+     */
+    fun updateCameraAndLights(pose: GastricCameraRig.CameraPose, stationPos: Float = 2.0f) {
         if (isDestroyed) return
+        if (kotlin.math.abs(pose.fovYDeg - lastAppliedFovDeg) > 0.02f) {
+            lastAppliedFovDeg = pose.fovYDeg
+            session.camera.setProjection(
+                pose.fovYDeg.toDouble(),
+                1.0,
+                contract.optics.nearM.toDouble(),
+                contract.optics.farM.toDouble(),
+                com.google.android.filament.Camera.Fov.VERTICAL,
+            )
+        }
         session.camera.lookAt(
             pose.eye.x.toDouble(), pose.eye.y.toDouble(), pose.eye.z.toDouble(),
             pose.target.x.toDouble(), pose.target.y.toDouble(), pose.target.z.toDouble(),
@@ -219,16 +232,27 @@ class GastricFilamentScene(
         )
 
         val off = contract.optics.ledOffsetVec
-        val ledLeft = pose.eye - pose.right * off.x + pose.up * off.y + pose.forward * off.z
-        val ledRight = pose.eye + pose.right * off.x + pose.up * off.y + pose.forward * off.z
+        val lx = pose.eye.x - pose.right.x * off.x + pose.up.x * off.y + pose.forward.x * off.z
+        val ly = pose.eye.y - pose.right.y * off.x + pose.up.y * off.y + pose.forward.y * off.z
+        val lz = pose.eye.z - pose.right.z * off.x + pose.up.z * off.y + pose.forward.z * off.z
 
-        // Clinical near-field ALC over 3..30 mm preventing mucosal specular blowout at close stations
-        val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.003f, 0.080f)
-        val alcGain = 1.0f / (1.0f + 0.55f * exp(-clearanceM * clearanceM * 450.0f))
-        val intensityCandela = BASE_LED_CANDELA * alcGain
+        val rx = pose.eye.x + pose.right.x * off.x + pose.up.x * off.y + pose.forward.x * off.z
+        val ry = pose.eye.y + pose.right.y * off.x + pose.up.y * off.y + pose.forward.y * off.z
+        val rz = pose.eye.z + pose.right.z * off.x + pose.up.z * off.y + pose.forward.z * off.z
 
-        updateLedPair(opaqueLedEntities, ledLeft, ledRight, pose.forward, intensityCandela)
-        updateLedPair(fluidLedEntities, ledLeft, ledRight, pose.forward, intensityCandela)
+        // Stronger physical near-field ALC + smooth lumen-width exposure compensation (prevents Duodenum overexposure!)
+        val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.004f, 0.090f)
+        val alcGain = 1.0f / (1.0f + 1.45f * exp(-clearanceM * clearanceM * 950.0f))
+        // Smooth station illumination profile: spacious Fundus/Body (1.18) -> Angle/Antrum (0.94) -> narrow Cardia/Pylorus/Duodenum (0.64)
+        val st = stationPos.coerceIn(0f, 6f)
+        val narrowEsoph = (1f - (st / 0.85f).coerceIn(0f, 1f)) * 0.36f
+        val narrowDistal = ((st - 4.2f) / 1.8f).coerceIn(0f, 1f) * 0.38f
+        val spaciousBoost = (1f - kotlin.math.abs(st - 1.5f).coerceIn(0f, 1.5f) / 1.5f) * 0.20f
+        val zoneGain = (1.0f + spaciousBoost - narrowEsoph - narrowDistal).coerceIn(0.56f, 1.24f)
+        val intensityCandela = BASE_LED_CANDELA * alcGain * zoneGain
+
+        updateLedPairRaw(opaqueLedEntities, lx, ly, lz, rx, ry, rz, pose.forward.x, pose.forward.y, pose.forward.z, intensityCandela)
+        updateLedPairRaw(fluidLedEntities, lx, ly, lz, rx, ry, rz, pose.forward.x, pose.forward.y, pose.forward.z, intensityCandela)
     }
 
     /** Temporarily swaps the stomach lumen material to `linear_depth_encode` for View 1b R16F fallback. */
@@ -238,18 +262,9 @@ class GastricFilamentScene(
         bindMaterialToAllPrimitives(asset.renderableEntities, if (enabled) linearDepthMatInst else mucosaMatInst)
     }
 
-    /** Shows `SM_Endoscope_Shaft_JTurn` strictly near retroflexed J-turn Fundus inspection (`> 0.02f`). */
-    fun updateJTurnShaftVisibility(visibility: Float) {
-        if (isDestroyed) return
-        val asset = shaftAsset ?: return
-        val shouldShow = visibility > 0.02f
-        if (shouldShow == shaftInScene) return
-        if (shouldShow) {
-            session.opaqueScene.addEntities(asset.entities)
-        } else {
-            session.opaqueScene.removeEntities(asset.entities)
-        }
-        shaftInScene = shouldShow
+    /** Black endoscope shaft permanently disabled so Fundus stays a pure unobstructed first-person dome view. */
+    fun updateJTurnShaftVisibility(@Suppress("UNUSED_PARAMETER") visibility: Float) {
+        // Intentionally disabled (no black shaft in Fundus)
     }
 
     fun destroy() {
@@ -304,24 +319,24 @@ class GastricFilamentScene(
         }
     }
 
-    private fun updateLedPair(
+    private fun updateLedPairRaw(
         entities: IntArray,
-        leftPos: AnatVec3,
-        rightPos: AnatVec3,
-        dir: AnatVec3,
+        lx: Float, ly: Float, lz: Float,
+        rx: Float, ry: Float, rz: Float,
+        dx: Float, dy: Float, dz: Float,
         candela: Float,
     ) {
         val lm = session.engine.lightManager
         val i0 = lm.getInstance(entities[0])
         if (i0 != 0) {
-            lm.setPosition(i0, leftPos.x, leftPos.y, leftPos.z)
-            lm.setDirection(i0, dir.x, dir.y, dir.z)
+            lm.setPosition(i0, lx, ly, lz)
+            lm.setDirection(i0, dx, dy, dz)
             lm.setIntensityCandela(i0, candela)
         }
         val i1 = lm.getInstance(entities[1])
         if (i1 != 0) {
-            lm.setPosition(i1, rightPos.x, rightPos.y, rightPos.z)
-            lm.setDirection(i1, dir.x, dir.y, dir.z)
+            lm.setPosition(i1, rx, ry, rz)
+            lm.setDirection(i1, dx, dy, dz)
             lm.setIntensityCandela(i1, candela)
         }
     }

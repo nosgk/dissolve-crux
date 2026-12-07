@@ -204,6 +204,14 @@ class GastricBolusInstancer(
         deactivateUnusedSlots(dropletSlots, usedDroplet)
     }
 
+    /** Detaches active bolus/chyme/droplet entities from scenes BEFORE `scene.destroy()` destroys their FilamentAssets. */
+    fun detachFromScenes() {
+        deactivateUnusedSlots(solidSlots, 0)
+        deactivateUnusedSlots(chymeSlots, 0)
+        deactivateUnusedSlots(dropletSlots, 0)
+    }
+
+    /** Destroys pooled MaterialInstances AFTER `scene.destroy()` has destroyed all referencing Renderable assets. */
     fun destroy() {
         if (isDestroyed) return
         isDestroyed = true

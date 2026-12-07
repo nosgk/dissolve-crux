@@ -102,19 +102,23 @@ object GastricCameraRig {
             targetDist = base.targetDist,
             lookYaw = 0f,
             lookPitch = 0f,
+            freeCamForwardM = 0f,
             shakeX = 0f,
             shakeY = 0f,
             rollRad = 0f,
             isRetroflexed = base.isRetroflexed,
-            scopeVisible = (clampedIdx == STATION_FUNDUS),
+            scopeVisible = false,
             fovYDeg = contract.optics.fovDeg,
+            contract = contract,
+            stationPos = clampedIdx.toFloat(),
         )
     }
 
     /**
      * Evaluates the live interpolated endoscopic camera pose (SI meters) for any continuous
-     * `stationPos in [0..6]` (manual viewing or smooth wall-safe Auto-Tour), then applies
-     * additive touch-drag inspection offsets (`lookYaw`, `lookPitch`) and bounded micro-motion.
+     * `stationPos in [0..6]`, continuous `smoothDuodenumPreset in [0..2]` (D1 -> D2 -> D3 spline glide),
+     * smooth Body wall-preset crossfade, additive look rotation (`lookYaw`, `lookPitch`),
+     * and wall-safe free-camera forward/backward travel (`freeCamForwardM`).
      */
     fun evaluateLivePose(
         stationPos: Float,
@@ -127,6 +131,11 @@ object GastricCameraRig {
         rollRad: Float = 0f,
         contract: GastricAnatomyContract = GastricAnatomyContract.DEFAULT,
         duodenumPreset: Int = DUOD_D2_PAPILLA,
+        smoothDuodenumPreset: Float = duodenumPreset.toFloat(),
+        prevBodyWallPreset: Int = bodyWallPreset,
+        bodyWallTransitionT: Float = 1.0f,
+        freeCamForwardM: Float = 0f,
+        fovBoostDeg: Float = 0f,
     ): CameraPose {
         val clamped = stationPos.coerceIn(0f, MAX_STATION_INDEX.toFloat())
         val idx0 = min(clamped.toInt(), MAX_STATION_INDEX - 1)
@@ -134,10 +143,14 @@ object GastricCameraRig {
         val frac = (clamped - idx0.toFloat()).coerceIn(0f, 1f)
         val smoothT = frac * frac * (3f - 2f * frac)
 
-        val sub0 = if (idx0 == STATION_DUODENUM) duodenumPreset.coerceIn(0, 2) else bodyWallPreset
-        val sub1 = if (idx1 == STATION_DUODENUM) duodenumPreset.coerceIn(0, 2) else bodyWallPreset
-        val p0 = buildBaseStationPose(idx0, bodyZone, sub0, contract)
-        val p1 = buildBaseStationPose(idx1, bodyZone, sub1, contract)
+        fun resolveBase(idx: Int): BaseStationPose = when (idx) {
+            STATION_DUODENUM -> buildSmoothDuodenumPose(smoothDuodenumPreset.coerceIn(0f, 2f), contract)
+            STATION_BODY -> buildSmoothBodyWallPose(bodyZone, prevBodyWallPreset, bodyWallPreset, bodyWallTransitionT, contract)
+            else -> buildBaseStationPose(idx, bodyZone, bodyWallPreset, contract)
+        }
+
+        val p0 = resolveBase(idx0)
+        val p1 = if (frac <= 1e-5f) p0 else resolveBase(idx1)
 
         // Wall-safe 3D camera path interpolation:
         // - S0 (Cardia) <-> S1 (Fundus): quadratic Bezier threading cleanly through Cardia collar
@@ -159,12 +172,11 @@ object GastricCameraRig {
             clampEyeWallSafe(rawEye, sMid, contract)
         }
 
-        val fwd = slerpDirection(p0.forward, p1.forward, smoothT, hingeBias = AnatVec3(1f, 0.1f, 0f))
-        val upHint = slerpDirection(p0.up, p1.up, smoothT, hingeBias = AnatVec3.UP)
+        val fwd = if (frac <= 1e-5f) p0.forward else slerpDirection(p0.forward, p1.forward, smoothT, hingeBias = AnatVec3(1f, 0.1f, 0f))
+        val upHint = if (frac <= 1e-5f) p0.up else slerpDirection(p0.up, p1.up, smoothT, hingeBias = AnatVec3.UP)
         val targetDist = p0.targetDist + (p1.targetDist - p0.targetDist) * smoothT
 
         val isRetro = if (smoothT < 0.5f) p0.isRetroflexed else p1.isRetroflexed
-        val scopeVisible = abs(clamped - STATION_FUNDUS.toFloat()) < GastricAnatomyContract.JTURN_VISIBILITY_RADIUS
 
         return finalizePose(
             eye = eye,
@@ -173,12 +185,15 @@ object GastricCameraRig {
             targetDist = targetDist,
             lookYaw = lookYaw,
             lookPitch = lookPitch,
+            freeCamForwardM = freeCamForwardM,
             shakeX = shakeX,
             shakeY = shakeY,
             rollRad = rollRad,
             isRetroflexed = isRetro,
-            scopeVisible = scopeVisible,
-            fovYDeg = contract.optics.fovDeg,
+            scopeVisible = false,
+            fovYDeg = (contract.optics.fovDeg + fovBoostDeg.coerceIn(0f, 7.0f)),
+            contract = contract,
+            stationPos = clamped,
         )
     }
 
@@ -197,7 +212,76 @@ object GastricCameraRig {
         rollRad = state.camRollRad,
         contract = contract,
         duodenumPreset = state.duodenumPreset,
+        smoothDuodenumPreset = state.smoothDuodenumPreset,
+        prevBodyWallPreset = state.prevBodyWallPreset,
+        bodyWallTransitionT = state.bodyWallTransitionT,
+        freeCamForwardM = state.freeCamForwardM,
+        fovBoostDeg = state.transitionFovBoostDeg,
     )
+
+    private fun buildSmoothDuodenumPose(
+        smoothPreset: Float,
+        contract: GastricAnatomyContract,
+    ): BaseStationPose {
+        val c = smoothPreset.coerceIn(0f, 2f)
+        val i0 = min(c.toInt(), 1)
+        val i1 = i0 + 1
+        val frac = (c - i0.toFloat()).coerceIn(0f, 1f)
+        if (frac <= 1e-4f) return buildBaseStationPose(STATION_DUODENUM, 0.5f, i0, contract)
+        if (frac >= 1f - 1e-4f) return buildBaseStationPose(STATION_DUODENUM, 0.5f, i1, contract)
+        val t = frac * frac * (3f - 2f * frac)
+        val p0 = buildBaseStationPose(STATION_DUODENUM, 0.5f, i0, contract)
+        val p1 = buildBaseStationPose(STATION_DUODENUM, 0.5f, i1, contract)
+        val sMid = p0.axialS + (p1.axialS - p0.axialS) * t
+        val gMid = p0.gOffset + (p1.gOffset - p0.gOffset) * t
+        val aMid = p0.aOffset + (p1.aOffset - p0.aOffset) * t
+        val fMid = contract.sampleCenterline(sMid)
+        val eye = clampEyeWallSafe(fMid.pos + fMid.greaterDir * gMid + fMid.anteriorDir * aMid, sMid, contract)
+        return BaseStationPose(
+            eye = eye,
+            forward = slerpDirection(p0.forward, p1.forward, t, AnatVec3.UP),
+            up = slerpDirection(p0.up, p1.up, t, AnatVec3.UP),
+            targetDist = p0.targetDist + (p1.targetDist - p0.targetDist) * t,
+            axialS = sMid,
+            gOffset = gMid,
+            aOffset = aMid,
+            isRetroflexed = false,
+        )
+    }
+
+    private fun buildSmoothBodyWallPose(
+        bodyZone: Float,
+        prevWall: Int,
+        currWall: Int,
+        rawT: Float,
+        contract: GastricAnatomyContract,
+    ): BaseStationPose {
+        val t = rawT.coerceIn(0f, 1f)
+        if (prevWall == currWall || t >= 1f - 1e-4f) {
+            return buildBaseStationPose(STATION_BODY, bodyZone, currWall, contract)
+        }
+        if (t <= 1e-4f) {
+            return buildBaseStationPose(STATION_BODY, bodyZone, prevWall, contract)
+        }
+        val st = t * t * (3f - 2f * t)
+        val p0 = buildBaseStationPose(STATION_BODY, bodyZone, prevWall, contract)
+        val p1 = buildBaseStationPose(STATION_BODY, bodyZone, currWall, contract)
+        val sMid = p0.axialS + (p1.axialS - p0.axialS) * st
+        val gMid = p0.gOffset + (p1.gOffset - p0.gOffset) * st
+        val aMid = p0.aOffset + (p1.aOffset - p0.aOffset) * st
+        val fMid = contract.sampleCenterline(sMid)
+        val eye = clampEyeWallSafe(fMid.pos + fMid.greaterDir * gMid + fMid.anteriorDir * aMid, sMid, contract)
+        return BaseStationPose(
+            eye = eye,
+            forward = slerpDirection(p0.forward, p1.forward, st, AnatVec3.UP),
+            up = slerpDirection(p0.up, p1.up, st, AnatVec3.UP),
+            targetDist = p0.targetDist + (p1.targetDist - p0.targetDist) * st,
+            axialS = sMid,
+            gOffset = gMid,
+            aOffset = aMid,
+            isRetroflexed = false,
+        )
+    }
 
     private fun buildBaseStationPose(
         stationIndex: Int,
@@ -303,12 +387,15 @@ object GastricCameraRig {
         targetDist: Float,
         lookYaw: Float,
         lookPitch: Float,
+        freeCamForwardM: Float,
         shakeX: Float,
         shakeY: Float,
         rollRad: Float,
         isRetroflexed: Boolean,
         scopeVisible: Boolean,
         fovYDeg: Float,
+        contract: GastricAnatomyContract,
+        stationPos: Float,
     ): CameraPose {
         val baseFwd = forward.normalized()
         val safeUpHint = if (abs(baseFwd.dot(upHint.normalized())) > 0.985f) {
@@ -319,8 +406,9 @@ object GastricCameraRig {
         val baseRight = baseFwd.cross(safeUpHint).normalized()
         val baseUp = baseRight.cross(baseFwd).normalized()
 
-        val clampedYaw = lookYaw.coerceIn(-0.65f, 0.65f)
-        val clampedPitch = lookPitch.coerceIn(-0.48f, 0.48f)
+        // Generous free-camera look range (supports touch-drag + Fullscreen Up/Down/Left/Right controls!)
+        val clampedYaw = lookYaw.coerceIn(-1.25f, 1.25f)
+        val clampedPitch = lookPitch.coerceIn(-0.85f, 0.85f)
         val cy = cos(clampedYaw)
         val sy = sin(clampedYaw)
         val cp = cos(clampedPitch)
@@ -336,10 +424,33 @@ object GastricCameraRig {
         val finalRight = (yawRight * cr + pitchedUp * sr).normalized()
         val finalUp = finalRight.cross(finalFwd).normalized()
 
-        // Scale legacy tremor input into SI meters capped strictly at ±1.2 mm
+        // Wall-safe free-camera forward/backward travel along active view vector (strictly clamped inside lumen!)
+        val movedEye = if (abs(freeCamForwardM) > 1e-5f) {
+            val stepM = freeCamForwardM.coerceIn(-0.065f, 0.065f)
+            val candidate = eye + finalFwd * stepM
+            if (stationPos < 0.45f) {
+                // In Esophagus: clamp radially to esophagus tube
+                val esoCenter = contract.evaluateEsophagusCenter(0.16f)
+                val esoAxis = contract.cardiaJunction.esoAxisUnit
+                val relE = candidate - esoCenter
+                val axE = relE.dot(esoAxis).coerceIn(-0.045f, 0.045f)
+                val perpE = relE - esoAxis * relE.dot(esoAxis)
+                val maxR = 0.0045f
+                val pLen = perpE.length()
+                val safePerp = if (pLen > maxR) perpE * (maxR / pLen) else perpE
+                esoCenter + esoAxis * axE + safePerp
+            } else {
+                val candS = closestCenterlineS(candidate, contract)
+                clampEyeWallSafe(candidate, candS, contract)
+            }
+        } else {
+            eye
+        }
+
+        // Scale handheld micro-tremor capped strictly at ±1.2 mm
         val sx = (shakeX * 0.03f).coerceIn(-MAX_HANDHELD_SHAKE_M, MAX_HANDHELD_SHAKE_M)
         val syOff = (shakeY * 0.03f).coerceIn(-MAX_HANDHELD_SHAKE_M, MAX_HANDHELD_SHAKE_M)
-        val finalEye = eye + finalRight * sx + finalUp * syOff
+        val finalEye = movedEye + finalRight * sx + finalUp * syOff
         val finalTarget = finalEye + finalFwd * max(targetDist, 0.015f)
 
         return CameraPose(

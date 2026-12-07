@@ -60,20 +60,20 @@ class GastricFilamentRuntime private constructor(
         }
     }
 
-    /** Executes one full Filament frame driven by live [GastricRenderState]. */
+    /** Executes one 90 FPS Filament frame using zero-alloc reusable deformation buffers. */
     fun renderLiveFrame(frameTimeNanos: Long, renderState: GastricRenderState): Boolean {
         if (isDestroyed) return false
         val contract = scene.contract
         val pose = GastricCameraRig.evaluateLivePose(renderState, contract)
-        val frame = renderState.buildDeformationFrame(contract)
+        val frame = renderState.buildDeformationFrame(contract, reuseBuffers = true)
 
         return session.renderFrame(
             frameTimeNanos = frameTimeNanos,
             timeSec = renderState.timeSec,
+            transitionVignetteBoost = renderState.transitionVignetteBoost,
             onToggleLinearDepthPass = { enabled -> scene.setLinearDepthPassOverride(enabled) },
         ) {
-            scene.updateCameraAndLights(pose)
-            scene.updateJTurnShaftVisibility(frame.jTurnShaftVisibility)
+            scene.updateCameraAndLights(pose, renderState.stationPos)
             deformationDriver.applyFrame(frame)
             fluidController.applyFrame(frame)
             bolusInstancer.applyFrame(renderState, renderState.timeSec)
@@ -99,8 +99,9 @@ class GastricFilamentRuntime private constructor(
             if (activeRuntime === this) activeRuntime = null
         }
         session.setRenderTargetListener(null)
-        bolusInstancer.destroy()
+        bolusInstancer.detachFromScenes()
         scene.destroy()
+        bolusInstancer.destroy()
         session.release()
         Log.i(TAG, "GastricFilamentRuntime released cleanly")
     }

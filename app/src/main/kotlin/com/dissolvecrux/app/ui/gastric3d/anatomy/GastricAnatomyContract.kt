@@ -104,11 +104,11 @@ data class EsophagusKnotSpec(
 data class CardiaJunctionSpec(
     val sCardia: Float = 0.1088f,
     val thetaRad: Float = 3.2989f,
-    val collarCenter: List<Float> = listOf(-0.0170f, -0.0004f, -0.0579f),
+    val collarCenter: List<Float> = listOf(-0.0190f, -0.0069f, -0.0651f),
     val esoAxis: List<Float> = listOf(-0.0976f, 0.5855f, -0.8047f),
     val esoLengthM: Float = 0.1518f,
-    val esoRadiusM: Float = 0.0115f,
-    val collarRestRadiusM: Float = 0.0052f,
+    val esoRadiusM: Float = 0.0118f,
+    val collarRestRadiusM: Float = 0.0064f,
     val zLineU: Float = 0.0811f,
     val hiatusU: Float = 0.2102f,
     val angleOfHisDeg: Float = 42.6f,
@@ -146,11 +146,11 @@ data class AnatomyLandmarksSpec(
     val inferiorFlexureS: Float? = null,
     val d3MidS: Float? = null,
     val duodenumEndS: Float = 1.0f,
-    val fundusFloorY: Float = -0.0810f,
-    val fastingFluidY: Float = -0.06589f,
-    val fastingVolumeMl: Float = 25.0f,
+    val fundusFloorY: Float = -0.10209f,
+    val fastingFluidY: Float = -0.07836f,
+    val fastingVolumeMl: Float = 85.0f,
     val duodenumMinWallY: Float? = null,
-    val angulusCrestPos: List<Float> = listOf(0.0165f, 0.01857f, 0.07587f),
+    val angulusCrestPos: List<Float> = listOf(0.0195f, 0.02034f, 0.08455f),
     val pylorusCenterPos: List<Float> = listOf(0.0002f, 0.0830f, 0.0408f),
     val majorPapillaPos: List<Float>? = null,
     val minorPapillaPos: List<Float>? = null,
@@ -254,7 +254,7 @@ data class GastricAnatomyContract(
         get() = landmarks.d3MidS ?: if (isV2) 0.8784f else 1.0f
 
     val effectiveDuodenumMinWallY: Float
-        get() = landmarks.duodenumMinWallY ?: 0.00229f
+        get() = landmarks.duodenumMinWallY ?: 0.00105f
 
     /** Evaluates the centerline position, twist-free orthonormal frame, and 4-quadrant radii at [s] in `[0, 1]`. */
     fun sampleCenterline(s: Float): CenterlineSample {
@@ -309,26 +309,51 @@ data class GastricAnatomyContract(
             r *= domeFactor
         }
 
-        // Flat D-shaped Magenstrasse flattening along Lesser Curvature
-        val magStart = if (isV2) 0.095f else 0.16f
-        val magEnd = if (isV2) 0.355f else 0.60f
-        if (c < -0.25f && sc in magStart..magEnd) {
-            val sMask = if (isV2) {
-                smoothstep(0.095f, 0.135f, sc) * (1f - smoothstep(0.320f, 0.355f, sc))
-            } else {
-                smoothstep(0.16f, 0.24f, sc) * (1f - smoothstep(0.52f, 0.60f, sc))
+        if (isV2) {
+            // 1. Flat D-shaped Magenstrasse flattening along Lesser Curvature (2.6 mm on s in [0.088, 0.355])
+            if (c < -0.25f && sc in 0.088f..0.355f) {
+                val sMask = smoothstep(0.088f, 0.135f, sc) * (1f - smoothstep(0.305f, 0.355f, sc))
+                val angMask = smoothstep(-0.25f, -0.88f, c)
+                r -= 0.0026f * sMask * angMask
             }
-            val angMask = smoothstep(-0.25f, -0.85f, c)
-            r -= (if (isV2) 0.0025f else 0.0030f) * sMask * angMask
-        }
 
-        // Fleshy arched Angular Incisura crest protrusion
-        val angSigma = if (isV2) 0.025f else 0.042f
-        val dAng = (sc - landmarks.angulusS) / angSigma
-        if (abs(dAng) < 3f && c < -0.5f) {
-            val axialBell = exp(-dAng * dAng)
-            val angBell = smoothstep(-0.7071f, -1.0f, c)
-            r -= (if (isV2) 0.0068f else 0.0065f) * axialBell * angBell
+            // 2. Prominent fleshy arched Angular Incisura horseshoe ridge (11.5 mm inward at s=0.3787)
+            val dAng = (sc - landmarks.angulusS) / 0.0210f
+            if (abs(dAng) < 3.5f) {
+                val negCosShift = -cos(theta - 0.12f)
+                if (negCosShift > 0.28f) {
+                    val axialBell = exp(-dAng * dAng)
+                    val angBell = smoothstep(0.28f, 0.92f, negCosShift)
+                    r -= 0.0115f * axialBell * angBell
+                }
+            }
+
+            // 3. Subtle pre-pyloric muscular collar & thickened Pyloric Canal torus cushions
+            val dPrePyl = (sc - 0.486f) / 0.0110f
+            if (abs(dPrePyl) < 3.5f) {
+                r -= 0.0012f * exp(-dPrePyl * dPrePyl)
+            }
+            val dCush1 = (sc - 0.512f) / 0.0075f
+            if (abs(dCush1) < 3.5f) {
+                r -= 0.0008f * exp(-dCush1 * dCush1)
+            }
+            val dCush2 = (sc - 0.531f) / 0.0070f
+            if (abs(dCush2) < 3.5f) {
+                r -= 0.0008f * exp(-dCush2 * dCush2)
+            }
+        } else {
+            // Legacy v1 backward-compatible Magenstrasse & Angulus profile
+            if (c < -0.25f && sc in 0.16f..0.60f) {
+                val sMask = smoothstep(0.16f, 0.24f, sc) * (1f - smoothstep(0.52f, 0.60f, sc))
+                val angMask = smoothstep(-0.25f, -0.85f, c)
+                r -= 0.0030f * sMask * angMask
+            }
+            val dAng = (sc - landmarks.angulusS) / 0.042f
+            if (abs(dAng) < 3f && c < -0.5f) {
+                val axialBell = exp(-dAng * dAng)
+                val angBell = smoothstep(-0.7071f, -1.0f, c)
+                r -= 0.0065f * axialBell * angBell
+            }
         }
 
         return r.coerceAtLeast(0f)
@@ -343,7 +368,8 @@ data class GastricAnatomyContract(
 
     /**
      * Evaluates Esophagus centerline point for [u] in `[0, 1]` (`0` = Cardia collar, `1` = thoracic inlet).
-     * Uses the curved 7-knot Catmull-Rom spline on v2 contracts, falling back to straight axis on v1.
+     * Uses non-uniform Hermite interpolation over the curved 7-knot spline on v2 contracts,
+     * falling back to straight axis on v1.
      */
     fun evaluateEsophagusCenter(u: Float): AnatVec3 {
         val uc = u.coerceIn(0f, 1f)
@@ -351,19 +377,20 @@ data class GastricAnatomyContract(
         if (knots.size >= 2) {
             var idx = 0
             while (idx < knots.lastIndex - 1 && knots[idx + 1].u < uc) idx++
-            val k0 = knots[(idx - 1).coerceAtLeast(0)]
-            val k1 = knots[idx]
-            val k2 = knots[(idx + 1).coerceAtMost(knots.lastIndex)]
-            val k3 = knots[(idx + 2).coerceAtMost(knots.lastIndex)]
-            val span = (k2.u - k1.u).coerceAtLeast(1e-6f)
-            val t = ((uc - k1.u) / span).coerceIn(0f, 1f)
-            return catmullRomVec(
-                AnatVec3.fromList(k0.pos),
-                AnatVec3.fromList(k1.pos),
-                AnatVec3.fromList(k2.pos),
-                AnatVec3.fromList(k3.pos),
-                t,
-            )
+            val i1 = idx
+            val i2 = (idx + 1).coerceAtMost(knots.lastIndex)
+            val h = (knots[i2].u - knots[i1].u).coerceAtLeast(1e-6f)
+            val t = ((uc - knots[i1].u) / h).coerceIn(0f, 1f)
+            val p1 = AnatVec3.fromList(knots[i1].pos)
+            val p2 = AnatVec3.fromList(knots[i2].pos)
+            val m1 = esoKnotTangent(knots, i1) * h
+            val m2 = esoKnotTangent(knots, i2) * h
+            val t2 = t * t
+            val t3 = t2 * t
+            return p1 * (2f * t3 - 3f * t2 + 1f) +
+                m1 * (t3 - 2f * t2 + t) +
+                p2 * (-2f * t3 + 3f * t2) +
+                m2 * (t3 - t2)
         }
         return cardiaJunction.collarCenterVec + cardiaJunction.esoAxisUnit * (uc * cardiaJunction.esoLengthM)
     }
@@ -594,23 +621,23 @@ data class GastricAnatomyContract(
         val MODE_CODES: List<String> = listOf("cardia", "fundus", "body", "angle", "antrum", "pylorus", "duodenum")
 
         val DEFAULT_ESOPHAGUS_KNOTS: List<EsophagusKnotSpec> = listOf(
-            EsophagusKnotSpec(0.0000f, listOf(-0.0170f, -0.0004f, -0.0579f), 0.0052f),
-            EsophagusKnotSpec(0.0811f, listOf(-0.0182f,  0.0068f, -0.0678f), 0.0108f),
-            EsophagusKnotSpec(0.2102f, listOf(-0.0205f,  0.0195f, -0.0825f), 0.0084f),
-            EsophagusKnotSpec(0.3481f, listOf(-0.0225f,  0.0280f, -0.1015f), 0.0118f),
-            EsophagusKnotSpec(0.5477f, listOf(-0.0245f,  0.0315f, -0.1315f), 0.0115f),
-            EsophagusKnotSpec(0.7723f, listOf(-0.0255f,  0.0330f, -0.1655f), 0.0114f),
-            EsophagusKnotSpec(1.0000f, listOf(-0.0260f,  0.0340f, -0.2000f), 0.0112f),
+            EsophagusKnotSpec(0.0000f, listOf(-0.0190f, -0.0069f, -0.0651f), 0.0064f),
+            EsophagusKnotSpec(0.0811f, listOf(-0.0202f,  0.0003f, -0.0750f), 0.0112f),
+            EsophagusKnotSpec(0.2102f, listOf(-0.0225f,  0.0130f, -0.0897f), 0.0090f),
+            EsophagusKnotSpec(0.3481f, listOf(-0.0245f,  0.0215f, -0.1087f), 0.0122f),
+            EsophagusKnotSpec(0.5477f, listOf(-0.0265f,  0.0250f, -0.1387f), 0.0120f),
+            EsophagusKnotSpec(0.7723f, listOf(-0.0275f,  0.0265f, -0.1727f), 0.0118f),
+            EsophagusKnotSpec(1.0000f, listOf(-0.0280f,  0.0275f, -0.2072f), 0.0116f),
         )
 
         val DEFAULT_CARDIA_JUNCTION: CardiaJunctionSpec = CardiaJunctionSpec(
             sCardia = 0.1088f,
             thetaRad = 3.2989f,
-            collarCenter = listOf(-0.0170f, -0.0004f, -0.0579f),
+            collarCenter = listOf(-0.0190f, -0.0069f, -0.0651f),
             esoAxis = listOf(-0.0976f, 0.5855f, -0.8047f),
             esoLengthM = 0.1518f,
-            esoRadiusM = 0.0115f,
-            collarRestRadiusM = 0.0052f,
+            esoRadiusM = 0.0118f,
+            collarRestRadiusM = 0.0064f,
             zLineU = 0.0811f,
             hiatusU = 0.2102f,
             angleOfHisDeg = 42.6f,
@@ -635,61 +662,61 @@ data class GastricAnatomyContract(
             inferiorFlexureS = 0.7831f,
             d3MidS = 0.8784f,
             duodenumEndS = 1.0f,
-            fundusFloorY = -0.0810f,
-            fastingFluidY = -0.06589f,
-            fastingVolumeMl = 25.0f,
-            duodenumMinWallY = 0.00229f,
-            angulusCrestPos = listOf(0.0165f, 0.01857f, 0.07587f),
+            fundusFloorY = -0.10209f,
+            fastingFluidY = -0.07836f,
+            fastingVolumeMl = 85.0f,
+            duodenumMinWallY = 0.00105f,
+            angulusCrestPos = listOf(0.0195f, 0.02034f, 0.08455f),
             pylorusCenterPos = listOf(0.0002f, 0.0830f, 0.0408f),
-            majorPapillaPos = listOf(-0.06584f, 0.11007f, 0.09021f),
-            minorPapillaPos = listOf(-0.05937f, 0.11080f, 0.07088f),
+            majorPapillaPos = listOf(-0.06629f, 0.10920f, 0.09000f),
+            minorPapillaPos = listOf(-0.05969f, 0.10985f, 0.07078f),
         )
 
         val DEFAULT_SPINE_KNOTS: List<SpineKnotSpec> = listOf(
-            SpineKnotSpec(0.0000f, listOf(-0.0260f, -0.0320f, -0.1160f), 0.0380f, 0.0340f, 0.0350f, 0.0340f),
-            SpineKnotSpec(0.0315f, listOf(-0.0240f, -0.0350f, -0.0980f), 0.0430f, 0.0380f, 0.0390f, 0.0360f),
-            SpineKnotSpec(0.0741f, listOf(-0.0180f, -0.0330f, -0.0740f), 0.0440f, 0.0340f, 0.0390f, 0.0350f),
-            SpineKnotSpec(0.1245f, listOf(-0.0100f, -0.0290f, -0.0460f), 0.0440f, 0.0290f, 0.0380f, 0.0340f),
-            SpineKnotSpec(0.1954f, listOf( 0.0000f, -0.0260f, -0.0060f), 0.0430f, 0.0250f, 0.0360f, 0.0320f),
-            SpineKnotSpec(0.2676f, listOf( 0.0080f, -0.0205f,  0.0350f), 0.0400f, 0.0220f, 0.0340f, 0.0300f),
-            SpineKnotSpec(0.3314f, listOf( 0.0138f, -0.0055f,  0.0685f), 0.0360f, 0.0185f, 0.0310f, 0.0280f),
-            SpineKnotSpec(0.3787f, listOf( 0.0165f,  0.0175f,  0.0835f), 0.0330f, 0.0145f, 0.0290f, 0.0270f),
-            SpineKnotSpec(0.4271f, listOf( 0.0150f,  0.0445f,  0.0755f), 0.0270f, 0.0215f, 0.0250f, 0.0240f),
-            SpineKnotSpec(0.4790f, listOf( 0.0095f,  0.0670f,  0.0560f), 0.0190f, 0.0170f, 0.0180f, 0.0175f),
-            SpineKnotSpec(0.5059f, listOf( 0.0045f,  0.0770f,  0.0450f), 0.0108f, 0.0102f, 0.0100f, 0.0100f),
-            SpineKnotSpec(0.5205f, listOf( 0.0002f,  0.0830f,  0.0408f), 0.0082f, 0.0078f, 0.0075f, 0.0075f),
-            SpineKnotSpec(0.5350f, listOf(-0.0052f,  0.0890f,  0.0382f), 0.0084f, 0.0080f, 0.0078f, 0.0078f),
-            SpineKnotSpec(0.5542f, listOf(-0.0128f,  0.0970f,  0.0365f), 0.0162f, 0.0158f, 0.0156f, 0.0154f),
-            SpineKnotSpec(0.5804f, listOf(-0.0242f,  0.1072f,  0.0372f), 0.0154f, 0.0150f, 0.0148f, 0.0146f),
-            SpineKnotSpec(0.6080f, listOf(-0.0365f,  0.1158f,  0.0430f), 0.0130f, 0.0128f, 0.0126f, 0.0124f),
-            SpineKnotSpec(0.6376f, listOf(-0.0475f,  0.1215f,  0.0550f), 0.0128f, 0.0126f, 0.0124f, 0.0124f),
-            SpineKnotSpec(0.6701f, listOf(-0.0552f,  0.1232f,  0.0722f), 0.0132f, 0.0130f, 0.0128f, 0.0128f),
-            SpineKnotSpec(0.7067f, listOf(-0.0598f,  0.1216f,  0.0930f), 0.0134f, 0.0132f, 0.0130f, 0.0130f),
-            SpineKnotSpec(0.7448f, listOf(-0.0625f,  0.1168f,  0.1145f), 0.0130f, 0.0130f, 0.0128f, 0.0128f),
-            SpineKnotSpec(0.7831f, listOf(-0.0628f,  0.1035f,  0.1325f), 0.0126f, 0.0126f, 0.0124f, 0.0124f),
-            SpineKnotSpec(0.8294f, listOf(-0.0615f,  0.0775f,  0.1395f), 0.0124f, 0.0124f, 0.0122f, 0.0122f),
-            SpineKnotSpec(0.8784f, listOf(-0.0595f,  0.0490f,  0.1395f), 0.0122f, 0.0122f, 0.0120f, 0.0120f),
-            SpineKnotSpec(0.9226f, listOf(-0.0565f,  0.0250f,  0.1305f), 0.0120f, 0.0120f, 0.0118f, 0.0118f),
-            SpineKnotSpec(0.9608f, listOf(-0.0528f,  0.0150f,  0.1110f), 0.0116f, 0.0116f, 0.0114f, 0.0114f),
-            SpineKnotSpec(1.0000f, listOf(-0.0450f,  0.0145f,  0.0895f), 0.0112f, 0.0112f, 0.0110f, 0.0110f),
+            SpineKnotSpec(0.0000f, listOf(-0.0280f, -0.0440f, -0.1280f), 0.0460f, 0.0400f, 0.0420f, 0.0410f),
+            SpineKnotSpec(0.0315f, listOf(-0.0260f, -0.0480f, -0.1080f), 0.0530f, 0.0440f, 0.0470f, 0.0440f),
+            SpineKnotSpec(0.0741f, listOf(-0.0200f, -0.0450f, -0.0820f), 0.0540f, 0.0390f, 0.0460f, 0.0430f),
+            SpineKnotSpec(0.1245f, listOf(-0.0110f, -0.0390f, -0.0500f), 0.0520f, 0.0330f, 0.0440f, 0.0400f),
+            SpineKnotSpec(0.1954f, listOf( 0.0000f, -0.0330f, -0.0060f), 0.0500f, 0.0290f, 0.0420f, 0.0380f),
+            SpineKnotSpec(0.2676f, listOf( 0.0090f, -0.0250f,  0.0380f), 0.0460f, 0.0245f, 0.0390f, 0.0350f),
+            SpineKnotSpec(0.3314f, listOf( 0.0160f, -0.0070f,  0.0740f), 0.0415f, 0.0205f, 0.0350f, 0.0320f),
+            SpineKnotSpec(0.3787f, listOf( 0.0195f,  0.0195f,  0.0915f), 0.0385f, 0.0185f, 0.0320f, 0.0300f),
+            SpineKnotSpec(0.4271f, listOf( 0.0170f,  0.0465f,  0.0805f), 0.0310f, 0.0245f, 0.0285f, 0.0275f),
+            SpineKnotSpec(0.4790f, listOf( 0.0105f,  0.0680f,  0.0585f), 0.0220f, 0.0198f, 0.0208f, 0.0204f),
+            SpineKnotSpec(0.5059f, listOf( 0.0048f,  0.0775f,  0.0455f), 0.0116f, 0.0110f, 0.0108f, 0.0108f),
+            SpineKnotSpec(0.5205f, listOf( 0.0002f,  0.0830f,  0.0408f), 0.0092f, 0.0088f, 0.0086f, 0.0086f),
+            SpineKnotSpec(0.5350f, listOf(-0.0052f,  0.0890f,  0.0382f), 0.0094f, 0.0090f, 0.0088f, 0.0088f),
+            SpineKnotSpec(0.5542f, listOf(-0.0128f,  0.0970f,  0.0365f), 0.0178f, 0.0174f, 0.0172f, 0.0170f),
+            SpineKnotSpec(0.5804f, listOf(-0.0242f,  0.1072f,  0.0372f), 0.0168f, 0.0164f, 0.0162f, 0.0160f),
+            SpineKnotSpec(0.6080f, listOf(-0.0365f,  0.1158f,  0.0430f), 0.0142f, 0.0140f, 0.0138f, 0.0136f),
+            SpineKnotSpec(0.6376f, listOf(-0.0475f,  0.1215f,  0.0550f), 0.0138f, 0.0136f, 0.0134f, 0.0134f),
+            SpineKnotSpec(0.6701f, listOf(-0.0552f,  0.1232f,  0.0722f), 0.0142f, 0.0140f, 0.0138f, 0.0138f),
+            SpineKnotSpec(0.7067f, listOf(-0.0598f,  0.1216f,  0.0930f), 0.0144f, 0.0142f, 0.0140f, 0.0140f),
+            SpineKnotSpec(0.7448f, listOf(-0.0625f,  0.1168f,  0.1145f), 0.0140f, 0.0138f, 0.0136f, 0.0136f),
+            SpineKnotSpec(0.7831f, listOf(-0.0628f,  0.1035f,  0.1325f), 0.0134f, 0.0134f, 0.0132f, 0.0132f),
+            SpineKnotSpec(0.8294f, listOf(-0.0615f,  0.0775f,  0.1395f), 0.0132f, 0.0132f, 0.0130f, 0.0130f),
+            SpineKnotSpec(0.8784f, listOf(-0.0595f,  0.0490f,  0.1395f), 0.0130f, 0.0130f, 0.0128f, 0.0128f),
+            SpineKnotSpec(0.9226f, listOf(-0.0565f,  0.0250f,  0.1305f), 0.0126f, 0.0126f, 0.0124f, 0.0124f),
+            SpineKnotSpec(0.9608f, listOf(-0.0528f,  0.0150f,  0.1110f), 0.0122f, 0.0122f, 0.0120f, 0.0120f),
+            SpineKnotSpec(1.0000f, listOf(-0.0450f,  0.0145f,  0.0895f), 0.0118f, 0.0118f, 0.0116f, 0.0116f),
         )
 
         val DEFAULT_FLUID_VOLUME_LUT: List<FluidVolumeLutEntry> = listOf(
-            FluidVolumeLutEntry(  0.00f, -0.0810f), FluidVolumeLutEntry(  0.11f, -0.0785f),
-            FluidVolumeLutEntry(  0.99f, -0.0760f), FluidVolumeLutEntry(  3.36f, -0.0735f),
-            FluidVolumeLutEntry(  7.83f, -0.0710f), FluidVolumeLutEntry( 14.92f, -0.0685f),
-            FluidVolumeLutEntry( 24.46f, -0.0660f), FluidVolumeLutEntry( 36.83f, -0.0635f),
-            FluidVolumeLutEntry( 51.71f, -0.0610f), FluidVolumeLutEntry( 68.80f, -0.0585f),
-            FluidVolumeLutEntry( 88.10f, -0.0560f), FluidVolumeLutEntry(109.75f, -0.0535f),
-            FluidVolumeLutEntry(133.51f, -0.0510f), FluidVolumeLutEntry(158.88f, -0.0485f),
-            FluidVolumeLutEntry(185.75f, -0.0460f), FluidVolumeLutEntry(213.93f, -0.0435f),
-            FluidVolumeLutEntry(243.31f, -0.0410f), FluidVolumeLutEntry(273.82f, -0.0385f),
-            FluidVolumeLutEntry(305.09f, -0.0360f), FluidVolumeLutEntry(336.79f, -0.0335f),
-            FluidVolumeLutEntry(368.75f, -0.0310f), FluidVolumeLutEntry(401.03f, -0.0285f),
-            FluidVolumeLutEntry(433.50f, -0.0260f), FluidVolumeLutEntry(466.11f, -0.0235f),
-            FluidVolumeLutEntry(498.61f, -0.0210f), FluidVolumeLutEntry(530.95f, -0.0185f),
-            FluidVolumeLutEntry(562.87f, -0.0160f), FluidVolumeLutEntry(593.79f, -0.0135f),
-            FluidVolumeLutEntry(623.05f, -0.0110f),
+            FluidVolumeLutEntry(   0.00f, -0.10209f), FluidVolumeLutEntry(   0.57f, -0.09959f),
+            FluidVolumeLutEntry(   3.71f, -0.09631f), FluidVolumeLutEntry(  10.01f, -0.09303f),
+            FluidVolumeLutEntry(  19.60f, -0.08975f), FluidVolumeLutEntry(  33.32f, -0.08647f),
+            FluidVolumeLutEntry(  51.50f, -0.08319f), FluidVolumeLutEntry(  73.26f, -0.07990f),
+            FluidVolumeLutEntry(  98.22f, -0.07662f), FluidVolumeLutEntry( 126.71f, -0.07334f),
+            FluidVolumeLutEntry( 159.73f, -0.07006f), FluidVolumeLutEntry( 196.77f, -0.06678f),
+            FluidVolumeLutEntry( 237.01f, -0.06350f), FluidVolumeLutEntry( 279.85f, -0.06022f),
+            FluidVolumeLutEntry( 324.97f, -0.05694f), FluidVolumeLutEntry( 372.33f, -0.05366f),
+            FluidVolumeLutEntry( 422.06f, -0.05037f), FluidVolumeLutEntry( 473.97f, -0.04709f),
+            FluidVolumeLutEntry( 527.55f, -0.04381f), FluidVolumeLutEntry( 582.16f, -0.04053f),
+            FluidVolumeLutEntry( 637.00f, -0.03725f), FluidVolumeLutEntry( 691.81f, -0.03397f),
+            FluidVolumeLutEntry( 746.39f, -0.03069f), FluidVolumeLutEntry( 800.42f, -0.02741f),
+            FluidVolumeLutEntry( 853.44f, -0.02412f), FluidVolumeLutEntry( 904.54f, -0.02084f),
+            FluidVolumeLutEntry( 953.35f, -0.01756f), FluidVolumeLutEntry( 998.38f, -0.01428f),
+            FluidVolumeLutEntry(1037.46f, -0.01100f),
         )
 
         val DEFAULT_JTURN_SHAFT_POINTS: List<List<Float>> = listOf(
@@ -704,22 +731,22 @@ data class GastricAnatomyContract(
         )
 
         val DEFAULT_CAMERA_STATIONS: List<CameraStationSpec> = listOf(
-            CameraStationSpec("S0_HIATUS", "cardia",          1, false, listOf(-0.0219f,  0.0317f, -0.1182f), listOf(-0.0212f,  0.0116f, -0.0752f), listOf( 0.00f, 1.000f,  0.00f)),
-            CameraStationSpec("S0",        "cardia",         -1, false, listOf(-0.0203f,  0.0267f, -0.0944f), listOf(-0.0201f,  0.0029f, -0.0646f), listOf(-0.09f, 0.720f,  0.69f)),
-            CameraStationSpec("S1",        "fundus",         -1, true,  listOf(-0.0050f, -0.0155f, -0.0060f), listOf(-0.0385f, -0.0255f, -0.0880f), listOf( 0.04f, 0.999f,  0.00f)),
-            CameraStationSpec("S1_FLUID",  "qa_fundus_fluid",-1, true,  listOf(-0.0050f, -0.0155f, -0.0060f), listOf(-0.0320f, -0.0560f, -0.0840f), listOf( 0.04f, 0.999f,  0.00f)),
-            CameraStationSpec("S2a",       "body",            0, false, listOf(-0.0095f, -0.0125f, -0.0310f), listOf(-0.0145f, -0.0440f,  0.0460f), listOf( 0.06f, 0.998f,  0.00f)),
-            CameraStationSpec("S2b",       "body",            1, false, listOf(-0.0105f, -0.0095f, -0.0240f), listOf( 0.0065f, -0.0560f,  0.0220f), listOf( 0.04f, 0.999f,  0.00f)),
-            CameraStationSpec("S2c",       "body",            2, false, listOf( 0.0030f, -0.0175f, -0.0260f), listOf(-0.0040f,  0.0040f,  0.0380f), listOf( 0.00f, 1.000f,  0.00f)),
-            CameraStationSpec("S2d",       "body",            3, false, listOf(-0.0110f, -0.0165f, -0.0220f), listOf( 0.0340f, -0.0240f,  0.0280f), listOf( 0.00f, 1.000f,  0.00f)),
-            CameraStationSpec("S2e",       "body",            4, false, listOf( 0.0120f, -0.0165f, -0.0220f), listOf(-0.0310f, -0.0260f,  0.0280f), listOf( 0.00f, 1.000f,  0.00f)),
-            CameraStationSpec("S3",        "angle",          -1, true,  listOf( 0.0215f, -0.0060f,  0.0765f), listOf( 0.0195f,  0.0285f,  0.0795f), listOf(-0.12f, 0.970f, -0.21f)),
-            CameraStationSpec("S4",        "antrum",         -1, false, listOf( 0.0205f,  0.0385f,  0.0780f), listOf( 0.0120f,  0.0770f,  0.0480f), listOf(-0.16f, 0.720f,  0.67f)),
-            CameraStationSpec("S5",        "pylorus",        -1, false, listOf( 0.0148f,  0.0582f,  0.0618f), listOf(-0.0121f,  0.0983f,  0.0339f), listOf(-0.14f, 0.700f,  0.70f)),
-            CameraStationSpec("S6a",       "duodenum",        0, false, listOf(-0.0076f,  0.0948f,  0.0345f), listOf(-0.0424f,  0.1156f,  0.0460f), listOf( 0.00f, 1.000f,  0.00f)),
-            CameraStationSpec("S6b",       "duodenum",        1, false, listOf(-0.0450f,  0.1238f,  0.0542f), listOf(-0.0637f,  0.1155f,  0.0965f), listOf( 0.00f, 1.000f,  0.00f)),
-            CameraStationSpec("S6c",       "duodenum",        2, false, listOf(-0.0605f,  0.0924f,  0.1390f), listOf(-0.0586f,  0.0295f,  0.1307f), listOf( 0.98f, 0.000f, -0.18f)),
-            CameraStationSpec("QA_FORNIX", "qa_fornix",      -1, true,  listOf(-0.0227f,  0.1093f,  0.0353f), listOf( 0.0026f,  0.0792f,  0.0451f), listOf( 0.00f, 1.000f,  0.00f)),
+            CameraStationSpec("S0_HIATUS", "cardia",          1, false, listOf(-0.0239f,  0.0252f, -0.1254f), listOf(-0.0232f,  0.0051f, -0.0824f), listOf( 0.000f,  1.000f,  0.000f)),
+            CameraStationSpec("S0",        "cardia",         -1, false, listOf(-0.0226f,  0.0218f, -0.1032f), listOf(-0.0210f, -0.0040f, -0.0695f), listOf(-0.090f,  0.720f,  0.690f)),
+            CameraStationSpec("S1",        "fundus",         -1, false, listOf(-0.0045f, -0.0175f, -0.0040f), listOf(-0.0300f, -0.0605f, -0.0980f), listOf( 0.040f,  0.999f,  0.000f)),
+            CameraStationSpec("S1_FLUID",  "qa_fundus_fluid",-1, false, listOf(-0.0045f, -0.0185f, -0.0040f), listOf(-0.0290f, -0.0690f, -0.0940f), listOf( 0.040f,  0.999f,  0.000f)),
+            CameraStationSpec("S2a",       "body",            0, false, listOf(-0.0105f, -0.0165f, -0.0360f), listOf(-0.0110f, -0.0560f,  0.0520f), listOf( 0.050f,  0.998f,  0.000f)),
+            CameraStationSpec("S2b",       "body",            1, false, listOf(-0.0115f, -0.0125f, -0.0260f), listOf( 0.0075f, -0.0700f,  0.0280f), listOf( 0.040f,  0.999f,  0.000f)),
+            CameraStationSpec("S2c",       "body",            2, false, listOf( 0.0040f, -0.0220f, -0.0280f), listOf(-0.0050f,  0.0020f,  0.0420f), listOf( 0.000f,  1.000f,  0.000f)),
+            CameraStationSpec("S2d",       "body",            3, false, listOf(-0.0120f, -0.0220f, -0.0240f), listOf( 0.0400f, -0.0300f,  0.0300f), listOf( 0.000f,  1.000f,  0.000f)),
+            CameraStationSpec("S2e",       "body",            4, false, listOf( 0.0130f, -0.0220f, -0.0240f), listOf(-0.0380f, -0.0320f,  0.0300f), listOf( 0.000f,  1.000f,  0.000f)),
+            CameraStationSpec("S3",        "angle",          -1, true,  listOf( 0.0260f, -0.0175f,  0.0915f), listOf( 0.0185f,  0.0260f,  0.0835f), listOf(-0.140f,  0.960f, -0.240f)),
+            CameraStationSpec("S4",        "antrum",         -1, false, listOf( 0.0225f,  0.0355f,  0.0835f), listOf( 0.0095f,  0.0775f,  0.0465f), listOf(-0.160f,  0.720f,  0.670f)),
+            CameraStationSpec("S5",        "pylorus",        -1, false, listOf( 0.0155f,  0.0585f,  0.0640f), listOf(-0.0110f,  0.0975f,  0.0350f), listOf(-0.140f,  0.700f,  0.700f)),
+            CameraStationSpec("S6a",       "duodenum",        0, false, listOf(-0.0076f,  0.0948f,  0.0345f), listOf(-0.0424f,  0.1156f,  0.0460f), listOf( 0.000f,  1.000f,  0.000f)),
+            CameraStationSpec("S6b",       "duodenum",        1, false, listOf(-0.0475f,  0.1235f,  0.0560f), listOf(-0.0655f,  0.1110f,  0.0935f), listOf( 0.000f,  1.000f,  0.000f)),
+            CameraStationSpec("S6c",       "duodenum",        2, false, listOf(-0.0608f,  0.0928f,  0.1392f), listOf(-0.0586f,  0.0295f,  0.1307f), listOf( 0.980f,  0.000f, -0.180f)),
+            CameraStationSpec("QA_FORNIX", "qa_fornix",      -1, true,  listOf(-0.0227f,  0.1093f,  0.0353f), listOf( 0.0026f,  0.0792f,  0.0451f), listOf( 0.000f,  1.000f,  0.000f)),
         )
 
         val DEFAULT_BONE_NAMES: List<String> = listOf(
@@ -773,15 +800,14 @@ data class GastricAnatomyContract(
         fun zoneIdForS(s: Float, isV2: Boolean = true): String = if (isV2) {
             when {
                 s < 0.0f -> "esophagus"
-                s < 0.108f -> "fundus"
-                s < 0.125f -> "cardia"
-                s < 0.355f -> "body"
-                s < 0.405f -> "angulus"
+                s < 0.1088f -> "fundus"
+                s < 0.3550f -> "body"
+                s < 0.4050f -> "angulus"
                 s < 0.5059f -> "antrum"
-                s <= 0.535f -> "pylorus"
-                s < 0.6376f -> "duodenum_d1"
-                s < 0.7831f -> "duodenum_d2"
-                s < 0.935f -> "duodenum_d3"
+                s <= 0.5350f -> "pylorus"
+                s < 0.6250f -> "duodenum_d1"
+                s < 0.7700f -> "duodenum_d2"
+                s < 0.9350f -> "duodenum_d3"
                 else -> "duodenum_d4"
             }
         } else {
@@ -827,21 +853,32 @@ data class GastricAnatomyContract(
             val s = sRaw.coerceIn(0f, 1f)
             var idx = 0
             while (idx < knots.lastIndex - 1 && knots[idx + 1].s < s) idx++
-            val k0 = knots[(idx - 1).coerceAtLeast(0)]
-            val k1 = knots[idx]
-            val k2 = knots[(idx + 1).coerceAtMost(knots.lastIndex)]
-            val k3 = knots[(idx + 2).coerceAtMost(knots.lastIndex)]
+            val i1 = idx
+            val i2 = (idx + 1).coerceAtMost(knots.lastIndex)
+            val k1 = knots[i1]
+            val k2 = knots[i2]
 
-            val span = (k2.s - k1.s).coerceAtLeast(1e-6f)
-            val t = ((s - k1.s) / span).coerceIn(0f, 1f)
+            val h = (k2.s - k1.s).coerceAtLeast(1e-6f)
+            val t = ((s - k1.s) / h).coerceIn(0f, 1f)
+            val t2 = t * t
+            val t3 = t2 * t
 
-            val p0 = AnatVec3.fromList(k0.pos)
             val p1 = AnatVec3.fromList(k1.pos)
             val p2 = AnatVec3.fromList(k2.pos)
-            val p3 = AnatVec3.fromList(k3.pos)
+            val m1 = spineKnotTangent(knots, i1) * h
+            val m2 = spineKnotTangent(knots, i2) * h
 
-            val pos = catmullRomVec(p0, p1, p2, p3, t)
-            val tan = catmullRomDeriv(p0, p1, p2, p3, t).normalized()
+            val h00 = 2f * t3 - 3f * t2 + 1f
+            val h10 = t3 - 2f * t2 + t
+            val h01 = -2f * t3 + 3f * t2
+            val h11 = t3 - t2
+            val pos = p1 * h00 + m1 * h10 + p2 * h01 + m2 * h11
+
+            val dh00 = 6f * t2 - 6f * t
+            val dh10 = 3f * t2 - 4f * t + 1f
+            val dh01 = -6f * t2 + 6f * t
+            val dh11 = 3f * t2 - 2f * t
+            val tan = ((p1 * dh00 + m1 * dh10 + p2 * dh01 + m2 * dh11) * (1f / h)).normalized()
             val (antDir, grDir) = twistFreeFrame(tan)
 
             return CenterlineSample(
@@ -856,6 +893,44 @@ data class GastricAnatomyContract(
                 rPost = pchipScalar(knots, idx, t) { it.rPost }.coerceAtLeast(0.002f),
                 zoneId = zoneIdForS(s, isV2),
             )
+        }
+
+        private fun spineKnotTangent(knots: List<SpineKnotSpec>, k: Int): AnatVec3 {
+            val last = knots.lastIndex
+            if (last <= 0) return AnatVec3(0f, 0f, 1f)
+            return when {
+                k <= 0 -> {
+                    val ds = (knots[1].s - knots[0].s).coerceAtLeast(1e-6f)
+                    (AnatVec3.fromList(knots[1].pos) - AnatVec3.fromList(knots[0].pos)) * (1f / ds)
+                }
+                k >= last -> {
+                    val ds = (knots[last].s - knots[last - 1].s).coerceAtLeast(1e-6f)
+                    (AnatVec3.fromList(knots[last].pos) - AnatVec3.fromList(knots[last - 1].pos)) * (1f / ds)
+                }
+                else -> {
+                    val ds = (knots[k + 1].s - knots[k - 1].s).coerceAtLeast(1e-6f)
+                    (AnatVec3.fromList(knots[k + 1].pos) - AnatVec3.fromList(knots[k - 1].pos)) * (1f / ds)
+                }
+            }
+        }
+
+        private fun esoKnotTangent(knots: List<EsophagusKnotSpec>, k: Int): AnatVec3 {
+            val last = knots.lastIndex
+            if (last <= 0) return AnatVec3(0f, 1f, 0f)
+            return when {
+                k <= 0 -> {
+                    val du = (knots[1].u - knots[0].u).coerceAtLeast(1e-6f)
+                    (AnatVec3.fromList(knots[1].pos) - AnatVec3.fromList(knots[0].pos)) * (1f / du)
+                }
+                k >= last -> {
+                    val du = (knots[last].u - knots[last - 1].u).coerceAtLeast(1e-6f)
+                    (AnatVec3.fromList(knots[last].pos) - AnatVec3.fromList(knots[last - 1].pos)) * (1f / du)
+                }
+                else -> {
+                    val du = (knots[k + 1].u - knots[k - 1].u).coerceAtLeast(1e-6f)
+                    (AnatVec3.fromList(knots[k + 1].pos) - AnatVec3.fromList(knots[k - 1].pos)) * (1f / du)
+                }
+            }
         }
 
         private fun pchipScalar(
@@ -873,9 +948,33 @@ data class GastricAnatomyContract(
             val y2 = selector(knots[i2])
             val d1 = (y2 - y1) / h
 
+            fun endSlope(h0: Float, h1: Float, d0: Float, dNext: Float): Float {
+                var v = ((2f * h0 + h1) * d0 - h0 * dNext) / (h0 + h1).coerceAtLeast(1e-6f)
+                if (v * d0 <= 0f) {
+                    v = 0f
+                } else if (abs(v) > 3f * abs(d0)) {
+                    v = 3f * d0
+                }
+                return v
+            }
+
             fun slopeAt(k: Int): Float {
-                if (k <= 0) return (selector(knots[1]) - selector(knots[0])) / (knots[1].s - knots[0].s).coerceAtLeast(1e-6f)
-                if (k >= last) return (selector(knots[last]) - selector(knots[last - 1])) / (knots[last].s - knots[last - 1].s).coerceAtLeast(1e-6f)
+                if (k <= 0) {
+                    if (last < 2) return d1
+                    val h0 = (knots[1].s - knots[0].s).coerceAtLeast(1e-6f)
+                    val h1 = (knots[2].s - knots[1].s).coerceAtLeast(1e-6f)
+                    val d0 = (selector(knots[1]) - selector(knots[0])) / h0
+                    val dNext = (selector(knots[2]) - selector(knots[1])) / h1
+                    return endSlope(h0, h1, d0, dNext)
+                }
+                if (k >= last) {
+                    if (last < 2) return d1
+                    val h0 = (knots[last].s - knots[last - 1].s).coerceAtLeast(1e-6f)
+                    val h1 = (knots[last - 1].s - knots[last - 2].s).coerceAtLeast(1e-6f)
+                    val d0 = (selector(knots[last]) - selector(knots[last - 1])) / h0
+                    val dPrev = (selector(knots[last - 1]) - selector(knots[last - 2])) / h1
+                    return endSlope(h0, h1, d0, dPrev)
+                }
                 val hL = (knots[k].s - knots[k - 1].s).coerceAtLeast(1e-6f)
                 val hR = (knots[k + 1].s - knots[k].s).coerceAtLeast(1e-6f)
                 val dL = (selector(knots[k]) - selector(knots[k - 1])) / hL
@@ -886,8 +985,8 @@ data class GastricAnatomyContract(
                 return (w1 + w2) / (w1 / dL + w2 / dR)
             }
 
-            val m1 = if (i1 == 0) d1 else slopeAt(i1)
-            val m2 = if (i2 == last) d1 else slopeAt(i2)
+            val m1 = slopeAt(i1)
+            val m2 = slopeAt(i2)
             val t2 = t * t
             val t3 = t2 * t
             val h00 = 2f * t3 - 3f * t2 + 1f
@@ -903,34 +1002,6 @@ data class GastricAnatomyContract(
             val anteriorDir = (ref - t * ref.dot(t)).normalized()
             val greaterDir = anteriorDir.cross(t).normalized()
             return anteriorDir to greaterDir
-        }
-
-        private fun catmullRomScalar(v0: Float, v1: Float, v2: Float, v3: Float, t: Float): Float {
-            val t2 = t * t
-            val t3 = t2 * t
-            return 0.5f * (
-                (2f * v1) +
-                    (-v0 + v2) * t +
-                    (2f * v0 - 5f * v1 + 4f * v2 - v3) * t2 +
-                    (-v0 + 3f * v1 - 3f * v2 + v3) * t3
-                )
-        }
-
-        private fun catmullRomVec(p0: AnatVec3, p1: AnatVec3, p2: AnatVec3, p3: AnatVec3, t: Float): AnatVec3 =
-            AnatVec3(
-                catmullRomScalar(p0.x, p1.x, p2.x, p3.x, t),
-                catmullRomScalar(p0.y, p1.y, p2.y, p3.y, t),
-                catmullRomScalar(p0.z, p1.z, p2.z, p3.z, t),
-            )
-
-        private fun catmullRomDeriv(p0: AnatVec3, p1: AnatVec3, p2: AnatVec3, p3: AnatVec3, t: Float): AnatVec3 {
-            val t2 = t * t
-            fun d(v0: Float, v1: Float, v2: Float, v3: Float): Float = 0.5f * (
-                (-v0 + v2) +
-                    2f * (2f * v0 - 5f * v1 + 4f * v2 - v3) * t +
-                    3f * (-v0 + 3f * v1 - 3f * v2 + v3) * t2
-                )
-            return AnatVec3(d(p0.x, p1.x, p2.x, p3.x), d(p0.y, p1.y, p2.y, p3.y), d(p0.z, p1.z, p2.z, p3.z))
         }
 
         private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t

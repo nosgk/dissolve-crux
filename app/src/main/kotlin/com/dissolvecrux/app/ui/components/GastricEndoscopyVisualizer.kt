@@ -33,6 +33,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.LongState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -218,10 +219,10 @@ internal object GastricClinicalPhysiology {
     const val HEART_RATE_NOMINAL_BPM: Int = 66
     const val HEART_RATE_MAX_BPM: Int = 82
 
-    // Fasting healthy residual clear mucus lake volume in left lateral decubitus (~25 mL)
-    const val FASTING_MUCUS_LAKE_MIN_ML: Int = 18
-    const val FASTING_MUCUS_LAKE_NOMINAL_ML: Int = 25
-    const val FASTING_MUCUS_LAKE_MAX_ML: Int = 35
+    // Fasting clear gastric fluid lake volume in left lateral decubitus (~85 mL deepened Fundus pocket)
+    const val FASTING_MUCUS_LAKE_MIN_ML: Int = 68
+    const val FASTING_MUCUS_LAKE_NOMINAL_ML: Int = 85
+    const val FASTING_MUCUS_LAKE_MAX_ML: Int = 109
 
     // Mucus-bicarbonate barrier surface pH protecting gastric epithelium
     const val MUCOSAL_BARRIER_SURFACE_PH: Float = 6.8f
@@ -242,7 +243,7 @@ internal object GastricClinicalPhysiology {
             basalPressureMmHg = 12f,
             peakPressureMmHg = 24f,
         ),
-        // 1: FUNDUS (J-Turn Retroflexion) — Closed blind dome + dependent clear mucus lake (~25 mL)
+        // 1: FUNDUS (Dome View) — Unobstructed blind dome + deepened clear fluid lake (~85 mL)
         GastricStationClinicalProfile(
             stationIndex = 1,
             scopeMode = EndoscopyScopeMode.RETROFLEXION,
@@ -384,7 +385,7 @@ internal object GastricClinicalPhysiology {
     }
 
     fun computeMucusLakeVolumeMl(fluidLevel: Float): Int {
-        // Maps resting fluidLevel (~0.35) to exact ~25 mL within healthy fasting 18..35 mL range
+        // Maps resting fluidLevel (~0.35) to exact ~85 mL within enlarged Fundus fasting 68..109 mL range
         val normalized = ((fluidLevel - 0.16f) / 0.46f).coerceIn(0f, 1f)
         return (FASTING_MUCUS_LAKE_MIN_ML + normalized * (FASTING_MUCUS_LAKE_MAX_ML - FASTING_MUCUS_LAKE_MIN_ML))
             .roundToInt()
@@ -448,7 +449,7 @@ internal data class ClinicalHudBarSnapshot(
     val mucusLakeMl: Int = GastricClinicalPhysiology.FASTING_MUCUS_LAKE_NOMINAL_ML,
     val pressureNormalized: Float = 0.15f,
     val phase: GastricDigestionPhase = GastricDigestionPhase.FASTING_REST,
-    val capacityPercent: Int = 2,
+    val capacityPercent: Int = 7,
     val isActiveDigestion: Boolean = false,
 )
 
@@ -500,9 +501,11 @@ fun GastricEndoscopyVisualizer(
     var autoTourStationIdx by remember { mutableIntStateOf(viewMode.stationIndex) }
     var dragYawOffset by remember { mutableFloatStateOf(0f) }
     var dragPitchOffset by remember { mutableFloatStateOf(0f) }
+    var freeCamForwardOffsetM by remember { mutableFloatStateOf(0f) }
+    var motionIntensity by remember { mutableFloatStateOf(1.0f) }
     var isFullscreen by remember { mutableStateOf(false) }
 
-    // Pre-allocated 18-band spectrum scratch, coupled digestion + camera physics & lock-free GL state
+    // Pre-allocated 18-band spectrum scratch, coupled digestion + camera physics & lock-free GPU state
     val scratchBands = remember { FloatArray(AudioSpectrumAnalyzer.BAND_COUNT) }
     val physics = remember {
         LivingGastricPhysicsEngine(
@@ -522,7 +525,8 @@ fun GastricEndoscopyVisualizer(
     }
 
     // Feed live targets into physics engine cleanly (canonical wall framing is handled by camera rig;
-    // lookYaw/lookPitch are strictly additive touch-drag offsets starting at 0f, 0f)
+    // lookYaw/lookPitch/freeCamForwardTarget are strictly additive offsets starting at 0f)
+    physics.latestTelemetry = telemetry
     physics.latestBands = bandEnergies
     physics.latestReverbWet = reverbWet.coerceIn(0f, 1f)
     physics.latestReverbTime = reverbTimeSec.coerceIn(0.1f, 5f)
@@ -534,11 +538,13 @@ fun GastricEndoscopyVisualizer(
     physics.targetBodyZone = bodyZone.zoneValue
     physics.targetBodyWallPreset = if (autoTour) GastricBodyWall.PANORAMIC.presetIndex else bodyWall.presetIndex
     physics.targetDuodenumPreset = if (autoTour) GastricDuodenumView.D2_PAPILLA.presetIndex else duodenumView.presetIndex
-    physics.targetLookYaw = dragYawOffset.coerceIn(-0.55f, 0.55f)
-    physics.targetLookPitch = dragPitchOffset.coerceIn(-0.40f, 0.40f)
+    physics.targetLookYaw = dragYawOffset
+    physics.targetLookPitch = dragPitchOffset
+    physics.freeCamForwardTarget = freeCamForwardOffsetM
+    physics.motionIntensity = motionIntensity
     physics.publishTo(renderState)
 
-    // Throttled header/footer & fullscreen telemetry snapshots (zero 60fps Compose layout churn)
+    // Throttled header/footer & fullscreen telemetry snapshots (~6 Hz, zero 90 FPS Compose layout churn)
     var hudBarSnapshot by remember {
         mutableStateOf(physics.toHudBarSnapshot(localViewMode.stationIndex))
     }
@@ -546,11 +552,14 @@ fun GastricEndoscopyVisualizer(
         mutableStateOf(physics.digestionEngine.snapshot(localViewMode.stationIndex))
     }
 
-    // Single shared 60 FPS physics loop running continuously across inline & fullscreen modes
-    var frameTick by remember { mutableLongStateOf(0L) }
+    // Draw-phase-only ~10 Hz OSD redraw state: NEVER read in composable body (0 Hz parent recomposition!)
+    val osdTickState = remember { mutableLongStateOf(0L) }
+
+    // 90/120 Hz lock-free physics bridge (runs completely decoupled from Compose recomposition)
     LaunchedEffect(reducedMotion, isPreview) {
         if (isPreview) return@LaunchedEffect
         var hudSyncAccumSec = 0f
+        var osdSyncAccumSec = 0f
         if (reducedMotion) {
             while (true) {
                 delay(120L)
@@ -560,10 +569,14 @@ fun GastricEndoscopyVisualizer(
                 if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
                     autoTourStationIdx = currentIdx
                 }
-                val nextSnap = physics.toHudBarSnapshot(currentIdx)
-                if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
-                digestionSnapshot = physics.latestDigestionSnapshot
-                frameTick += 1L
+                hudSyncAccumSec += 0.12f
+                if (hudSyncAccumSec >= 0.165f) {
+                    hudSyncAccumSec = 0f
+                    val nextSnap = physics.toHudBarSnapshot(currentIdx)
+                    if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
+                    digestionSnapshot = physics.latestDigestionSnapshot
+                }
+                osdTickState.longValue += 1L
             }
         }
         var lastNs = 0L
@@ -577,14 +590,18 @@ fun GastricEndoscopyVisualizer(
                     if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
                         autoTourStationIdx = currentIdx
                     }
+                    osdSyncAccumSec += dt
+                    if (osdSyncAccumSec >= 0.10f) {
+                        osdSyncAccumSec = 0f
+                        osdTickState.longValue = nowNs
+                    }
                     hudSyncAccumSec += dt
-                    if (hudSyncAccumSec >= 0.18f) {
+                    if (hudSyncAccumSec >= 0.165f) {
                         hudSyncAccumSec = 0f
                         val nextSnap = physics.toHudBarSnapshot(currentIdx)
                         if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
                         digestionSnapshot = physics.latestDigestionSnapshot
                     }
-                    frameTick = nowNs
                 }
                 lastNs = nowNs
             }
@@ -594,16 +611,20 @@ fun GastricEndoscopyVisualizer(
     val activeStationIdx = if (autoTour) autoTourStationIdx else localViewMode.stationIndex
     val activeProfile = GastricClinicalPhysiology.profileForStation(activeStationIdx)
 
-    // Unified interactive callbacks shared by Inline and Fullscreen views
+    // Unified interactive callbacks shared by Inline and Fullscreen views (immediate frame-0 sync)
     val handleSelectStation: (EndoscopyVisualizerMode) -> Unit = { station ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         autoTour = false
         dragYawOffset = 0f
         dragPitchOffset = 0f
+        freeCamForwardOffsetM = 0f
         localViewMode = station
         physics.autoTourEnabled = false
+        physics.resetFreeCamera()
         physics.targetStationIndex = station.stationIndex.toFloat()
         physics.publishTo(renderState)
+        hudBarSnapshot = physics.toHudBarSnapshot(station.stationIndex)
+        osdTickState.longValue += 1L
         onSelectViewMode(station)
     }
     val handleToggleAutoTour: () -> Unit = {
@@ -612,32 +633,97 @@ fun GastricEndoscopyVisualizer(
         if (autoTour) {
             dragYawOffset = 0f
             dragPitchOffset = 0f
+            freeCamForwardOffsetM = 0f
+            physics.resetFreeCamera()
         }
         physics.autoTourEnabled = autoTour
         physics.publishTo(renderState)
+        osdTickState.longValue += 1L
     }
     val handleSelectBodyZone: (GastricBodyZone) -> Unit = { zone ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         bodyZone = zone
         dragYawOffset = 0f
         dragPitchOffset = 0f
+        freeCamForwardOffsetM = 0f
+        physics.resetFreeCamera()
         physics.targetBodyZone = zone.zoneValue
         physics.publishTo(renderState)
+        osdTickState.longValue += 1L
     }
     val handleSelectBodyWall: (GastricBodyWall) -> Unit = { wall ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         bodyWall = wall
         dragYawOffset = 0f
         dragPitchOffset = 0f
+        freeCamForwardOffsetM = 0f
+        physics.resetFreeCamera()
         physics.targetBodyWallPreset = wall.presetIndex
         physics.publishTo(renderState)
+        osdTickState.longValue += 1L
     }
     val handleSelectDuodenumView: (GastricDuodenumView) -> Unit = { duod ->
         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
         duodenumView = duod
         dragYawOffset = 0f
         dragPitchOffset = 0f
+        freeCamForwardOffsetM = 0f
+        physics.resetFreeCamera()
         physics.targetDuodenumPreset = duod.presetIndex
+        physics.publishTo(renderState)
+        osdTickState.longValue += 1L
+    }
+    val handleUpdateDragOffset: (Float, Float) -> Unit = { nextYaw, nextPitch ->
+        val clampedYaw = nextYaw.coerceIn(
+            -LivingGastricPhysicsEngine.MAX_LOOK_YAW_RAD,
+            LivingGastricPhysicsEngine.MAX_LOOK_YAW_RAD,
+        )
+        val clampedPitch = nextPitch.coerceIn(
+            -LivingGastricPhysicsEngine.MAX_LOOK_PITCH_RAD,
+            LivingGastricPhysicsEngine.MAX_LOOK_PITCH_RAD,
+        )
+        dragYawOffset = clampedYaw
+        dragPitchOffset = clampedPitch
+        physics.targetLookYaw = clampedYaw
+        physics.targetLookPitch = clampedPitch
+        physics.publishTo(renderState)
+    }
+    val handleNudgeFreeLook: (Float, Float) -> Unit = { dYawRad, dPitchRad ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (autoTour) {
+            autoTour = false
+            physics.autoTourEnabled = false
+        }
+        physics.nudgeFreeLook(dYawRad, dPitchRad)
+        dragYawOffset = physics.targetLookYaw
+        dragPitchOffset = physics.targetLookPitch
+        physics.publishTo(renderState)
+    }
+    val handleNudgeFreeForward: (Float) -> Unit = { deltaM ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (autoTour) {
+            autoTour = false
+            physics.autoTourEnabled = false
+        }
+        physics.nudgeFreeForward(deltaM)
+        freeCamForwardOffsetM = physics.freeCamForwardTarget
+        physics.publishTo(renderState)
+    }
+    val handleResetFreeCamera: () -> Unit = {
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        physics.resetFreeCamera()
+        dragYawOffset = 0f
+        dragPitchOffset = 0f
+        freeCamForwardOffsetM = 0f
+        physics.publishTo(renderState)
+    }
+    val handleChangeMotionIntensity: (Float) -> Unit = { next ->
+        val clamped = next.coerceIn(
+            LivingGastricPhysicsEngine.MIN_MOTION_INTENSITY,
+            LivingGastricPhysicsEngine.MAX_MOTION_INTENSITY,
+        )
+        motionIntensity = clamped
+        physics.motionIntensity = clamped
         physics.publishTo(renderState)
     }
     val handleTriggerDigestionAction: (GastricIngestAction) -> Unit = { action ->
@@ -646,6 +732,7 @@ fun GastricEndoscopyVisualizer(
         physics.publishTo(renderState)
         digestionSnapshot = physics.latestDigestionSnapshot
         hudBarSnapshot = physics.toHudBarSnapshot(activeStationIdx)
+        osdTickState.longValue += 1L
     }
 
     // Localized UI & OSD strings resolved cleanly outside DrawScope
@@ -875,20 +962,13 @@ fun GastricEndoscopyVisualizer(
             GastricViewportCanvasSurface(
                 renderState = renderState,
                 physics = physics,
-                telemetry = telemetry,
                 osdStrings = osdStrings,
-                frameTick = frameTick,
+                osdTickState = osdTickState,
                 dragYawOffset = dragYawOffset,
                 dragPitchOffset = dragPitchOffset,
-                onUpdateDragOffset = { nextYaw, nextPitch ->
-                    dragYawOffset = nextYaw
-                    dragPitchOffset = nextPitch
-                },
-                onResetDragOffset = {
-                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    dragYawOffset = 0f
-                    dragPitchOffset = 0f
-                },
+                freeCamForwardOffsetM = freeCamForwardOffsetM,
+                onUpdateDragOffset = handleUpdateDragOffset,
+                onResetDragOffset = handleResetFreeCamera,
                 resetViewHintLabel = resetViewHintLabel,
                 mountGlSurface = !isPreview && !isFullscreen,
                 isPreview = isPreview,
@@ -922,16 +1002,15 @@ fun GastricEndoscopyVisualizer(
         )
     }
 
-    // Edge-to-Edge Fullscreen Endoscopy & Interactive Digestion Modal (single shared GL state)
+    // Edge-to-Edge Fullscreen Endoscopy & Interactive Digestion Modal (single shared Filament runtime)
     if (isFullscreen) {
         GastricFullscreenDialog(
             renderState = renderState,
             physics = physics,
-            telemetry = telemetry,
             digestionSnapshot = digestionSnapshot,
             hudBarSnapshot = hudBarSnapshot,
             osdStrings = osdStrings,
-            frameTick = frameTick,
+            osdTickState = osdTickState,
             isPreview = isPreview,
             isLandscape = isLandscape,
             selectedViewMode = localViewMode,
@@ -942,6 +1021,8 @@ fun GastricEndoscopyVisualizer(
             autoTour = autoTour,
             dragYawOffset = dragYawOffset,
             dragPitchOffset = dragPitchOffset,
+            freeCamForwardOffsetM = freeCamForwardOffsetM,
+            motionIntensity = motionIntensity,
             stationNames = stationNames,
             zoneLabels = zoneLabels,
             wallLabels = wallLabels,
@@ -953,15 +1034,11 @@ fun GastricEndoscopyVisualizer(
             onSelectBodyZone = handleSelectBodyZone,
             onSelectBodyWall = handleSelectBodyWall,
             onSelectDuodenumView = handleSelectDuodenumView,
-            onUpdateDragOffset = { nextYaw, nextPitch ->
-                dragYawOffset = nextYaw
-                dragPitchOffset = nextPitch
-            },
-            onResetDragOffset = {
-                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                dragYawOffset = 0f
-                dragPitchOffset = 0f
-            },
+            onUpdateDragOffset = handleUpdateDragOffset,
+            onNudgeFreeLook = handleNudgeFreeLook,
+            onNudgeFreeForward = handleNudgeFreeForward,
+            onResetFreeCamera = handleResetFreeCamera,
+            onChangeMotionIntensity = handleChangeMotionIntensity,
             onTriggerDigestionAction = handleTriggerDigestionAction,
             onDismiss = {
                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -979,11 +1056,11 @@ fun GastricEndoscopyVisualizer(
 internal fun GastricViewportCanvasSurface(
     renderState: GastricRenderState,
     physics: LivingGastricPhysicsEngine,
-    telemetry: AudioTelemetrySnapshot,
     osdStrings: LivingGastroOsdStrings,
-    frameTick: Long,
+    osdTickState: LongState,
     dragYawOffset: Float,
     dragPitchOffset: Float,
+    freeCamForwardOffsetM: Float = 0f,
     onUpdateDragOffset: (Float, Float) -> Unit,
     onResetDragOffset: () -> Unit,
     resetViewHintLabel: String,
@@ -1006,7 +1083,9 @@ internal fun GastricViewportCanvasSurface(
     curYaw = dragYawOffset
     curPitch = dragPitchOffset
 
-    val hasManualLookOffset = abs(dragYawOffset) > 0.02f || abs(dragPitchOffset) > 0.02f
+    val hasManualLookOffset = abs(dragYawOffset) > 0.02f ||
+        abs(dragPitchOffset) > 0.02f ||
+        abs(freeCamForwardOffsetM) > 0.002f
 
     Box(
         modifier = modifier
@@ -1022,10 +1101,16 @@ internal fun GastricViewportCanvasSurface(
                 detectDragGestures(
                     onDrag = { change, dragAmount ->
                         change.consume()
-                        val scaleX = 1.15f / max(size.width.toFloat(), 120f)
-                        val scaleY = 1.00f / max(size.height.toFloat(), 120f)
-                        val nextYaw = (curYaw + dragAmount.x * scaleX).coerceIn(-0.52f, 0.52f)
-                        val nextPitch = (curPitch - dragAmount.y * scaleY).coerceIn(-0.38f, 0.38f)
+                        val scaleX = 1.65f / max(size.width.toFloat(), 120f)
+                        val scaleY = 1.35f / max(size.height.toFloat(), 120f)
+                        val nextYaw = (curYaw + dragAmount.x * scaleX).coerceIn(
+                            -LivingGastricPhysicsEngine.MAX_LOOK_YAW_RAD,
+                            LivingGastricPhysicsEngine.MAX_LOOK_YAW_RAD,
+                        )
+                        val nextPitch = (curPitch - dragAmount.y * scaleY).coerceIn(
+                            -LivingGastricPhysicsEngine.MAX_LOOK_PITCH_RAD,
+                            LivingGastricPhysicsEngine.MAX_LOOK_PITCH_RAD,
+                        )
                         curYaw = nextYaw
                         curPitch = nextPitch
                         onUpdateDragOffset(nextYaw, nextPitch)
@@ -1042,9 +1127,10 @@ internal fun GastricViewportCanvasSurface(
         }
 
         // Crisp non-intrusive Corner OSD + Clinical Rounded-Octagon Scope Aperture Bezel
+        // Reads osdTickState ONLY inside DrawScope (~10 Hz redraw, zero parent recomposition!)
         Canvas(modifier = Modifier.fillMaxSize()) {
             @Suppress("UNUSED_VARIABLE")
-            val tick = frameTick
+            val tick = osdTickState.longValue
 
             val w = size.width
             val h = size.height
@@ -1058,7 +1144,7 @@ internal fun GastricViewportCanvasSurface(
 
             drawLivingGastroscopyOsd(
                 physics = physics,
-                telemetry = telemetry,
+                telemetry = physics.latestTelemetry,
                 osdStrings = osdStrings,
                 osdPaint = osdPaint,
                 wavePath = osdWavePath,
@@ -1574,6 +1660,7 @@ internal fun digestionPhaseLabel(phase: GastricDigestionPhase): String = when (p
     GastricDigestionPhase.PYLORIC_EMPTYING -> tr(R.string.endo_phase_emptying)
 }
 
+@Immutable
 internal data class LivingGastroOsdStrings(
     val stationNames: List<String>,
     val scopeForward: String,
@@ -1620,6 +1707,16 @@ internal class LivingGastricPhysicsEngine(
         initialTimeSec = if (isPreview) 3.1f else 0.6f,
     ),
 ) {
+    companion object {
+        const val MAX_LOOK_YAW_RAD: Float = 1.25f
+        const val MAX_LOOK_PITCH_RAD: Float = 0.85f
+        const val MAX_FREE_CAM_FORWARD_M: Float = 0.065f
+        const val MIN_MOTION_INTENSITY: Float = 0.0f
+        const val MAX_MOTION_INTENSITY: Float = 2.0f
+        const val BODY_WALL_TRANSITION_DURATION_SEC: Float = 0.45f
+    }
+
+    @Volatile var latestTelemetry: AudioTelemetrySnapshot = AudioTelemetrySnapshot.Silent
     @Volatile var latestBands: AudioBandEnergies = AudioBandEnergies.Silent
     @Volatile var latestReverbWet: Float = 0.35f
     @Volatile var latestReverbTime: Float = 1.2f
@@ -1631,19 +1728,55 @@ internal class LivingGastricPhysicsEngine(
     @Volatile var targetBodyZone: Float = 0.50f
     @Volatile var targetBodyWallPreset: Int = 0
     @Volatile var targetDuodenumPreset: Int = 1
-    @Volatile var targetLookYaw: Float = 0f
-    @Volatile var targetLookPitch: Float = 0f
+
+    @Volatile private var _targetLookYaw: Float = 0f
+    var targetLookYaw: Float
+        get() = _targetLookYaw
+        set(value) {
+            _targetLookYaw = value.coerceIn(-MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD)
+        }
+
+    @Volatile private var _targetLookPitch: Float = 0f
+    var targetLookPitch: Float
+        get() = _targetLookPitch
+        set(value) {
+            _targetLookPitch = value.coerceIn(-MAX_LOOK_PITCH_RAD, MAX_LOOK_PITCH_RAD)
+        }
+
+    @Volatile private var _freeCamForwardTarget: Float = 0f
+    var freeCamForwardTarget: Float
+        get() = _freeCamForwardTarget
+        set(value) {
+            _freeCamForwardTarget = value.coerceIn(-MAX_FREE_CAM_FORWARD_M, MAX_FREE_CAM_FORWARD_M)
+        }
+
+    @Volatile private var _motionIntensity: Float = 1.0f
+    var motionIntensity: Float
+        get() = _motionIntensity
+        set(value) {
+            _motionIntensity = value.coerceIn(MIN_MOTION_INTENSITY, MAX_MOTION_INTENSITY)
+        }
 
     private var tourPhase: Float = initialStation.coerceIn(0f, 6f)
     private val initialIdx = initialStation.roundToInt().coerceIn(0, 6)
     private val initialProfile = GastricClinicalPhysiology.profileForStation(initialIdx)
 
-    // Smooth camera & anatomical position springs
+    // Smooth camera & anatomical position springs (supports rapid-click interruption without snapping)
     private val stationSpring = OrganicViscoSpring(initialStation.coerceIn(0f, 6f))
     private val bodyZoneSpring = OrganicViscoSpring(0.50f)
+    private val duodenumSpring = OrganicViscoSpring(1.0f)
     private val lookYawSpring = OrganicViscoSpring(0f)
     private val lookPitchSpring = OrganicViscoSpring(0f)
+    private val freeCamForwardSpring = OrganicViscoSpring(0f)
     private val tremorSpring = OrganicViscoSpring(if (isPreview) 0.20f else 0.05f)
+    private val transitionFovSpring = OrganicViscoSpring(0f)
+    private val transitionVignetteSpring = OrganicViscoSpring(0f)
+
+    // Smooth Body 5-wall preset crossfade state (cubic smoothstep applied in GastricCameraRig)
+    private var activeBodyWallPreset: Int = 0
+    var prevBodyWallPreset: Int = 0
+        private set
+    private var rawBodyWallTransitionT: Float = 1.0f
 
     // Smooth station-transition springs for HUD pH & pressure
     private val phSpring = OrganicViscoSpring(initialProfile.baselineLuminalPh)
@@ -1658,10 +1791,16 @@ internal class LivingGastricPhysicsEngine(
     val timeSec: Float get() = latestDigestionSnapshot.timeSec
     val stationPos: Float get() = stationSpring.value.coerceIn(0f, 6f)
     val bodyZone: Float get() = bodyZoneSpring.value.coerceIn(0f, 1f)
-    val bodyWallPreset: Int get() = if (autoTourEnabled) 0 else targetBodyWallPreset.coerceIn(0, 4)
+    val bodyWallPreset: Int get() = activeBodyWallPreset
+    val bodyWallTransitionT: Float get() = rawBodyWallTransitionT.coerceIn(0f, 1f)
     val duodenumPreset: Int get() = if (autoTourEnabled) 1 else targetDuodenumPreset.coerceIn(0, 2)
-    val lookYaw: Float get() = lookYawSpring.value.coerceIn(-0.60f, 0.60f)
-    val lookPitch: Float get() = lookPitchSpring.value.coerceIn(-0.42f, 0.42f)
+    val smoothDuodenumPreset: Float get() = duodenumSpring.value.coerceIn(0f, 2f)
+    val lookYaw: Float get() = lookYawSpring.value.coerceIn(-MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD)
+    val lookPitch: Float get() = lookPitchSpring.value.coerceIn(-MAX_LOOK_PITCH_RAD, MAX_LOOK_PITCH_RAD)
+    val freeCamForwardM: Float get() = freeCamForwardSpring.value.coerceIn(-MAX_FREE_CAM_FORWARD_M, MAX_FREE_CAM_FORWARD_M)
+    val transitionFovBoostDeg: Float get() = transitionFovSpring.value.coerceIn(0f, 6.0f)
+    val transitionVignetteBoost: Float get() = transitionVignetteSpring.value.coerceIn(0f, 0.14f)
+    val hrPulseWave: Float get() = digestionEngine.hrPulseWave
     val audioEnvelope: Float get() = latestDigestionSnapshot.audioEnvelope.coerceIn(0f, 1f)
     val rugaeAmplitude: Float get() = latestDigestionSnapshot.rugaeUndulation.coerceIn(0.08f, 1f)
     val waveAmp: Float get() = rugaeAmplitude
@@ -1721,10 +1860,46 @@ internal class LivingGastricPhysicsEngine(
     val motilityState: GastricMotilityState get() = GastricMotilityState.fromIndex(bioStateIndex)
     private var stateHoldSec: Float = 0f
 
+    fun nudgeFreeLook(dYawRad: Float, dPitchRad: Float) {
+        targetLookYaw = (targetLookYaw + dYawRad).coerceIn(-MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD)
+        targetLookPitch = (targetLookPitch + dPitchRad).coerceIn(-MAX_LOOK_PITCH_RAD, MAX_LOOK_PITCH_RAD)
+    }
+
+    fun nudgeFreeForward(deltaM: Float) {
+        freeCamForwardTarget = (freeCamForwardTarget + deltaM)
+            .coerceIn(-MAX_FREE_CAM_FORWARD_M, MAX_FREE_CAM_FORWARD_M)
+    }
+
+    fun resetFreeCamera() {
+        targetLookYaw = 0f
+        targetLookPitch = 0f
+        freeCamForwardTarget = 0f
+    }
+
     fun triggerDigestionAction(action: GastricIngestAction) {
         digestionEngine.triggerAction(action)
         val stIdx = stationPos.roundToInt().coerceIn(0, 6)
         latestDigestionSnapshot = digestionEngine.snapshot(stIdx)
+    }
+
+    private fun syncBodyWallTarget() {
+        val desiredWall = if (autoTourEnabled) 0 else targetBodyWallPreset.coerceIn(0, 4)
+        if (desiredWall != activeBodyWallPreset) {
+            if (desiredWall == prevBodyWallPreset && rawBodyWallTransitionT < 1f) {
+                // Reversing mid-transition: mirror t so cubic smoothstep resumes from the exact current pose
+                prevBodyWallPreset = activeBodyWallPreset
+                activeBodyWallPreset = desiredWall
+                rawBodyWallTransitionT = (1f - rawBodyWallTransitionT).coerceIn(0f, 1f)
+            } else {
+                prevBodyWallPreset = if (rawBodyWallTransitionT >= 0.5f) {
+                    activeBodyWallPreset
+                } else {
+                    prevBodyWallPreset
+                }
+                activeBodyWallPreset = desiredWall
+                rawBodyWallTransitionT = 0f
+            }
+        }
     }
 
     internal fun toHudBarSnapshot(stationIndex: Int): ClinicalHudBarSnapshot {
@@ -1750,6 +1925,7 @@ internal class LivingGastricPhysicsEngine(
     }
 
     fun publishTo(target: GastricRenderState) {
+        syncBodyWallTarget()
         val snap = latestDigestionSnapshot
         target.timeSec = snap.timeSec
         target.clench = clench
@@ -1761,6 +1937,12 @@ internal class LivingGastricPhysicsEngine(
         target.bodyZone = bodyZone
         target.lookYaw = lookYaw
         target.lookPitch = lookPitch
+        target.freeCamForwardM = freeCamForwardM
+        target.smoothDuodenumPreset = smoothDuodenumPreset
+        target.bodyWallTransitionT = bodyWallTransitionT
+        target.prevBodyWallPreset = prevBodyWallPreset
+        target.transitionVignetteBoost = transitionVignetteBoost
+        target.transitionFovBoostDeg = transitionFovBoostDeg
         target.camShakeX = camShakeX
         target.camShakeY = camShakeY
         target.camRollRad = camRollRad
@@ -1769,6 +1951,8 @@ internal class LivingGastricPhysicsEngine(
         target.reducedMotion = reducedMotion
 
         target.audioEnvelope = snap.audioEnvelope
+        target.motionIntensity = motionIntensity
+        target.hrPulseWave = hrPulseWave
         target.rugaeAmplitude = snap.rugaeUndulation
         target.peristalsisPhase = snap.peristalsisPhase
         target.pylorusAperture = snap.pylorusAperture
@@ -1805,7 +1989,7 @@ internal class LivingGastricPhysicsEngine(
         val active = latestIsPlaying
         val b = latestBands
 
-        // 1. Continuous Anatomical Camera Glide (Manual station selection OR Auto-Tour Cardia <-> Duodenum)
+        // 1. Continuous Anatomical Camera Glide (All 7 Stations + D1/D2/D3 + Body 5-Walls + Tour)
         val desiredStation = if (autoTourEnabled) {
             tourPhase = (tourPhase + dt * 0.18f) % 12f
             if (tourPhase <= 6f) tourPhase else (12f - tourPhase)
@@ -1813,8 +1997,50 @@ internal class LivingGastricPhysicsEngine(
             tourPhase = targetStationIndex.coerceIn(0f, 6f)
             tourPhase
         }
-        stationSpring.step(desiredStation, dt, stiffnessIn = 6.8f, stiffnessOut = 6.8f, dampingRatio = 0.92f)
-        bodyZoneSpring.step(targetBodyZone.coerceIn(0f, 1f), dt, stiffnessIn = 7.5f, stiffnessOut = 7.5f, dampingRatio = 0.92f)
+        stationSpring.step(desiredStation, dt, stiffnessIn = 7.6f, stiffnessOut = 7.6f, dampingRatio = 0.96f)
+        if (stationSpring.value !in 0f..6f) {
+            stationSpring.value = stationSpring.value.coerceIn(0f, 6f)
+            stationSpring.velocity = 0f
+        }
+
+        bodyZoneSpring.step(targetBodyZone.coerceIn(0f, 1f), dt, stiffnessIn = 7.8f, stiffnessOut = 7.8f, dampingRatio = 0.95f)
+        if (bodyZoneSpring.value !in 0f..1f) {
+            bodyZoneSpring.value = bodyZoneSpring.value.coerceIn(0f, 1f)
+            bodyZoneSpring.velocity = 0f
+        }
+
+        val desiredDuod = if (autoTourEnabled) 1f else targetDuodenumPreset.coerceIn(0, 2).toFloat()
+        duodenumSpring.step(desiredDuod, dt, stiffnessIn = 8.5f, stiffnessOut = 8.5f, dampingRatio = 0.95f)
+        if (duodenumSpring.value !in 0f..2f) {
+            duodenumSpring.value = duodenumSpring.value.coerceIn(0f, 2f)
+            duodenumSpring.velocity = 0f
+        }
+
+        syncBodyWallTarget()
+        if (rawBodyWallTransitionT < 1f) {
+            rawBodyWallTransitionT = (rawBodyWallTransitionT + dt / BODY_WALL_TRANSITION_DURATION_SEC)
+                .coerceAtMost(1f)
+            if (rawBodyWallTransitionT >= 1f) {
+                prevBodyWallPreset = activeBodyWallPreset
+            }
+        }
+
+        // Velocity-driven lightweight optical lens breath (NO fullscreen blur!)
+        val wallBreathPulse = if (rawBodyWallTransitionT < 1f) {
+            sin(rawBodyWallTransitionT * PI.toFloat()) * 0.55f
+        } else {
+            0f
+        }
+        val transitionSpeed = (
+            abs(stationSpring.velocity) * 0.32f +
+                abs(duodenumSpring.velocity) * 0.24f +
+                abs(bodyZoneSpring.velocity) * 0.28f +
+                wallBreathPulse
+            ).coerceIn(0f, 1f)
+        val targetFovBoost = if (reducedMotion) 0f else (transitionSpeed * 5.2f).coerceIn(0f, 6.0f)
+        val targetVigBoost = if (reducedMotion) 0f else (transitionSpeed * 0.11f).coerceIn(0f, 0.14f)
+        transitionFovSpring.step(targetFovBoost, dt, stiffnessIn = 14f, stiffnessOut = 10f, dampingRatio = 0.96f)
+        transitionVignetteSpring.step(targetVigBoost, dt, stiffnessIn = 14f, stiffnessOut = 10f, dampingRatio = 0.96f)
 
         val stIdx = stationPos.roundToInt().coerceIn(0, 6)
 
@@ -1828,12 +2054,27 @@ internal class LivingGastricPhysicsEngine(
         )
         latestDigestionSnapshot = snap
 
+        // Smooth free-camera look & wall-safe forward/backward spring
         val desiredYaw = if (autoTourEnabled) sin(snap.timeSec * 0.34f) * 0.14f else targetLookYaw
         val desiredPitch = if (autoTourEnabled) cos(snap.timeSec * 0.27f) * 0.08f else targetLookPitch
-        lookYawSpring.step(desiredYaw, dt, stiffnessIn = 11f, stiffnessOut = 11f, dampingRatio = 0.90f)
-        lookPitchSpring.step(desiredPitch, dt, stiffnessIn = 11f, stiffnessOut = 11f, dampingRatio = 0.90f)
+        val desiredForward = if (autoTourEnabled) 0f else freeCamForwardTarget
+        lookYawSpring.step(desiredYaw, dt, stiffnessIn = 12f, stiffnessOut = 12f, dampingRatio = 0.92f)
+        lookPitchSpring.step(desiredPitch, dt, stiffnessIn = 12f, stiffnessOut = 12f, dampingRatio = 0.92f)
+        freeCamForwardSpring.step(desiredForward, dt, stiffnessIn = 12f, stiffnessOut = 12f, dampingRatio = 0.94f)
+        if (lookYawSpring.value !in -MAX_LOOK_YAW_RAD..MAX_LOOK_YAW_RAD) {
+            lookYawSpring.value = lookYawSpring.value.coerceIn(-MAX_LOOK_YAW_RAD, MAX_LOOK_YAW_RAD)
+            lookYawSpring.velocity = 0f
+        }
+        if (lookPitchSpring.value !in -MAX_LOOK_PITCH_RAD..MAX_LOOK_PITCH_RAD) {
+            lookPitchSpring.value = lookPitchSpring.value.coerceIn(-MAX_LOOK_PITCH_RAD, MAX_LOOK_PITCH_RAD)
+            lookPitchSpring.velocity = 0f
+        }
+        if (freeCamForwardSpring.value !in -MAX_FREE_CAM_FORWARD_M..MAX_FREE_CAM_FORWARD_M) {
+            freeCamForwardSpring.value = freeCamForwardSpring.value.coerceIn(-MAX_FREE_CAM_FORWARD_M, MAX_FREE_CAM_FORWARD_M)
+            freeCamForwardSpring.velocity = 0f
+        }
 
-        // 3. Subtle Organic Handheld Endoscope Micro-Tremor
+        // 3. Subtle Organic Handheld Endoscope Micro-Tremor (scaled by user motionIntensity)
         val lowDelta = (b.lowBass - prevLowBass).coerceAtLeast(0f)
         prevLowBass += (b.lowBass - prevLowBass) * (dt * 7.5f).coerceAtMost(1f)
         val tremorTarget = if (active) {
@@ -1842,17 +2083,18 @@ internal class LivingGastricPhysicsEngine(
             0.06f
         }
         tremorSpring.step(tremorTarget, dt, stiffnessIn = 36f, stiffnessOut = 11f, dampingRatio = 0.82f)
-        if (reducedMotion) {
+        val shakeScale = motionIntensity.coerceIn(0f, 1.5f)
+        if (reducedMotion || shakeScale <= 1e-3f) {
             camShakeX = 0f
             camShakeY = 0f
             camRollRad = 0f
         } else {
-            val driftAmt = 0.008f + tremor * 0.015f
+            val driftAmt = (0.008f + tremor * 0.015f) * shakeScale
             camShakeX = (sin(snap.timeSec * 2.1f) * 0.58f + sin(snap.timeSec * 6.1f + 1.2f) * 0.24f +
                 sin(snap.timeSec * 13.5f) * 0.18f * tremor) * driftAmt
             camShakeY = (cos(snap.timeSec * 1.8f + 0.5f) * 0.58f + cos(snap.timeSec * 5.4f) * 0.24f +
                 cos(snap.timeSec * 11.9f) * 0.18f * tremor) * driftAmt
-            camRollRad = (sin(snap.timeSec * 0.82f) * 0.010f + sin(snap.timeSec * 3.2f) * 0.007f * tremor)
+            camRollRad = ((sin(snap.timeSec * 0.82f) * 0.010f + sin(snap.timeSec * 3.2f) * 0.007f * tremor) * shakeScale)
                 .coerceIn(-0.024f, 0.024f)
         }
 
@@ -2127,7 +2369,7 @@ private fun PreviewLivingStomachBody() {
     }
 }
 
-@Preview(name = "Clinical Gastroscopy - 胃底倒镜 (Square)", widthDp = 390, heightDp = 435, showBackground = true, backgroundColor = 0xFF0B0D10)
+@Preview(name = "Clinical Gastroscopy - 胃底穹顶 (Square)", widthDp = 390, heightDp = 435, showBackground = true, backgroundColor = 0xFF0B0D10)
 @Composable
 private fun PreviewLivingStomachFundus() {
     DissolveTheme(oledPureBlack = false) {

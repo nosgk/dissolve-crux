@@ -169,8 +169,14 @@ class GastricRenderState {
     @Volatile var stationPos: Float = 2.0f       // 0=Cardia, 1=Fundus, 2=Body, 3=Angle, 4=Antrum, 5=Pylorus, 6=Duodenum
     @Volatile var bodyZone: Float = 0.50f        // 0=Upper, 0.5=Mid, 1=Lower Gastric Body
     @Volatile var duodenumPreset: Int = 1        // 0=D1 Bulb/Fornix, 1=D2 Papilla/Kerckring, 2=D3 Horizontal
-    @Volatile var lookYaw: Float = 0.0f          // Additive touch-drag yaw offset (radians)
-    @Volatile var lookPitch: Float = 0.0f        // Additive touch-drag pitch offset (radians)
+    @Volatile var lookYaw: Float = 0.0f          // Additive touch-drag / D-pad yaw offset (radians)
+    @Volatile var lookPitch: Float = 0.0f        // Additive touch-drag / D-pad pitch offset (radians)
+    @Volatile var freeCamForwardM: Float = 0.0f  // Additive free-camera forward/backward offset (SI meters)
+    @Volatile var smoothDuodenumPreset: Float = 1.0f // Continuous 0..2 spline glide across D1 -> D2 -> D3
+    @Volatile var bodyWallTransitionT: Float = 1.0f  // Smooth transition progress between Body wall presets
+    @Volatile var prevBodyWallPreset: Int = 0
+    @Volatile var transitionVignetteBoost: Float = 0.0f
+    @Volatile var transitionFovBoostDeg: Float = 0.0f
     @Volatile var camShakeX: Float = 0.0f
     @Volatile var camShakeY: Float = 0.0f
     @Volatile var camRollRad: Float = 0.0f
@@ -178,8 +184,10 @@ class GastricRenderState {
     @Volatile var bubbleActivity: Float = 0.25f
     @Volatile var reducedMotion: Boolean = false
 
-    // Audio-reactive dynamics & 4-wall preset parameters
+    // Audio-reactive dynamics & user-adjustable motion intensity (Fullscreen slider 0.0..2.0)
     @Volatile var audioEnvelope: Float = 0.18f
+    @Volatile var motionIntensity: Float = 1.0f
+    @Volatile var hrPulseWave: Float = 0.0f
     @Volatile var rugaeAmplitude: Float = 0.22f
     @Volatile var peristalsisPhase: Float = 0.0f
     @Volatile var pylorusAperture: Float = 0.65f
@@ -218,19 +226,41 @@ class GastricRenderState {
         }
     }
 
+    // Reusable zero-alloc scratch frame for 90 Hz render thread (eliminates per-frame GC stalls!)
+    private val scratchShapeKeyWeights = FloatArray(GastricAnatomyContract.SHAPE_KEY_COUNT)
+    private val scratchBodyGc = FloatArray(3)
+    private val scratchAntrumGc = FloatArray(3)
+    private val scratchAntrumLc = FloatArray(3)
+    private val scratchDuodScales = FloatArray(7) { 1f }
+    private val scratchTimeAudio = FloatArray(4)
+    private val scratchPeristalsisParams = FloatArray(4)
+    private val scratchSphincterParams = FloatArray(4)
+    private val scratchFluidChem = FloatArray(4)
+    private val scratchFluidDynamics = FloatArray(4)
+    private val scratchScopeLight0 = FloatArray(4)
+    private val scratchAnatGates = FloatArray(4)
+    private val scratchUniforms = GastricShaderUniformPacks(
+        timeAudio = scratchTimeAudio,
+        peristalsisParams = scratchPeristalsisParams,
+        sphincterParams = scratchSphincterParams,
+        fluidChem = scratchFluidChem,
+        fluidDynamics = scratchFluidDynamics,
+        scopeLight0 = scratchScopeLight0,
+        anatGates = scratchAnatGates,
+    )
+
     /**
-     * Synthesizes a pure-JVM [GastricDeformationFrame] snapshot aligned with `00_master_blueprint.md`
-     * §4.3–4.4 & §5.2. Strictly enforces:
-     * 1. Fundus zero-peristalsis invariant (`DEF_Fundus_*` and `SK_Fundus_ReceptiveRelax` receive 0 wave drive).
-     * 2. Active Shape Key cap (`<= 6` non-zero weights per frame).
-     * 3. Slosh tilt cap (`±2.5°` / `±0.002 m`) and J-turn shaft visibility rule (`|stationPos - 1.0| < 0.55`).
+     * Synthesizes a pure-JVM [GastricDeformationFrame] snapshot.
+     * Pass `reuseBuffers = true` on the 90 Hz render thread to avoid per-frame FloatArray allocations.
      */
     fun buildDeformationFrame(
         contract: GastricAnatomyContract = GastricAnatomyContract.DEFAULT,
+        reuseBuffers: Boolean = false,
     ): GastricDeformationFrame {
         val t = timeSec
         val isV2 = contract.isV2
-        val motionScale = if (reducedMotion) 0.35f else 1.0f
+        val intensity = motionIntensity.coerceIn(0f, 2.0f)
+        val motionScale = (if (reducedMotion) 0.35f else 1.0f) * intensity.coerceAtMost(1.8f)
         val distension = cavityDistension.coerceIn(0f, 0.28f)
         val distensionNorm = (distension / 0.28f).coerceIn(0f, 1f)
         val pylOpen = pylorusAperture.coerceIn(0f, 1f)
@@ -239,43 +269,34 @@ class GastricRenderState {
         val waveMinS = contract.effectivePeristalsisStartS + if (isV2) 0.022f else 0.030f
         val waveMaxS = contract.effectivePylorusEntryS
         val waveS = peristalsisWaveS.coerceIn(waveMinS, waveMaxS)
-        val waveStrength = peristalsisWaveStrength.coerceIn(0f, 1f) * motionScale
-        val rugaePinchDrive = (rugaeContraction.coerceIn(0f, 1f) * 0.65f +
+        val waveStrength = (peristalsisWaveStrength.coerceIn(0f, 1f) * motionScale).coerceIn(0f, 1.35f)
+        val rugaePinchDrive = ((rugaeContraction.coerceIn(0f, 1f) * 0.65f +
             audioBeatPulse.coerceIn(0f, 1f) * 0.25f +
-            clench.coerceIn(0f, 1f) * 0.15f) * motionScale
+            clench.coerceIn(0f, 1f) * 0.15f) * motionScale).coerceIn(0f, 1.2f)
         val emptyingFlow = fluidEmptyingFlow.coerceIn(0f, 1f)
-        // Independent 11.5 cpm duodenal segmentation phase (1.204277 rad/s), decoupled from gastric 3.0 cpm wave
         val duodPhase = if (duodenalSegmentationPhase != 0f) duodenalSegmentationPhase else (t * 1.204277f)
 
-        // J-turn retroflexed shaft visibility strictly inside |stationPos - 1.0| < 0.55
-        val distFromFundus = abs(stationPos.coerceIn(0f, 6f) - 1.0f)
-        val jTurnVis = if (distFromFundus < GastricAnatomyContract.JTURN_VISIBILITY_RADIUS) {
-            val u = (1f - distFromFundus / GastricAnatomyContract.JTURN_VISIBILITY_RADIUS).coerceIn(0f, 1f)
-            u * u * (3f - 2f * u)
-        } else {
-            0f
-        }
+        // Black J-turn endoscope shaft permanently disabled in Fundus (pure unobstructed dome view!)
+        val jTurnVis = 0f
 
-        // Exact SI-meter horizontal gravity-locked fluid surface Y
+        // Exact SI-meter horizontal gravity-locked fluid surface Y (expanded range for deepened Fundus lake!)
         val rawFluidY = fluidLevelY
-        val fluidYM = if (rawFluidY.isFinite() && rawFluidY in -0.090f..0.010f) {
+        val fluidYM = if (rawFluidY.isFinite() && rawFluidY in -0.115f..0.010f) {
             rawFluidY.coerceIn(contract.landmarks.fundusFloorY, -0.0110f)
         } else {
             contract.fluidYForVolumeMl(fluidVolumeMl)
         }
 
         // Slosh tilt strictly capped at ±2.5° (±0.043633 rad) and ±0.002 m vertical perturbation
-        val cappedSloshRad = sloshTilt.coerceIn(
+        val cappedSloshRad = (sloshTilt * motionScale.coerceIn(0.25f, 1.35f)).coerceIn(
             -GastricAnatomyContract.MAX_SLOSH_TILT_RAD,
             GastricAnatomyContract.MAX_SLOSH_TILT_RAD,
-        ) * motionScale
+        )
         val sloshVertM = (sin(cappedSloshRad) * 0.045f).coerceIn(
             -GastricAnatomyContract.MAX_SLOSH_VERTICAL_M,
             GastricAnatomyContract.MAX_SLOSH_VERTICAL_M,
         )
 
-        // Traveling gastric 3.0 cpm bells strictly gated by gastricPeristalsisMobilityForS
-        // (strictly 0.0 in Fundus AND strictly 0.0 at/past Pyloric quiescent barrier!)
         fun peristalticBell(centerS: Float, sigma: Float): Float {
             val mobility = contract.gastricPeristalsisMobilityForS(centerS)
             if (mobility <= 0f) return 0f
@@ -283,12 +304,9 @@ class GastricRenderState {
             return (waveStrength * mobility * exp(-d * d)).coerceIn(0f, 1f)
         }
 
-        val rawWeights = FloatArray(GastricAnatomyContract.SHAPE_KEY_COUNT)
-        // [0] SK_Fundus_ReceptiveRelax: ONLY vagovagal receptive relaxation (ZERO wave drive!)
+        val rawWeights = if (reuseBuffers) scratchShapeKeyWeights else FloatArray(GastricAnatomyContract.SHAPE_KEY_COUNT)
         rawWeights[0] = distensionNorm
-        // [1] SK_Cardia_BolusExpand: LES dilation during swallow
         rawWeights[1] = (((cardiaOpen - 0.18f) / 0.82f).coerceIn(0f, 1f) * 0.85f + esoStrength * 0.15f).coerceIn(0f, 1f)
-        // [2..5] 4 quadrature traveling gastric 3.0 cpm peristalsis phases
         if (isV2) {
             rawWeights[2] = peristalticBell(0.200f, 0.048f)
             rawWeights[3] = peristalticBell(0.305f, 0.052f)
@@ -300,31 +318,29 @@ class GastricRenderState {
             rawWeights[4] = peristalticBell(0.72f, 0.075f)
             rawWeights[5] = peristalticBell(0.81f, 0.055f)
         }
-        // [6] SK_Rugae_Compress_Pinch & [7] SK_Rugae_Dilate_Stretch
         rawWeights[6] = (rugaePinchDrive * (1f - distensionNorm * 0.55f)).coerceIn(0f, 1f)
         rawWeights[7] = (distensionNorm * (1f - rugaePinchDrive * 0.35f)).coerceIn(0f, 1f)
-        // [8..9] Autonomous quadrature micro-stagger living fold ripple
-        val microDrive = (0.12f + rugaeAmplitude.coerceIn(0f, 1f) * 0.38f) * motionScale
-        rawWeights[8] = (0.5f * (1f + sin(t * 1.15f)) * microDrive).coerceIn(0f, 0.65f)
-        rawWeights[9] = (0.5f * (1f + cos(t * 1.15f)) * microDrive).coerceIn(0f, 0.65f)
-        // [10] SK_Pylorus_Closed_Stellate: smooth open oval -> tight 9-pleat stellate rosette
-        rawWeights[10] = (1f - pylOpen).coerceIn(0f, 1f)
-        // [11] SK_Duodenum_Segmentation: independent 11.5 cpm intestinal segmentation (strictly decoupled from stomach!)
+        val microDrive = (0.14f + rugaeAmplitude.coerceIn(0f, 1f) * 0.42f) * motionScale.coerceIn(0f, 1.5f)
+        rawWeights[8] = (0.5f * (1f + sin(t * 1.15f)) * microDrive).coerceIn(0f, 0.72f)
+        rawWeights[9] = (0.5f * (1f + cos(t * 1.15f)) * microDrive).coerceIn(0f, 0.72f)
+        // [10] SK_Pylorus_Closed_Stellate: single clean organic cushion closure (NO double bone collapse!)
+        // Tension-flattening nonlinear curve: folds flatten swiftly when opening, plump softly when closing
+        val pylClosure = (1f - pylOpen).coerceIn(0f, 1f)
+        rawWeights[10] = (pylClosure * pylClosure * (1.35f - 0.35f * pylClosure)).coerceIn(0f, 1f)
+        // [11] SK_Duodenum_Segmentation: independent 11.5 cpm intestinal segmentation
         val duodSegWave = 0.5f + 0.5f * sin(duodPhase)
-        rawWeights[11] = (duodSegWave * (0.28f + emptyingFlow * 0.52f) * motionScale).coerceIn(0f, 0.90f)
-        // [12] SK_Esophagus_Hiatus_Swallow: primary esophageal stripping wave & hiatus squeeze during bolus ingress
-        val hiatusSwallow = (esoStrength * 0.85f + ((cardiaOpen - 0.35f) / 0.65f).coerceIn(0f, 1f) * 0.20f) * motionScale
+        rawWeights[11] = (duodSegWave * (0.28f + emptyingFlow * 0.52f) * motionScale.coerceIn(0.2f, 1.3f)).coerceIn(0f, 0.90f)
+        // [12] SK_Esophagus_Hiatus_Swallow
+        val hiatusSwallow = (esoStrength * 0.85f + ((cardiaOpen - 0.35f) / 0.65f).coerceIn(0f, 1f) * 0.20f) * motionScale.coerceIn(0.3f, 1.3f)
         rawWeights[12] = hiatusSwallow.coerceIn(0f, 1f)
 
-        // Enforce <= 6 simultaneous active morphs per frame
         val activeMorphCount = enforceActiveMorphBudget(rawWeights, GastricDeformationFrame.MAX_ACTIVE_MORPHS)
 
-        // Compute 36-bone drive signals (Fundus & Pyloric quiescent barrier strictly decoupled!)
-        val restCardiaScale = 0.65f + jTurnVis * (0.94f - 0.65f)
-        val swallowCardiaScale = 0.65f + ((cardiaOpen - 0.16f) / 0.84f).coerceIn(0f, 1f) * 0.80f
-        val cardiaCollarScale = maxOf(restCardiaScale, swallowCardiaScale).coerceIn(0.65f, 1.45f)
+        // Cardia collar stays gently cushioned (0.82 rest instead of tight 0.65 -> eliminates center black pinch ring!)
+        val swallowCardiaScale = 0.82f + ((cardiaOpen - 0.16f) / 0.84f).coerceIn(0f, 1f) * 0.58f
+        val cardiaCollarScale = swallowCardiaScale.coerceIn(0.80f, 1.42f)
 
-        val breathCycle = sin(t * (2.0 * PI / 4.2).toFloat()) * motionScale
+        val breathCycle = sin(t * (2.0 * PI / 4.2).toFloat()) * motionScale.coerceIn(0.2f, 1.4f)
         val fundusRelaxScale = (1.0f + distensionNorm * 0.24f).coerceIn(1.0f, 1.25f)
         val fundusBreathPitchRad = breathCycle * 0.022f
 
@@ -334,48 +350,44 @@ class GastricRenderState {
         val esophHiatusPinch = (esoStrength * hiatusSwallowBell * 0.70f + (0.5f + 0.5f * breathCycle) * 0.12f).coerceIn(0f, 1f)
         val esophThoracicPinch = (esoStrength * thoracicSwallowBell * 0.80f).coerceIn(0f, 1f)
 
-        val bodyGc = if (isV2) {
-            floatArrayOf(
-                peristalticBell(0.180f, 0.048f),
-                peristalticBell(0.245f, 0.050f),
-                peristalticBell(0.315f, 0.050f),
-            )
+        val bodyGc = if (reuseBuffers) scratchBodyGc else FloatArray(3)
+        if (isV2) {
+            bodyGc[0] = peristalticBell(0.180f, 0.048f)
+            bodyGc[1] = peristalticBell(0.245f, 0.050f)
+            bodyGc[2] = peristalticBell(0.315f, 0.050f)
         } else {
-            floatArrayOf(
-                peristalticBell(0.30f, 0.08f),
-                peristalticBell(0.42f, 0.085f),
-                peristalticBell(0.54f, 0.085f),
-            )
+            bodyGc[0] = peristalticBell(0.30f, 0.08f)
+            bodyGc[1] = peristalticBell(0.42f, 0.085f)
+            bodyGc[2] = peristalticBell(0.54f, 0.085f)
         }
-        val antrumGc = if (isV2) {
-            floatArrayOf(
-                peristalticBell(0.415f, 0.036f),
-                peristalticBell(0.455f, 0.034f),
-                peristalticBell(0.490f, 0.028f),
-            )
+        val antrumGc = if (reuseBuffers) scratchAntrumGc else FloatArray(3)
+        if (isV2) {
+            antrumGc[0] = peristalticBell(0.415f, 0.036f)
+            antrumGc[1] = peristalticBell(0.455f, 0.034f)
+            antrumGc[2] = peristalticBell(0.490f, 0.028f)
         } else {
-            floatArrayOf(
-                peristalticBell(0.68f, 0.065f),
-                peristalticBell(0.74f, 0.065f),
-                peristalticBell(0.80f, 0.055f),
-            )
+            antrumGc[0] = peristalticBell(0.68f, 0.065f)
+            antrumGc[1] = peristalticBell(0.74f, 0.065f)
+            antrumGc[2] = peristalticBell(0.80f, 0.055f)
         }
-        val antrumLc = floatArrayOf(
-            antrumGc[0] * 0.55f,
-            antrumGc[1] * 0.55f,
-            antrumGc[2] * 0.60f,
-        )
-        val pylRingScale = (0.22f + pylOpen * 0.98f).coerceIn(0.22f, 1.22f)
-        val pyloricCanalScale = (0.58f + pylOpen * 0.46f).coerceIn(0.58f, 1.04f)
+        val antrumLc = if (reuseBuffers) scratchAntrumLc else FloatArray(3)
+        antrumLc[0] = antrumGc[0] * 0.55f
+        antrumLc[1] = antrumGc[1] * 0.55f
+        antrumLc[2] = antrumGc[2] * 0.60f
+
+        // FIX Pylorus double-collapse: SK_Pylorus_Closed_Stellate handles full smooth 6-cushion closure;
+        // DEF_Pylorus_Ring adds ONLY subtle muscular torus thickening when antral wave arrives (0.86..1.10, NEVER 0.22!)
+        val antralPush = antrumGc[2]
+        val pylRingScale = (0.90f + pylOpen * 0.16f - antralPush * 0.08f).coerceIn(0.84f, 1.12f)
+        val pyloricCanalScale = (0.94f + pylOpen * 0.08f).coerceIn(0.92f, 1.04f)
         val duodTone = (0.25f + emptyingFlow * 0.45f)
 
-        // Independent 11.5 cpm alternating intestinal segmentation scales for DEF_Duod_Bulb..DEF_Duod_D4
-        // Strictly bounded in [0.91, 1.07] so narrow 22-26 mm D2-D4 camera clearance stays >= 8 mm!
-        val segAmp = (0.040f + emptyingFlow * 0.035f) * motionScale
-        val duodenumSegmentScales = FloatArray(7) { idx ->
+        val segAmp = (0.040f + emptyingFlow * 0.035f) * motionScale.coerceIn(0.2f, 1.3f)
+        val duodenumSegmentScales = if (reuseBuffers) scratchDuodScales else FloatArray(7)
+        for (idx in 0 until 7) {
             val spatialPhase = idx * 1.65f
-            val bulbDamp = if (idx == 0) 0.45f else 1.0f // D1 smooth bulb has gentler tone than D2-D4
-            (1.0f - sin(duodPhase - spatialPhase) * segAmp * bulbDamp).coerceIn(0.91f, 1.07f)
+            val bulbDamp = if (idx == 0) 0.45f else 1.0f
+            duodenumSegmentScales[idx] = (1.0f - sin(duodPhase - spatialPhase) * segAmp * bulbDamp).coerceIn(0.91f, 1.07f)
         }
 
         val boneDrives = GastricBoneDriveSignals(
@@ -399,25 +411,43 @@ class GastricRenderState {
 
         val led = contract.optics.ledOffsetVec
         val duodGateStart = if (isV2) 0.5400f else (contract.landmarks.pylorusS + 0.020f)
-        val uniforms = GastricShaderUniformPacks(
-            timeAudio = floatArrayOf(t, audioEnvelope.coerceIn(0f, 1f), rugaeAmplitude.coerceIn(0f, 1f), audioBeatPulse.coerceIn(0f, 1f)),
-            peristalsisParams = floatArrayOf(waveS, waveStrength, peristalsisPhase, rugaeContraction.coerceIn(0f, 1f)),
-            sphincterParams = floatArrayOf(pylOpen, cardiaOpen, esoU, esoStrength),
-            fluidChem = floatArrayOf(
-                fluidColorTintR.coerceIn(0f, 1f),
-                fluidColorTintG.coerceIn(0f, 1f),
-                fluidColorTintB.coerceIn(0f, 1f),
-                fluidTurbidity.coerceIn(0f, 1f),
-            ),
-            fluidDynamics = floatArrayOf(fluidYM, cappedSloshRad, fluidCarbonation.coerceIn(0f, 1f), emptyingFlow),
-            scopeLight0 = floatArrayOf(led.x, led.y, led.z, distension),
-            anatGates = floatArrayOf(
-                contract.effectivePeristalsisStartS,
-                contract.effectivePylorusQuiescentStartS,
-                duodGateStart,
-                duodPhase,
-            ),
-        )
+        val uniforms = if (reuseBuffers) {
+            scratchTimeAudio[0] = t; scratchTimeAudio[1] = audioEnvelope.coerceIn(0f, 1.4f)
+            scratchTimeAudio[2] = rugaeAmplitude.coerceIn(0f, 1.4f); scratchTimeAudio[3] = hrPulseWave.coerceIn(-1f, 1f)
+            scratchPeristalsisParams[0] = waveS; scratchPeristalsisParams[1] = waveStrength
+            scratchPeristalsisParams[2] = peristalsisPhase; scratchPeristalsisParams[3] = intensity
+            scratchSphincterParams[0] = pylOpen; scratchSphincterParams[1] = cardiaOpen
+            scratchSphincterParams[2] = esoU; scratchSphincterParams[3] = esoStrength
+            scratchFluidChem[0] = fluidColorTintR.coerceIn(0f, 1f); scratchFluidChem[1] = fluidColorTintG.coerceIn(0f, 1f)
+            scratchFluidChem[2] = fluidColorTintB.coerceIn(0f, 1f); scratchFluidChem[3] = fluidTurbidity.coerceIn(0f, 1f)
+            scratchFluidDynamics[0] = fluidYM; scratchFluidDynamics[1] = cappedSloshRad
+            scratchFluidDynamics[2] = fluidCarbonation.coerceIn(0f, 1f); scratchFluidDynamics[3] = emptyingFlow
+            scratchScopeLight0[0] = led.x; scratchScopeLight0[1] = led.y
+            scratchScopeLight0[2] = led.z; scratchScopeLight0[3] = distension
+            scratchAnatGates[0] = contract.effectivePeristalsisStartS; scratchAnatGates[1] = contract.effectivePylorusQuiescentStartS
+            scratchAnatGates[2] = duodGateStart; scratchAnatGates[3] = duodPhase
+            scratchUniforms
+        } else {
+            GastricShaderUniformPacks(
+                timeAudio = floatArrayOf(t, audioEnvelope.coerceIn(0f, 1.4f), rugaeAmplitude.coerceIn(0f, 1.4f), hrPulseWave.coerceIn(-1f, 1f)),
+                peristalsisParams = floatArrayOf(waveS, waveStrength, peristalsisPhase, intensity),
+                sphincterParams = floatArrayOf(pylOpen, cardiaOpen, esoU, esoStrength),
+                fluidChem = floatArrayOf(
+                    fluidColorTintR.coerceIn(0f, 1f),
+                    fluidColorTintG.coerceIn(0f, 1f),
+                    fluidColorTintB.coerceIn(0f, 1f),
+                    fluidTurbidity.coerceIn(0f, 1f),
+                ),
+                fluidDynamics = floatArrayOf(fluidYM, cappedSloshRad, fluidCarbonation.coerceIn(0f, 1f), emptyingFlow),
+                scopeLight0 = floatArrayOf(led.x, led.y, led.z, distension),
+                anatGates = floatArrayOf(
+                    contract.effectivePeristalsisStartS,
+                    contract.effectivePylorusQuiescentStartS,
+                    duodGateStart,
+                    duodPhase,
+                ),
+            )
+        }
 
         return GastricDeformationFrame(
             shapeKeyWeights = rawWeights,
