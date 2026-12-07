@@ -106,17 +106,9 @@ class GastricFilamentSession private constructor(
     private val lensEntity: Int
     private val lensMatInst: MaterialInstance
 
-    // Samplers for offscreen pass bindings
-    private val linearClampSampler = TextureSampler(
-        TextureSampler.MinFilter.LINEAR,
-        TextureSampler.MagFilter.LINEAR,
-        TextureSampler.WrapMode.CLAMP_TO_EDGE,
-    )
-    private val nearestClampSampler = TextureSampler(
-        TextureSampler.MinFilter.NEAREST,
-        TextureSampler.MagFilter.NEAREST,
-        TextureSampler.WrapMode.CLAMP_TO_EDGE,
-    )
+    // Samplers for offscreen pass bindings (initialized after Filament.init() in init block)
+    private val linearClampSampler: TextureSampler
+    private val nearestClampSampler: TextureSampler
 
     private var refCount: Int = 1
     @Volatile var isDestroyed: Boolean = false
@@ -126,7 +118,17 @@ class GastricFilamentSession private constructor(
 
     init {
         ensureLibrariesInitialized()
-        engine = createBestEngine()
+        linearClampSampler = TextureSampler(
+            TextureSampler.MinFilter.LINEAR,
+            TextureSampler.MagFilter.LINEAR,
+            TextureSampler.WrapMode.CLAMP_TO_EDGE,
+        )
+        nearestClampSampler = TextureSampler(
+            TextureSampler.MinFilter.NEAREST,
+            TextureSampler.MagFilter.NEAREST,
+            TextureSampler.WrapMode.CLAMP_TO_EDGE,
+        )
+        engine = createBestEngine(appContext)
         renderer = engine.createRenderer()
         entityManager = EntityManager.get()
         ubershaderProvider = UbershaderProvider(engine)
@@ -200,8 +202,9 @@ class GastricFilamentSession private constructor(
                 intensity = 1.15f
             }
             dynamicResolutionOptions = View.DynamicResolutionOptions().apply {
-                enabled = true
-                minScale = 0.75f
+                // Keep offscreen RT_Scene 1:1 with viewport so scene_backdrop & gastric_fluid UVs stay aligned
+                enabled = false
+                minScale = 1.0f
                 maxScale = 1.0f
             }
         }
@@ -269,6 +272,7 @@ class GastricFilamentSession private constructor(
                     if (isDestroyed) return
                     swapChain?.let { engine.destroySwapChain(it) }
                     swapChain = engine.createSwapChain(surface, getSwapChainFlags())
+                    Log.i(TAG, "SwapChain created on native window (flags=${getSwapChainFlags()})")
                 }
 
                 override fun onDetachedFromSurface() {
@@ -278,6 +282,7 @@ class GastricFilamentSession private constructor(
                         engine.flushAndWait()
                     }
                     swapChain = null
+                    Log.i(TAG, "SwapChain detached from surface")
                 }
 
                 override fun onResized(width: Int, height: Int) {
@@ -285,6 +290,7 @@ class GastricFilamentSession private constructor(
                     surfaceWidth = width.coerceAtLeast(1)
                     surfaceHeight = height.coerceAtLeast(1)
                     lensView.viewport = Viewport(0, 0, surfaceWidth, surfaceHeight)
+                    Log.i(TAG, "Surface resized to ${surfaceWidth}x${surfaceHeight}")
                 }
             }
         }
@@ -438,9 +444,13 @@ class GastricFilamentSession private constructor(
     }
 
     private fun destroyRenderTargets() {
+        val hadTargets = rtScene != null || rtLinearDepth != null || rtComposite != null
         opaqueView.renderTarget = null
         depthFallbackView.renderTarget = null
         fluidBloomView.renderTarget = null
+        if (hadTargets) {
+            engine.flushAndWait()
+        }
         rtScene?.let { engine.destroyRenderTarget(it) }; rtScene = null
         rtLinearDepth?.let { engine.destroyRenderTarget(it) }; rtLinearDepth = null
         rtComposite?.let { engine.destroyRenderTarget(it) }; rtComposite = null
@@ -524,6 +534,7 @@ class GastricFilamentSession private constructor(
 
         /** Acquires or retains the single persistent [GastricFilamentSession] for Inline <-> Fullscreen sharing. */
         fun acquire(context: Context): GastricFilamentSession = synchronized(SESSION_LOCK) {
+            ensureLibrariesInitialized()
             val existing = activeSession
             if (existing != null && !existing.isDestroyed) {
                 existing.retain()
@@ -551,7 +562,23 @@ class GastricFilamentSession private constructor(
                 prod.contains("sdk") || prod.contains("emulator")
         }
 
-        private fun createBestEngine(): Engine {
+        private fun createBestEngine(context: Context): Engine {
+            if (com.dissolvecrux.app.BuildConfig.DEBUG) {
+                val override = runCatching {
+                    java.io.File(context.cacheDir, "force_backend.txt")
+                        .takeIf { it.isFile }
+                        ?.readText()
+                        ?.trim()
+                        ?.lowercase()
+                }.getOrNull()
+                if (override == "vulkan") {
+                    Log.i(TAG, "Debug backend override -> VULKAN")
+                    return Engine.Builder().backend(Engine.Backend.VULKAN).build()
+                } else if (override == "opengl") {
+                    Log.i(TAG, "Debug backend override -> OPENGL")
+                    return Engine.Builder().backend(Engine.Backend.OPENGL).build()
+                }
+            }
             val tryVulkan = !isLikelyEmulator() && Build.SUPPORTED_64_BIT_ABIS.any { it.contains("arm64") }
             if (tryVulkan) {
                 runCatching {

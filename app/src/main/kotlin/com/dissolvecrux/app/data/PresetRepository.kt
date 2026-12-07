@@ -45,8 +45,8 @@ enum class StudioOrientationMode(val code: String) {
 }
 
 /**
- * Real gastroscopy anatomical inspection stations along the living gastric cavity:
- * 贲门 (Cardia) → 胃底 (Fundus) → 胃体 (Body) → 胃角 (Angle) → 胃窦 (Antrum) → 幽门 (Pylorus).
+ * Real gastroscopy anatomical inspection stations along the complete Upper GI tract:
+ * 贲门 (Cardia) → 胃底 (Fundus) → 胃体 (Body) → 胃角 (Angle) → 胃窦 (Antrum) → 幽门 (Pylorus) → 十二指肠 (Duodenum).
  */
 enum class EndoscopyVisualizerMode(
     val code: String,
@@ -57,7 +57,8 @@ enum class EndoscopyVisualizerMode(
     BODY("body", 2),
     ANGLE("angle", 3),
     ANTRUM("antrum", 4),
-    PYLORUS("pylorus", 5);
+    PYLORUS("pylorus", 5),
+    DUODENUM("duodenum", 6);
 
     fun nextStation(): EndoscopyVisualizerMode = entries[(ordinal + 1) % entries.size]
 
@@ -69,6 +70,7 @@ enum class EndoscopyVisualizerMode(
             "angle" -> ANGLE
             "antrum" -> ANTRUM
             "pylorus" -> PYLORUS
+            "duodenum" -> DUODENUM
             else -> BODY
         }
     }

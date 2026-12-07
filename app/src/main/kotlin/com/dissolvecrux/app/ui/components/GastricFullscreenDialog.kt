@@ -90,18 +90,21 @@ internal fun GastricFullscreenDialog(
     activeStationIdx: Int,
     bodyZone: GastricBodyZone,
     bodyWall: GastricBodyWall,
+    duodenumView: GastricDuodenumView,
     autoTour: Boolean,
     dragYawOffset: Float,
     dragPitchOffset: Float,
     stationNames: List<String>,
     zoneLabels: List<String>,
     wallLabels: List<String>,
+    duodenumLabels: List<String>,
     stationSubLabels: List<String>,
     activeBarrierCue: String,
     onSelectStation: (EndoscopyVisualizerMode) -> Unit,
     onToggleAutoTour: () -> Unit,
     onSelectBodyZone: (GastricBodyZone) -> Unit,
     onSelectBodyWall: (GastricBodyWall) -> Unit,
+    onSelectDuodenumView: (GastricDuodenumView) -> Unit,
     onUpdateDragOffset: (Float, Float) -> Unit,
     onResetDragOffset: () -> Unit,
     onTriggerDigestionAction: (GastricIngestAction) -> Unit,
@@ -166,14 +169,17 @@ internal fun GastricFullscreenDialog(
                             activeStationIdx = activeStationIdx,
                             bodyZone = bodyZone,
                             bodyWall = bodyWall,
+                            duodenumView = duodenumView,
                             autoTour = autoTour,
                             stationNames = stationNames,
                             zoneLabels = zoneLabels,
                             wallLabels = wallLabels,
+                            duodenumLabels = duodenumLabels,
                             onSelectStation = onSelectStation,
                             onToggleAutoTour = onToggleAutoTour,
                             onSelectBodyZone = onSelectBodyZone,
                             onSelectBodyWall = onSelectBodyWall,
+                            onSelectDuodenumView = onSelectDuodenumView,
                         )
 
                         Box(
@@ -257,14 +263,17 @@ internal fun GastricFullscreenDialog(
                         activeStationIdx = activeStationIdx,
                         bodyZone = bodyZone,
                         bodyWall = bodyWall,
+                        duodenumView = duodenumView,
                         autoTour = autoTour,
                         stationNames = stationNames,
                         zoneLabels = zoneLabels,
                         wallLabels = wallLabels,
+                        duodenumLabels = duodenumLabels,
                         onSelectStation = onSelectStation,
                         onToggleAutoTour = onToggleAutoTour,
                         onSelectBodyZone = onSelectBodyZone,
                         onSelectBodyWall = onSelectBodyWall,
+                        onSelectDuodenumView = onSelectDuodenumView,
                     )
 
                     Box(
@@ -443,14 +452,17 @@ private fun FullscreenStationControlBars(
     activeStationIdx: Int,
     bodyZone: GastricBodyZone,
     bodyWall: GastricBodyWall,
+    duodenumView: GastricDuodenumView,
     autoTour: Boolean,
     stationNames: List<String>,
     zoneLabels: List<String>,
     wallLabels: List<String>,
+    duodenumLabels: List<String>,
     onSelectStation: (EndoscopyVisualizerMode) -> Unit,
     onToggleAutoTour: () -> Unit,
     onSelectBodyZone: (GastricBodyZone) -> Unit,
     onSelectBodyWall: (GastricBodyWall) -> Unit,
+    onSelectDuodenumView: (GastricDuodenumView) -> Unit,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -529,6 +541,26 @@ private fun FullscreenStationControlBars(
                         accent = MucusClearCyan,
                         largeTouchTarget = true,
                         onClick = { onSelectBodyWall(wall) },
+                    )
+                }
+            }
+        }
+
+        if (selectedViewMode == EndoscopyVisualizerMode.DUODENUM && !autoTour) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GastricDuodenumView.entries.forEachIndexed { idx, preset ->
+                    SubPerspectiveChip(
+                        label = duodenumLabels[idx],
+                        selected = duodenumView == preset,
+                        accent = ColaAmberAccent,
+                        largeTouchTarget = true,
+                        onClick = { onSelectDuodenumView(preset) },
                     )
                 }
             }

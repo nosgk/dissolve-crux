@@ -139,7 +139,8 @@ internal enum class GastricMotilityState(val index: Int) {
     ANTRAL_CONTRACTION(3),
     PYLORUS_CLOSED(4),
     PYLORUS_OPEN(5),
-    CARDIA_TONE(6);
+    CARDIA_TONE(6),
+    DUODENAL_SEGMENTATION(7);
 
     companion object {
         fun fromIndex(index: Int): GastricMotilityState =
@@ -166,6 +167,16 @@ internal enum class GastricBodyWall(val presetIndex: Int) {
     LESSER(2),
     ANTERIOR(3),
     POSTERIOR(4),
+}
+
+/**
+ * Three anatomical Duodenum observation presets (D1 球部/穹窿, D2 大乳头/环皱, D3 水平部).
+ * Preset indices map 1:1 to `GastricRenderState.duodenumPreset` (`0..2`).
+ */
+internal enum class GastricDuodenumView(val presetIndex: Int) {
+    D1_BULB(0),
+    D2_PAPILLA(1),
+    D3_HORIZ(2),
 }
 
 /**
@@ -279,7 +290,7 @@ internal object GastricClinicalPhysiology {
             basalPressureMmHg = 7f,
             peakPressureMmHg = 48f,
         ),
-        // 5: PYLORUS (Forward) — Pyloric Ring / Duodenal bulb neutralization (~4.2), closure peak 120..180 mmHg
+        // 5: PYLORUS (Forward) — Pyloric Canal & Sphincter Torus (~4.2), closure peak 120..180 mmHg
         GastricStationClinicalProfile(
             stationIndex = 5,
             scopeMode = EndoscopyScopeMode.FORWARD,
@@ -290,6 +301,18 @@ internal object GastricClinicalPhysiology {
             hasDependentMucusPool = false,
             basalPressureMmHg = 8f,
             peakPressureMmHg = PYLORUS_CLOSURE_PEAK_MMHG,
+        ),
+        // 6: DUODENUM (Forward) — Alkaline D1 Bulb / D2 Major Papilla & Kerckring / D3 Horizontal (11.5 cpm)
+        GastricStationClinicalProfile(
+            stationIndex = 6,
+            scopeMode = EndoscopyScopeMode.FORWARD,
+            baselineLuminalPh = 6.45f,
+            isPhTransitionZone = false,
+            proximalTransitionPh = 6.45f,
+            distalTransitionPh = 6.45f,
+            hasDependentMucusPool = false,
+            basalPressureMmHg = 8f,
+            peakPressureMmHg = 28f,
         ),
     )
 
@@ -324,6 +347,7 @@ internal object GastricClinicalPhysiology {
                 val openBonus = (pylorusAperture.coerceIn(0f, 1f) - 0.5f) * 0.36f
                 (profile.baselineLuminalPh + openBonus + microDrift).coerceIn(3.9f, 4.5f)
             }
+            6 -> (profile.baselineLuminalPh + microDrift).coerceIn(5.6f, 6.85f)
             else -> (profile.baselineLuminalPh + microDrift).coerceIn(1.5f, 2.7f)
         }
     }
@@ -409,6 +433,7 @@ internal object GastricClinicalPhysiology {
                     else -> GastricMotilityState.ANTRAL_CONTRACTION
                 }
             }
+            6 -> GastricMotilityState.DUODENAL_SEGMENTATION
             else -> GastricMotilityState.BASAL_SLOW_WAVE
         }
     }
@@ -452,10 +477,12 @@ fun GastricEndoscopyVisualizer(
     val haptics = LocalHapticFeedback.current
     val appContext = LocalContext.current
 
-    // Retain single persistent Filament 1.75.1 Engine + loaded assets across Inline <-> Fullscreen toggles
+    // Retain single persistent Filament 1.81.1 Engine + loaded assets across Inline <-> Fullscreen toggles
     DisposableEffect(isPreview) {
         val heldRuntime = if (!isPreview) {
-            runCatching { GastricFilamentRuntime.acquire(appContext) }.getOrNull()
+            runCatching { GastricFilamentRuntime.acquire(appContext) }
+                .onFailure { err -> android.util.Log.e("GastricEndoscopyVis", "Failed to acquire Filament runtime", err) }
+                .getOrNull()
         } else {
             null
         }
@@ -468,6 +495,7 @@ fun GastricEndoscopyVisualizer(
     var localViewMode by remember(viewMode) { mutableStateOf(viewMode) }
     var bodyZone by remember { mutableStateOf(GastricBodyZone.MID) }
     var bodyWall by remember { mutableStateOf(GastricBodyWall.PANORAMIC) }
+    var duodenumView by remember { mutableStateOf(GastricDuodenumView.D2_PAPILLA) }
     var autoTour by remember { mutableStateOf(false) }
     var autoTourStationIdx by remember { mutableIntStateOf(viewMode.stationIndex) }
     var dragYawOffset by remember { mutableFloatStateOf(0f) }
@@ -505,6 +533,7 @@ fun GastricEndoscopyVisualizer(
     physics.targetStationIndex = localViewMode.stationIndex.toFloat()
     physics.targetBodyZone = bodyZone.zoneValue
     physics.targetBodyWallPreset = if (autoTour) GastricBodyWall.PANORAMIC.presetIndex else bodyWall.presetIndex
+    physics.targetDuodenumPreset = if (autoTour) GastricDuodenumView.D2_PAPILLA.presetIndex else duodenumView.presetIndex
     physics.targetLookYaw = dragYawOffset.coerceIn(-0.55f, 0.55f)
     physics.targetLookPitch = dragPitchOffset.coerceIn(-0.40f, 0.40f)
     physics.publishTo(renderState)
@@ -527,7 +556,7 @@ fun GastricEndoscopyVisualizer(
                 delay(120L)
                 physics.step(0.05f)
                 physics.publishTo(renderState)
-                val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 5)
+                val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 6)
                 if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
                     autoTourStationIdx = currentIdx
                 }
@@ -544,7 +573,7 @@ fun GastricEndoscopyVisualizer(
                     val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
                     physics.step(dt)
                     physics.publishTo(renderState)
-                    val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 5)
+                    val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 6)
                     if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
                         autoTourStationIdx = currentIdx
                     }
@@ -603,6 +632,14 @@ fun GastricEndoscopyVisualizer(
         physics.targetBodyWallPreset = wall.presetIndex
         physics.publishTo(renderState)
     }
+    val handleSelectDuodenumView: (GastricDuodenumView) -> Unit = { duod ->
+        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        duodenumView = duod
+        dragYawOffset = 0f
+        dragPitchOffset = 0f
+        physics.targetDuodenumPreset = duod.presetIndex
+        physics.publishTo(renderState)
+    }
     val handleTriggerDigestionAction: (GastricIngestAction) -> Unit = { action ->
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         physics.triggerDigestionAction(action)
@@ -619,6 +656,7 @@ fun GastricEndoscopyVisualizer(
         tr(R.string.endo_station_angle),
         tr(R.string.endo_station_antrum),
         tr(R.string.endo_station_pylorus),
+        tr(R.string.endo_station_duodenum),
     )
     val zoneLabels = listOf(
         tr(R.string.endo_body_zone_upper),
@@ -632,6 +670,16 @@ fun GastricEndoscopyVisualizer(
         tr(R.string.endo_wall_anterior),
         tr(R.string.endo_wall_posterior),
     )
+    val duodenumLabels = listOf(
+        tr(R.string.endo_duod_d1_bulb),
+        tr(R.string.endo_duod_d2_papilla),
+        tr(R.string.endo_duod_d3_horiz),
+    )
+    val duodenumSubLabels = listOf(
+        tr(R.string.endo_sub_duod_d1),
+        tr(R.string.endo_sub_duod_d2),
+        tr(R.string.endo_sub_duod_d3),
+    )
     val stationSubLabels = listOf(
         tr(R.string.endo_sub_cardia),
         tr(R.string.endo_sub_fundus),
@@ -639,6 +687,7 @@ fun GastricEndoscopyVisualizer(
         tr(R.string.endo_sub_angle),
         tr(R.string.endo_sub_antrum),
         tr(R.string.endo_sub_pylorus),
+        duodenumSubLabels[duodenumView.ordinal],
     )
     val patientPositionLabel = tr(R.string.endo_patient_position)
     val scopeForwardLabel = tr(R.string.endo_scope_forward)
@@ -652,6 +701,7 @@ fun GastricEndoscopyVisualizer(
     val barrierMucosalPhLabel = tr(R.string.endo_barrier_mucosal_ph)
     val barrierZLineLabel = tr(R.string.endo_barrier_zline)
     val barrierDuodenalLabel = tr(R.string.endo_barrier_duodenal)
+    val barrierDuodAlkalineLabel = tr(R.string.endo_barrier_duod_alkaline)
     val resetViewHintLabel = tr(R.string.endo_reset_view_hint)
 
     val osdStrings = LivingGastroOsdStrings(
@@ -666,12 +716,14 @@ fun GastricEndoscopyVisualizer(
         stateCardiaTone = tr(R.string.endo_state_cardia_tone),
         statePylorusClosed = tr(R.string.endo_state_pylorus_closed),
         statePylorusOpen = tr(R.string.endo_state_pylorus_open),
+        stateDuodSegmentation = tr(R.string.endo_state_duod_segmentation),
     )
 
     val activeBarrierCue = when (activeStationIdx) {
         0 -> barrierZLineLabel
         1 -> barrierSurfacePhLabel
         5 -> barrierDuodenalLabel
+        6 -> barrierDuodAlkalineLabel
         else -> barrierMucosalPhLabel
     }
 
@@ -784,6 +836,26 @@ fun GastricEndoscopyVisualizer(
             }
         }
 
+        // 2b. Contextual Duodenum Sub-Perspective Strip (十二指肠 D1球部 / D2大乳头环皱 / D3水平部)
+        if (localViewMode == EndoscopyVisualizerMode.DUODENUM && !autoTour) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                GastricDuodenumView.entries.forEachIndexed { idx, preset ->
+                    SubPerspectiveChip(
+                        label = duodenumLabels[idx],
+                        selected = duodenumView == preset,
+                        accent = ColaAmberAccent,
+                        onClick = { handleSelectDuodenumView(preset) },
+                    )
+                }
+            }
+        }
+
         // 3. Flat Non-Button Clinical Inspection Metadata Header (Patient Position, Scope Mode, Core Temp & HR)
         ClinicalMetadataHeaderRow(
             patientPositionLabel = patientPositionLabel,
@@ -866,18 +938,21 @@ fun GastricEndoscopyVisualizer(
             activeStationIdx = activeStationIdx,
             bodyZone = bodyZone,
             bodyWall = bodyWall,
+            duodenumView = duodenumView,
             autoTour = autoTour,
             dragYawOffset = dragYawOffset,
             dragPitchOffset = dragPitchOffset,
             stationNames = stationNames,
             zoneLabels = zoneLabels,
             wallLabels = wallLabels,
+            duodenumLabels = duodenumLabels,
             stationSubLabels = stationSubLabels,
             activeBarrierCue = activeBarrierCue,
             onSelectStation = handleSelectStation,
             onToggleAutoTour = handleToggleAutoTour,
             onSelectBodyZone = handleSelectBodyZone,
             onSelectBodyWall = handleSelectBodyWall,
+            onSelectDuodenumView = handleSelectDuodenumView,
             onUpdateDragOffset = { nextYaw, nextPitch ->
                 dragYawOffset = nextYaw
                 dragPitchOffset = nextPitch
@@ -1419,11 +1494,11 @@ internal fun AnatomicalStationPill(
                     shape = RoundedCornerShape(6.dp),
                 )
                 .padding(
-                    horizontal = if (largeTouchTarget) 9.dp else 5.5.dp,
-                    vertical = if (largeTouchTarget) 5.dp else 3.5.dp,
+                    horizontal = if (largeTouchTarget) 6.5.dp else 4.dp,
+                    vertical = if (largeTouchTarget) 4.5.dp else 3.5.dp,
                 ),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         ) {
             if (showLiveDot) {
                 Box(
@@ -1436,7 +1511,7 @@ internal fun AnatomicalStationPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                fontSize = if (largeTouchTarget) 10.6.sp else 9.4.sp,
+                fontSize = if (largeTouchTarget) 9.8.sp else 8.8.sp,
                 fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                 color = if (selected) accent else palette.textSecondary.copy(alpha = 0.86f),
                 maxLines = 1,
@@ -1511,6 +1586,7 @@ internal data class LivingGastroOsdStrings(
     val stateCardiaTone: String,
     val statePylorusClosed: String,
     val statePylorusOpen: String,
+    val stateDuodSegmentation: String = "",
 )
 
 // =============================================================================
@@ -1551,18 +1627,19 @@ internal class LivingGastricPhysicsEngine(
     @Volatile var latestIsPlaying: Boolean = isPreview
     @Volatile var reducedMotion: Boolean = false
     @Volatile var autoTourEnabled: Boolean = false
-    @Volatile var targetStationIndex: Float = initialStation.coerceIn(0f, 5f)
+    @Volatile var targetStationIndex: Float = initialStation.coerceIn(0f, 6f)
     @Volatile var targetBodyZone: Float = 0.50f
     @Volatile var targetBodyWallPreset: Int = 0
+    @Volatile var targetDuodenumPreset: Int = 1
     @Volatile var targetLookYaw: Float = 0f
     @Volatile var targetLookPitch: Float = 0f
 
-    private var tourPhase: Float = initialStation.coerceIn(0f, 5f)
-    private val initialIdx = initialStation.roundToInt().coerceIn(0, 5)
+    private var tourPhase: Float = initialStation.coerceIn(0f, 6f)
+    private val initialIdx = initialStation.roundToInt().coerceIn(0, 6)
     private val initialProfile = GastricClinicalPhysiology.profileForStation(initialIdx)
 
     // Smooth camera & anatomical position springs
-    private val stationSpring = OrganicViscoSpring(initialStation.coerceIn(0f, 5f))
+    private val stationSpring = OrganicViscoSpring(initialStation.coerceIn(0f, 6f))
     private val bodyZoneSpring = OrganicViscoSpring(0.50f)
     private val lookYawSpring = OrganicViscoSpring(0f)
     private val lookPitchSpring = OrganicViscoSpring(0f)
@@ -1579,9 +1656,10 @@ internal class LivingGastricPhysicsEngine(
 
     // Read-only live physics state for GPU renderer, OSD & JVM tests
     val timeSec: Float get() = latestDigestionSnapshot.timeSec
-    val stationPos: Float get() = stationSpring.value.coerceIn(0f, 5f)
+    val stationPos: Float get() = stationSpring.value.coerceIn(0f, 6f)
     val bodyZone: Float get() = bodyZoneSpring.value.coerceIn(0f, 1f)
     val bodyWallPreset: Int get() = if (autoTourEnabled) 0 else targetBodyWallPreset.coerceIn(0, 4)
+    val duodenumPreset: Int get() = if (autoTourEnabled) 1 else targetDuodenumPreset.coerceIn(0, 2)
     val lookYaw: Float get() = lookYawSpring.value.coerceIn(-0.60f, 0.60f)
     val lookPitch: Float get() = lookPitchSpring.value.coerceIn(-0.42f, 0.42f)
     val audioEnvelope: Float get() = latestDigestionSnapshot.audioEnvelope.coerceIn(0f, 1f)
@@ -1601,7 +1679,7 @@ internal class LivingGastricPhysicsEngine(
     val bubbleActivity: Float get() = latestDigestionSnapshot.bubbleActivity.coerceIn(0f, 1f)
 
     // Calibrated clinical readouts
-    val dynamicPh: Float get() = phSpring.value.coerceIn(1.35f, 5.5f)
+    val dynamicPh: Float get() = phSpring.value.coerceIn(1.35f, 7.0f)
     val bodyTempC: Float
         get() = latestDigestionSnapshot.coreTempC.coerceIn(
             GastricClinicalPhysiology.CORE_TEMP_MIN_C,
@@ -1612,6 +1690,8 @@ internal class LivingGastricPhysicsEngine(
             GastricClinicalPhysiology.SLOW_WAVE_MIN_CPM,
             GastricClinicalPhysiology.SLOW_WAVE_MAX_CPM,
         )
+    val duodenalSegmentationCpm: Float
+        get() = latestDigestionSnapshot.duodenalSegmentationCpm.coerceIn(10.0f, 12.5f)
     val heartRateBpm: Int
         get() = latestDigestionSnapshot.heartRateBpm.coerceIn(
             GastricClinicalPhysiology.HEART_RATE_MIN_BPM,
@@ -1643,7 +1723,7 @@ internal class LivingGastricPhysicsEngine(
 
     fun triggerDigestionAction(action: GastricIngestAction) {
         digestionEngine.triggerAction(action)
-        val stIdx = stationPos.roundToInt().coerceIn(0, 5)
+        val stIdx = stationPos.roundToInt().coerceIn(0, 6)
         latestDigestionSnapshot = digestionEngine.snapshot(stIdx)
     }
 
@@ -1693,8 +1773,9 @@ internal class LivingGastricPhysicsEngine(
         target.peristalsisPhase = snap.peristalsisPhase
         target.pylorusAperture = snap.pylorusAperture
         target.bodyWallPreset = bodyWallPreset
+        target.duodenumPreset = duodenumPreset
 
-        // Phase 2 Coupled Organ Motility
+        // Phase 2/4 Coupled Organ Motility (3.0 cpm Gastric + independent 11.5 cpm Duodenal)
         target.rugaeContraction = snap.rugaeContraction
         target.peristalsisWaveS = snap.peristalsisWaveS
         target.peristalsisWaveStrength = snap.peristalsisWaveStrength
@@ -1703,6 +1784,7 @@ internal class LivingGastricPhysicsEngine(
         target.esophagusWaveStrength = snap.esophagusWaveStrength
         target.cavityDistension = snap.cavityDistension
         target.audioBeatPulse = snap.audioBeatPulse
+        target.duodenalSegmentationPhase = snap.duodenalSegmentationPhase
 
         // Phase 2 Dynamic Fluid Chemistry & Emptying Flow
         target.fluidVolumeMl = snap.fluidVolumeMl
@@ -1723,18 +1805,18 @@ internal class LivingGastricPhysicsEngine(
         val active = latestIsPlaying
         val b = latestBands
 
-        // 1. Continuous Anatomical Camera Glide (Manual station selection OR Auto-Tour Cardia <-> Pylorus)
+        // 1. Continuous Anatomical Camera Glide (Manual station selection OR Auto-Tour Cardia <-> Duodenum)
         val desiredStation = if (autoTourEnabled) {
-            tourPhase = (tourPhase + dt * 0.18f) % 10f
-            if (tourPhase <= 5f) tourPhase else (10f - tourPhase)
+            tourPhase = (tourPhase + dt * 0.18f) % 12f
+            if (tourPhase <= 6f) tourPhase else (12f - tourPhase)
         } else {
-            tourPhase = targetStationIndex.coerceIn(0f, 5f)
+            tourPhase = targetStationIndex.coerceIn(0f, 6f)
             tourPhase
         }
         stationSpring.step(desiredStation, dt, stiffnessIn = 6.8f, stiffnessOut = 6.8f, dampingRatio = 0.92f)
         bodyZoneSpring.step(targetBodyZone.coerceIn(0f, 1f), dt, stiffnessIn = 7.5f, stiffnessOut = 7.5f, dampingRatio = 0.92f)
 
-        val stIdx = stationPos.roundToInt().coerceIn(0, 5)
+        val stIdx = stationPos.roundToInt().coerceIn(0, 6)
 
         // 2. Step Coupled Digestion, Audio-Reactive Motility & 3D Bolus Physics Engine
         val snap = digestionEngine.step(
@@ -1815,9 +1897,9 @@ internal fun DrawScope.drawLivingGastroscopyOsd(
     val topY = 14.dp.toPx()
     val botY = h - 9.dp.toPx()
 
-    val stIdx = physics.stationPos.roundToInt().coerceIn(0, 5)
+    val stIdx = physics.stationPos.roundToInt().coerceIn(0, 6)
     val profile = GastricClinicalPhysiology.profileForStation(stIdx)
-    val stName = osdStrings.stationNames[stIdx]
+    val stName = osdStrings.stationNames.getOrElse(stIdx) { osdStrings.stationNames.last() }
     val scopeModeText = if (profile.scopeMode == EndoscopyScopeMode.RETROFLEXION) {
         osdStrings.scopeRetroflex
     } else {
@@ -1866,8 +1948,9 @@ internal fun DrawScope.drawLivingGastroscopyOsd(
         path = wavePath,
     )
 
-    // Bottom-left: Gastric slow wave (3.0 cpm) + live intraluminal pressure (mmHg) + slim dynamic pressure bar
-    val slowWaveText = String.format(Locale.US, osdStrings.slowWaveFmt, physics.slowWaveCpm)
+    // Bottom-left: Gastric slow wave (3.0 cpm) or Duodenal segmentation (11.5 cpm) + live intraluminal pressure (mmHg)
+    val activeCpm = if (stIdx == 6) physics.duodenalSegmentationCpm else physics.slowWaveCpm
+    val slowWaveText = String.format(Locale.US, osdStrings.slowWaveFmt, activeCpm)
     val pressureInt = physics.intraluminalPressureMmHg.roundToInt().coerceIn(4, 180)
     drawOsdTextShadowed(
         paint = osdPaint,
@@ -1912,12 +1995,15 @@ internal fun DrawScope.drawLivingGastroscopyOsd(
         GastricMotilityState.CARDIA_TONE -> osdStrings.stateCardiaTone
         GastricMotilityState.PYLORUS_CLOSED -> osdStrings.statePylorusClosed
         GastricMotilityState.PYLORUS_OPEN -> osdStrings.statePylorusOpen
+        GastricMotilityState.DUODENAL_SEGMENTATION ->
+            osdStrings.stateDuodSegmentation.ifEmpty { osdStrings.stateCalm }
         GastricMotilityState.BASAL_SLOW_WAVE -> osdStrings.stateCalm
     }
     val stateColor = when (motilityState) {
         GastricMotilityState.MUCUS_RIPPLE, GastricMotilityState.PYLORUS_OPEN -> OsdClinicalCyan.copy(alpha = 0.94f)
         GastricMotilityState.ANTRAL_CONTRACTION, GastricMotilityState.PYLORUS_CLOSED, GastricMotilityState.CARDIA_TONE ->
             MucosaSalmonAccent.copy(alpha = 0.96f)
+        GastricMotilityState.DUODENAL_SEGMENTATION -> ColaAmberAccent.copy(alpha = 0.96f)
         GastricMotilityState.RUGAE_MOTION, GastricMotilityState.BASAL_SLOW_WAVE -> OsdClinicalPearl.copy(alpha = 0.92f)
     }
     drawOsdTextShadowed(

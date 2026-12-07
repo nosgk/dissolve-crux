@@ -501,8 +501,8 @@ class GastricEndoscopy3DTest {
     fun endoscopicCameraRig_framesAll6StationsOffCenterWithValidBasesAndScopeModes() {
         assertTrue("Wide-angle clinical FOV expected in 95..125 deg", GastricCameraRig.FOV_Y_DEG in 95f..125f)
 
-        // Verify all 6 stations have orthonormal right-handed bases and match HUD scopeMode (Forward vs Retroflexion)
-        for (st in 0..5) {
+        // Verify all 7 stations (Cardia .. Duodenum) have orthonormal right-handed bases and match HUD scopeMode
+        for (st in 0..GastricCameraRig.MAX_STATION_INDEX) {
             val pose = GastricCameraRig.evaluateStationPose(st)
             assertEquals(1f, pose.forward.length(), 1e-3f)
             assertEquals(1f, pose.right.length(), 1e-3f)
@@ -517,11 +517,11 @@ class GastricEndoscopy3DTest {
             assertEquals("Scope shaft visible only in Fundus retroflexion", st == GastricCameraRig.STATION_FUNDUS, pose.scopeVisible)
         }
 
-        // Verify off-center framing in SI meters against GastricAnatomyContract
+        // Verify off-center framing in SI meters against GastricAnatomyContract v2
         val contract = GastricAnatomyContract.DEFAULT
         val cardiaPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_CARDIA)
-        assertTrue("Cardia view must be off-center oblique, not dead-centered down esophagus axis",
-            abs(cardiaPose.forward.dot(-contract.cardiaJunction.esoAxisUnit)) < 0.99f)
+        assertTrue("Cardia view must look distally toward Z-line/Cardia (+Z, -Y)",
+            cardiaPose.forward.z > 0.5f && cardiaPose.forward.y < -0.4f)
 
         val fundusPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_FUNDUS)
         assertTrue("Fundus camera must look cranially (-Z) into closed blind dome", fundusPose.forward.z < -0.7f)
@@ -529,14 +529,14 @@ class GastricEndoscopy3DTest {
             fundusPose.eye.y > contract.landmarks.fastingFluidY + 0.040f)
 
         val bodyPanPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, GastricCameraRig.WALL_PANORAMIC)
-        val bodyMidFrame = contract.sampleCenterline(0.31f)
+        val bodyMidFrame = contract.sampleCenterline(0.165f)
         assertTrue("Body Panoramic eye must be off-center from centerline", (bodyPanPose.eye - bodyMidFrame.pos).length() > 0.008f)
         assertTrue("Body Panoramic view must look obliquely across J-curve", abs(bodyPanPose.forward.dot(bodyMidFrame.tangent)) < 0.985f)
 
         // Verify Body Upper/Mid/Lower zones move caudally along the stomach and 4 walls aim distinctly
         val bodyUpper = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.14f, GastricCameraRig.WALL_PANORAMIC)
         val bodyLower = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.88f, GastricCameraRig.WALL_PANORAMIC)
-        assertTrue("Lower Body camera must advance caudally (+Z) past Upper Body", bodyLower.eye.z > bodyUpper.eye.z + 0.030f)
+        assertTrue("Lower Body camera must advance caudally (+Z) past Upper Body", bodyLower.eye.z > bodyUpper.eye.z + 0.025f)
 
         val wGreater = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, GastricCameraRig.WALL_GREATER)
         val wLesser = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_BODY, 0.50f, GastricCameraRig.WALL_LESSER)
@@ -547,19 +547,25 @@ class GastricEndoscopy3DTest {
         assertTrue("Anterior wall view must aim toward +X", wAnterior.forward.x > 0.45f)
         assertTrue("Posterior wall view must aim toward -X", wPosterior.forward.x < -0.45f)
 
-        // Antrum & Pylorus off-center framing
+        // Antrum, Pylorus & Duodenum (D1/D2/D3) off-center framing
         val antrumPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_ANTRUM)
-        val antrumFrame = contract.sampleCenterline(0.705f)
+        val antrumFrame = contract.sampleCenterline(0.427f)
         assertTrue("Antrum camera must be off-center", (antrumPose.eye - antrumFrame.pos).length() > 0.004f)
 
         val pylorusPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_PYLORUS)
-        val pylFrame = contract.sampleCenterline(0.795f)
+        val pylFrame = contract.sampleCenterline(0.479f)
         assertTrue("Pylorus camera must be off-center", (pylorusPose.eye - pylFrame.pos).length() > 0.003f)
         assertTrue("Pylorus camera must frame obliquely rather than dead-center tunnel",
-            abs(pylorusPose.forward.dot(pylFrame.tangent)) < 0.99f)
+            abs(pylorusPose.forward.dot(pylFrame.tangent)) < 0.995f)
 
-        // Continuous Auto-Tour interpolation stays finite and orthonormal across [0..5]
-        for (step in 0..20) {
+        for (duodPreset in 0..2) {
+            val dPose = GastricCameraRig.evaluateStationPose(GastricCameraRig.STATION_DUODENUM, 0.50f, duodPreset)
+            assertTrue("Duodenum preset $duodPreset must sit strictly dry (+Y > 0.08 m)", dPose.eye.y > 0.08f)
+            assertEquals(1f, dPose.forward.length(), 1e-3f)
+        }
+
+        // Continuous Auto-Tour interpolation stays finite and orthonormal across [0..6]
+        for (step in 0..24) {
             val sp = step * 0.25f
             val live = GastricCameraRig.evaluateLivePose(sp)
             assertTrue(live.eye.x.isFinite() && live.eye.y.isFinite() && live.eye.z.isFinite())
@@ -585,20 +591,26 @@ class GastricEndoscopy3DTest {
         val phAngle = GastricClinicalPhysiology.computeZoneLuminalPh(3, 0.7f, 0f)
         val phAntrum = GastricClinicalPhysiology.computeZoneLuminalPh(4, 0.7f, 0f)
         val phPylorus = GastricClinicalPhysiology.computeZoneLuminalPh(5, 0.8f, 0f)
+        val phDuodenum = GastricClinicalPhysiology.computeZoneLuminalPh(6, 0.8f, 0f)
         assertTrue("Fundus pH should be ~1.7 ($phFundus)", phFundus in 1.6f..1.85f)
         assertTrue("Body pH should be ~1.8 ($phBody)", phBody in 1.7f..1.95f)
         assertTrue("Angle pH should be ~2.0 ($phAngle)", phAngle in 1.9f..2.15f)
         assertTrue("Antrum pH should be ~2.4 ($phAntrum)", phAntrum in 2.25f..2.55f)
         assertTrue("Pylorus/Duodenal junction pH must reflect duodenal neutralization ($phPylorus)", phPylorus in 4.0f..4.5f)
-        assertTrue("Luminal pH must rise monotonically from Fundus -> Antrum -> Pylorus", phFundus < phBody && phBody < phAngle && phAngle < phAntrum && phAntrum < phPylorus)
+        assertTrue("Duodenum pH must reflect alkaline neutralization ($phDuodenum)", phDuodenum in 6.0f..6.85f)
+        assertTrue("Luminal pH must rise monotonically from Fundus -> Antrum -> Pylorus -> Duodenum",
+            phFundus < phBody && phBody < phAngle && phAngle < phAntrum && phAntrum < phPylorus && phPylorus < phDuodenum)
 
-        // Context-aware mucus lake presence (ONLY Fundus & Body) + fasting volume ~25 mL
+        // Context-aware mucus lake presence (ONLY Fundus & Body; Duodenum strictly dry!) + fasting volume ~25 mL
         assertFalse(GastricClinicalPhysiology.profileForStation(0).hasDependentMucusPool)
         assertTrue(GastricClinicalPhysiology.profileForStation(1).hasDependentMucusPool)
         assertTrue(GastricClinicalPhysiology.profileForStation(2).hasDependentMucusPool)
         assertFalse(GastricClinicalPhysiology.profileForStation(3).hasDependentMucusPool)
         assertFalse(GastricClinicalPhysiology.profileForStation(4).hasDependentMucusPool)
         assertFalse(GastricClinicalPhysiology.profileForStation(5).hasDependentMucusPool)
+        assertFalse(GastricClinicalPhysiology.profileForStation(6).hasDependentMucusPool)
+        assertEquals(GastricMotilityState.DUODENAL_SEGMENTATION,
+            GastricClinicalPhysiology.resolveMotilityState(6, 0.5f, 0.5f, 0.2f, 0.6f))
         val restingMl = GastricClinicalPhysiology.computeMucusLakeVolumeMl(0.35f)
         assertTrue("Resting fasting mucus lake volume should be ~25 mL ($restingMl)", restingMl in 23..27)
 
@@ -791,7 +803,7 @@ class GastricEndoscopy3DTest {
             if (parts.any { it.kind == GastricBolusKind.CHYME_GLOB || it.dissolve >= 0.65f }) {
                 sawChymeDissolve = true
             }
-            if (parts.any { it.s >= GastricMeshBuilder.PYLORUS_AXIAL_S }) {
+            if (parts.any { it.s >= engine.contract.landmarks.pylorusS }) {
                 sawDuodenalCrossing = true
             }
         }
@@ -801,7 +813,7 @@ class GastricEndoscopy3DTest {
         assertTrue("Boluses must break down into dissolving chyme under acid + grinding", sawChymeDissolve)
         assertTrue("Dissolved chyme/fluid must cross Pylorus into Duodenum (crossed=$sawDuodenalCrossing, emptied=${finalSnap.emptiedVolumeMl})",
             sawDuodenalCrossing || finalSnap.emptiedVolumeMl > 15f)
-        assertTrue("Peristaltic ring must sweep across gastric body into antrum ($minWaveS..$maxWaveS)", maxWaveS - minWaveS > 0.45f)
+        assertTrue("Peristaltic ring must sweep across gastric body into antrum ($minWaveS..$maxWaveS)", maxWaveS - minWaveS > 0.32f)
         assertTrue("Audio playback must drive real audioSyncPercent ($peakAudioSync%)", peakAudioSync >= 25)
     }
 

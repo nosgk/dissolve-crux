@@ -225,14 +225,15 @@ class NewFeaturesUnitTest {
         assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode(null))
         assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("unknown"))
 
-        // Full 6-station anatomical gastroscopy route: 贲门 → 胃底 → 胃体 → 胃角 → 胃窦 → 幽门
+        // Full 7-station anatomical gastroscopy route: 贲门 → 胃底 → 胃体 → 胃角 → 胃窦 → 幽门 → 十二指肠
         assertEquals(EndoscopyVisualizerMode.CARDIA, EndoscopyVisualizerMode.fromCode("cardia"))
         assertEquals(EndoscopyVisualizerMode.FUNDUS, EndoscopyVisualizerMode.fromCode("fundus"))
         assertEquals(EndoscopyVisualizerMode.BODY, EndoscopyVisualizerMode.fromCode("body"))
         assertEquals(EndoscopyVisualizerMode.ANGLE, EndoscopyVisualizerMode.fromCode("angle"))
         assertEquals(EndoscopyVisualizerMode.ANTRUM, EndoscopyVisualizerMode.fromCode("antrum"))
         assertEquals(EndoscopyVisualizerMode.PYLORUS, EndoscopyVisualizerMode.fromCode("pylorus"))
-        assertEquals(listOf(0, 1, 2, 3, 4, 5), EndoscopyVisualizerMode.entries.map { it.stationIndex })
+        assertEquals(EndoscopyVisualizerMode.DUODENUM, EndoscopyVisualizerMode.fromCode("duodenum"))
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6), EndoscopyVisualizerMode.entries.map { it.stationIndex })
 
         // Backwards compatibility: legacy dual-view & tri-view codes migrate cleanly
         assertEquals(EndoscopyVisualizerMode.FUNDUS, EndoscopyVisualizerMode.fromCode("gastric_fluid"))

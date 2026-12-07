@@ -10,12 +10,15 @@ import kotlin.math.sin
 /**
  * Drives the 3-Tier runtime deformation pipeline on `SM_Stomach_Lumen_Runtime.glb` with zero
  * per-frame heap allocations:
- * - **Tier 1 (GPU Skinning)**: resolves all 28 `DEF_*` joint entities by exact name, captures rest
- *   local matrices, applies physiological radial/flex drives (keeping `DEF_Fundus_Base` &
- *   `DEF_Fundus_Dome` strictly free of peristalsis), and commits via `Animator.updateBoneMatrices()`.
- * - **Tier 2 (GPU Morph Targets)**: resolves all 11 `SK_*` Shape Key indices by exact name and
- *   uploads `<= 6` active morph weights per frame (including 9-pleat `SK_Pylorus_Closed_Stellate`).
- * - **Tier 3 (Vertex/Fragment Uniforms)**: pushes the 5 `FLOAT4` uniform packs onto `mucosaMatInst`.
+ * - **Tier 1 (GPU Skinning)**: resolves all 36 `DEF_*` joint entities by exact name, captures rest
+ *   local matrices, applies physiological radial/flex drives with exact parent-chain scale
+ *   compensation (keeping `DEF_Fundus_Base`/`DEF_Fundus_Dome` strictly free of peristalsis and
+ *   preventing child-chain collapse across `DEF_Esoph_*`, `DEF_Pyloric_Canal`, and `DEF_Duod_*`),
+ *   and commits via `Animator.updateBoneMatrices()`.
+ * - **Tier 2 (GPU Morph Targets)**: resolves all 13 `SK_*` Shape Key indices by exact name and
+ *   uploads `<= 6` active morph weights per frame (including `SK_Pylorus_Closed_Stellate`,
+ *   `SK_Duodenum_Segmentation`, and `SK_Esophagus_Hiatus_Swallow`).
+ * - **Tier 3 (Vertex/Fragment Uniforms)**: pushes all `FLOAT4` uniform packs onto `mucosaMatInst`.
  */
 class GastricDeformationDriver(
     private val scene: GastricFilamentScene,
@@ -26,6 +29,7 @@ class GastricDeformationDriver(
         val restLocalMatrix: FloatArray,
         val isFundus: Boolean,
         val isAngulus: Boolean,
+        val compensatedParentName: String?,
     )
 
     private class BoundMorphTargetMesh(
@@ -60,7 +64,7 @@ class GastricDeformationDriver(
             val rm = scene.session.engine.renderableManager
 
             // Build name -> joint entity map from skin joints + asset node names (zero hardcoded indices)
-            val jointEntityByName = HashMap<String, Int>(40)
+            val jointEntityByName = HashMap<String, Int>(48)
             val skinCount = instance.skinCount
             for (skinIdx in 0 until skinCount) {
                 val joints = instance.getJointsAt(skinIdx)
@@ -72,8 +76,23 @@ class GastricDeformationDriver(
                 }
             }
 
-            val bones = ArrayList<BoundBone>(GastricAnatomyContract.BONE_COUNT)
-            for (boneName in scene.contract.boneNames) {
+            val resolvedNames = HashSet<String>(48)
+            val candidateBoneNames = if (scene.contract.boneNames.isNotEmpty()) {
+                scene.contract.boneNames
+            } else {
+                GastricAnatomyContract.DEFAULT_BONE_NAMES
+            }
+            for (boneName in candidateBoneNames) {
+                val entity = jointEntityByName[boneName]
+                    ?: asset.getFirstEntityByName(boneName).takeIf { it != 0 }
+                    ?: continue
+                if (tm.getInstance(entity) != 0) {
+                    resolvedNames.add(boneName)
+                }
+            }
+
+            val bones = ArrayList<BoundBone>(candidateBoneNames.size)
+            for (boneName in candidateBoneNames) {
                 val entity = jointEntityByName[boneName]
                     ?: asset.getFirstEntityByName(boneName).takeIf { it != 0 }
                     ?: continue
@@ -81,6 +100,7 @@ class GastricDeformationDriver(
                 if (tmi == 0) continue
                 val rest = FloatArray(16)
                 tm.getTransform(tmi, rest)
+                val parentName = PARENT_SCALE_COMPENSATION[boneName]?.takeIf { it in resolvedNames }
                 bones.add(
                     BoundBone(
                         name = boneName,
@@ -88,15 +108,16 @@ class GastricDeformationDriver(
                         restLocalMatrix = rest,
                         isFundus = boneName == "DEF_Fundus_Base" || boneName == "DEF_Fundus_Dome",
                         isAngulus = boneName == "DEF_Angulus",
+                        compensatedParentName = parentName,
                     ),
                 )
             }
             boundBones = bones
 
-            // Resolve all 11 SK_* morph targets strictly by name on each morphed renderable
+            // Resolve all 13 canonical SK_* morph targets strictly by name on each morphed renderable
             val morphMeshes = ArrayList<BoundMorphTargetMesh>(2)
             var matchedKeys = 0
-            val canonicalNames = scene.contract.shapeKeyNames
+            val canonicalNames = GastricAnatomyContract.DEFAULT_SHAPE_KEY_NAMES
             for (entity in asset.renderableEntities) {
                 val ri = rm.getInstance(entity)
                 if (ri == 0) continue
@@ -126,8 +147,8 @@ class GastricDeformationDriver(
 
             Log.i(
                 TAG,
-                "Resolved ${boundBones.size}/${scene.contract.boneNames.size} DEF_* bones and " +
-                    "$resolvedMorphKeyCount/${canonicalNames.size} SK_* morph keys on SM_Stomach_Lumen_Runtime",
+                "Resolved ${boundBones.size}/${candidateBoneNames.size} DEF_* bones and " +
+                    "$resolvedMorphKeyCount/${scene.contract.shapeKeyNames.size} SK_* morph keys on SM_Stomach_Lumen_Runtime",
             )
         }
     }
@@ -151,7 +172,32 @@ class GastricDeformationDriver(
                 val tmi = tm.getInstance(bone.entity)
                 if (tmi == 0) continue
 
-                val radialScale = drives.radialScaleForBone(bone.name)
+                val rawRadialScale = drives.radialScaleForBone(bone.name)
+                // Preserve gentle spine-chain scale on DEF_Pyloric_Canal so downstream 91-deg/92-deg
+                // duodenal flexures never receive anisotropic shear while DEF_Pylorus_Ring + SK_Pylorus_Closed_Stellate
+                // drive full stellate closure cleanly.
+                val desiredScale = if (bone.name == "DEF_Pyloric_Canal") {
+                    rawRadialScale.coerceIn(0.92f, 1.04f)
+                } else {
+                    rawRadialScale
+                }
+
+                // Compensate child bones whose parent applies non-1.0 radial/uniform scale so:
+                // - Cardia LES pinch never collapses DEF_Esoph_01 -> DEF_Esoph_Hiatus -> DEF_Esoph_Thoracic onto S0/S0_HIATUS
+                // - DEF_Fundus_Dome never double-scales on top of DEF_Fundus_Base
+                // - DEF_Duod_Bulb..DEF_Duod_D4 never compound parent scales or clip narrow D2/D3 cameras
+                val parentName = bone.compensatedParentName
+                val radialScale = if (parentName != null) {
+                    val parentRaw = drives.radialScaleForBone(parentName)
+                    val parentScale = if (parentName == "DEF_Pyloric_Canal") {
+                        parentRaw.coerceIn(0.92f, 1.04f)
+                    } else {
+                        parentRaw.coerceAtLeast(0.50f)
+                    }
+                    (desiredScale / parentScale).coerceIn(0.65f, 1.65f)
+                } else {
+                    desiredScale
+                }
                 val pitchRad = when {
                     // Hard physiological invariant: Fundus receives ONLY relaxation + breathing sway (0 peristalsis)
                     bone.isFundus -> if (bone.name == "DEF_Fundus_Dome") drives.fundusBreathPitchRad else drives.fundusBreathPitchRad * 0.55f
@@ -222,11 +268,34 @@ class GastricDeformationDriver(
             u.sphincterParams[3],
         )
         mat.setParameter("fluidChem", u.fluidChem[0], u.fluidChem[1], u.fluidChem[2], u.fluidChem[3])
+        mat.setParameter(
+            "fluidDynamics",
+            u.fluidDynamics[0],
+            u.fluidDynamics[1],
+            u.fluidDynamics[2],
+            u.fluidDynamics[3],
+        )
         mat.setParameter("scopeLight0", u.scopeLight0[0], u.scopeLight0[1], u.scopeLight0[2], u.scopeLight0[3])
+        mat.setParameter("anatGates", u.anatGates[0], u.anatGates[1], u.anatGates[2], u.anatGates[3])
     }
 
     companion object {
         private const val TAG = "GastricDeformDriver"
+
+        /** Parent-child radial scale compensation chains matching ARM_Stomach_Master v2 hierarchy. */
+        private val PARENT_SCALE_COMPENSATION: Map<String, String> = mapOf(
+            "DEF_Esoph_01" to "DEF_Cardia",
+            "DEF_Esoph_Hiatus" to "DEF_Esoph_01",
+            "DEF_Esoph_Thoracic" to "DEF_Esoph_Hiatus",
+            "DEF_Fundus_Dome" to "DEF_Fundus_Base",
+            "DEF_Duod_Bulb" to "DEF_Pyloric_Canal",
+            "DEF_Duod_SupFlex" to "DEF_Duod_Bulb",
+            "DEF_Duod_D2" to "DEF_Duod_SupFlex",
+            "DEF_Duod_D2_Lower" to "DEF_Duod_D2",
+            "DEF_Duod_InfFlex" to "DEF_Duod_D2_Lower",
+            "DEF_Duod_D3" to "DEF_Duod_InfFlex",
+            "DEF_Duod_D4" to "DEF_Duod_D3",
+        )
 
         /** Writes column-major `RotX(pitchXRad) * Scale(sx, sy, sz)` into [out] without allocations. */
         private fun buildLocalScalePitchMatrix(

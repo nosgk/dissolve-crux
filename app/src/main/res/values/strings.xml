@@ -507,6 +507,7 @@
     <string name="endo_station_angle">胃角</string>
     <string name="endo_station_antrum">胃窦</string>
     <string name="endo_station_pylorus">幽门</string>
+    <string name="endo_station_duodenum">十二指肠</string>
     <string name="endo_auto_tour">巡检</string>
 
     <string name="endo_body_zone_upper">上部</string>
@@ -518,11 +519,18 @@
     <string name="endo_wall_anterior">前壁</string>
     <string name="endo_wall_posterior">后壁</string>
 
+    <string name="endo_duod_d1_bulb">D1 球部</string>
+    <string name="endo_duod_d2_papilla">D2 大乳头环皱</string>
+    <string name="endo_duod_d3_horiz">D3 水平部</string>
+
     <string name="endo_sub_cardia">齿状线 · 贲门口</string>
     <string name="endo_sub_fundus">胃底穹顶</string>
     <string name="endo_sub_angle">胃角切迹</string>
     <string name="endo_sub_antrum">平滑胃窦</string>
-    <string name="endo_sub_pylorus">幽门环 · 幽门口</string>
+    <string name="endo_sub_pylorus">幽门环 · 幽门管</string>
+    <string name="endo_sub_duod_d1">D1 球部 · 幽门后穹窿</string>
+    <string name="endo_sub_duod_d2">D2 大乳头 · 环状皱襞</string>
+    <string name="endo_sub_duod_d3">D3 水平部 · 绒毛环皱</string>
 
     <string name="endo_patient_position">左侧卧位</string>
     <string name="endo_scope_forward">顺镜</string>
@@ -536,6 +544,7 @@
     <string name="endo_barrier_mucosal_ph">黏膜屏障 pH ~6.8</string>
     <string name="endo_barrier_zline">鳞-柱交界 Z线</string>
     <string name="endo_barrier_duodenal">十二指肠中和</string>
+    <string name="endo_barrier_duod_alkaline">肠腔碱性 pH ~6.4</string>
 
     <string name="endo_state_calm">基础慢波</string>
     <string name="endo_state_secrete">粘液湖轻漾</string>
@@ -544,6 +553,7 @@
     <string name="endo_state_cardia_tone">贲门张力</string>
     <string name="endo_state_pylorus_closed">幽门环闭合</string>
     <string name="endo_state_pylorus_open">幽门口开放</string>
+    <string name="endo_state_duod_segmentation">肠分节蠕动</string>
     <string name="endo_reset_view_hint">双击复位</string>
 
     <!-- Phase 2: Fullscreen Gastroscopy & Interactive Digestion Simulation -->

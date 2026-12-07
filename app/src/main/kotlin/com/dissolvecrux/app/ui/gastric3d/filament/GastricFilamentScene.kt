@@ -127,11 +127,20 @@ class GastricFilamentScene(
             setParameter("detailVilliNormal", detailVilliNorm, repeatAnisoSampler)
             setParameter("detailCapillaryMask", detailCapMask, repeatAnisoSampler)
             setParameter("timeAudio", 0f, 0.15f, 0.2f, 0f)
-            setParameter("peristalsisParams", 0.45f, 0.2f, 0f, 0.15f)
+            setParameter("peristalsisParams", if (contract.isV2) 0.25f else 0.45f, 0.2f, 0f, 0.15f)
             setParameter("sphincterParams", 0.65f, 0.22f, 0.85f, 0f)
             setParameter("fluidChem", 0.88f, 0.90f, 0.92f, 0.08f)
+            setParameter("fluidDynamics", contract.landmarks.fastingFluidY, 0f, 0f, 0f)
             val led = contract.optics.ledOffsetVec
             setParameter("scopeLight0", led.x, led.y, led.z, 0f)
+            val duodGateStart = if (contract.isV2) 0.5400f else (contract.landmarks.pylorusS + 0.020f)
+            setParameter(
+                "anatGates",
+                contract.effectivePeristalsisStartS,
+                contract.effectivePylorusQuiescentStartS,
+                duodGateStart,
+                0f,
+            )
         }
 
         fluidMatInst = session.materials.gastricFluid.createInstance("gastric_fluid_inst").apply {

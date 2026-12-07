@@ -30,12 +30,18 @@ object GastricCameraRig {
     const val STATION_ANGLE = 3
     const val STATION_ANTRUM = 4
     const val STATION_PYLORUS = 5
+    const val STATION_DUODENUM = 6
+    const val MAX_STATION_INDEX = STATION_DUODENUM
 
     const val WALL_PANORAMIC = 0
     const val WALL_GREATER = 1
     const val WALL_LESSER = 2
     const val WALL_ANTERIOR = 3
     const val WALL_POSTERIOR = 4
+
+    const val DUOD_D1_BULB = 0
+    const val DUOD_D2_PAPILLA = 1
+    const val DUOD_D3_HORIZ = 2
 
     /** Locked Olympus GIF-H190 optics in SI meters (§3.4). */
     const val FOV_Y_DEG = 104.0f
@@ -74,15 +80,21 @@ object GastricCameraRig {
         val isRetroflexed: Boolean,
     )
 
-    /** Evaluates the canonical off-center clinical pose (SI meters) for an integer station `0..5`. */
+    /** Evaluates the canonical off-center clinical pose (SI meters) for an integer station `0..6`. */
     fun evaluateStationPose(
         stationIndex: Int,
         bodyZone: Float = 0.50f,
         bodyWallPreset: Int = WALL_PANORAMIC,
         contract: GastricAnatomyContract = GastricAnatomyContract.DEFAULT,
+        duodenumPreset: Int = -1,
     ): CameraPose {
-        val clampedIdx = stationIndex.coerceIn(0, 5)
-        val base = buildBaseStationPose(clampedIdx, bodyZone, bodyWallPreset, contract)
+        val clampedIdx = stationIndex.coerceIn(0, MAX_STATION_INDEX)
+        val effectiveSubPreset = if (clampedIdx == STATION_DUODENUM) {
+            if (duodenumPreset in 0..2) duodenumPreset else bodyWallPreset.coerceIn(0, 2)
+        } else {
+            bodyWallPreset
+        }
+        val base = buildBaseStationPose(clampedIdx, bodyZone, effectiveSubPreset, contract)
         return finalizePose(
             eye = base.eye,
             forward = base.forward,
@@ -101,7 +113,7 @@ object GastricCameraRig {
 
     /**
      * Evaluates the live interpolated endoscopic camera pose (SI meters) for any continuous
-     * `stationPos in [0..5]` (manual viewing or smooth wall-safe Auto-Tour), then applies
+     * `stationPos in [0..6]` (manual viewing or smooth wall-safe Auto-Tour), then applies
      * additive touch-drag inspection offsets (`lookYaw`, `lookPitch`) and bounded micro-motion.
      */
     fun evaluateLivePose(
@@ -114,19 +126,22 @@ object GastricCameraRig {
         shakeY: Float = 0f,
         rollRad: Float = 0f,
         contract: GastricAnatomyContract = GastricAnatomyContract.DEFAULT,
+        duodenumPreset: Int = DUOD_D2_PAPILLA,
     ): CameraPose {
-        val clamped = stationPos.coerceIn(0f, 5f)
-        val idx0 = min(clamped.toInt(), 4)
+        val clamped = stationPos.coerceIn(0f, MAX_STATION_INDEX.toFloat())
+        val idx0 = min(clamped.toInt(), MAX_STATION_INDEX - 1)
         val idx1 = idx0 + 1
         val frac = (clamped - idx0.toFloat()).coerceIn(0f, 1f)
         val smoothT = frac * frac * (3f - 2f * frac)
 
-        val p0 = buildBaseStationPose(idx0, bodyZone, bodyWallPreset, contract)
-        val p1 = buildBaseStationPose(idx1, bodyZone, bodyWallPreset, contract)
+        val sub0 = if (idx0 == STATION_DUODENUM) duodenumPreset.coerceIn(0, 2) else bodyWallPreset
+        val sub1 = if (idx1 == STATION_DUODENUM) duodenumPreset.coerceIn(0, 2) else bodyWallPreset
+        val p0 = buildBaseStationPose(idx0, bodyZone, sub0, contract)
+        val p1 = buildBaseStationPose(idx1, bodyZone, sub1, contract)
 
-        // Wall-safe 3D camera path interpolation (§3.5):
+        // Wall-safe 3D camera path interpolation:
         // - S0 (Cardia) <-> S1 (Fundus): quadratic Bezier threading cleanly through Cardia collar
-        // - S1 (Fundus) .. S5 (Pylorus): centerline-relative (s, gOff, aOff) around the J-bend
+        // - S1 (Fundus) .. S6 (Duodenum): centerline-relative (s, gOff, aOff) around J-bend, Pyloric Canal & Flexures
         val eye = if (frac <= 1e-5f) {
             p0.eye
         } else if (frac >= 1f - 1e-5f) {
@@ -181,6 +196,7 @@ object GastricCameraRig {
         shakeY = state.camShakeY,
         rollRad = state.camRollRad,
         contract = contract,
+        duodenumPreset = state.duodenumPreset,
     )
 
     private fun buildBaseStationPose(
@@ -197,8 +213,11 @@ object GastricCameraRig {
 
         val nominalS = closestCenterlineS(eye, contract)
         if (stationIndex == STATION_BODY && abs(bodyZone - 0.50f) > 1e-4f) {
-            // Slide S2a-S2e smoothly along s in [0.24, 0.44] keeping Y_eye >= -0.0175 m & wall clearance >= 8 mm
-            val shiftedS = (nominalS + (bodyZone - 0.50f) * 0.20f).coerceIn(0.24f, 0.44f)
+            // Slide S2a-S2e smoothly along Gastric Body (v2: [0.135, 0.255], v1: [0.24, 0.44])
+            val minBodyS = if (contract.isV2) 0.135f else 0.24f
+            val maxBodyS = if (contract.isV2) 0.255f else 0.44f
+            val spanS = maxBodyS - minBodyS
+            val shiftedS = (nominalS + (bodyZone - 0.50f) * spanS).coerceIn(minBodyS, maxBodyS)
             val fOrig = contract.sampleCenterline(nominalS)
             val fNew = contract.sampleCenterline(shiftedS)
             val shift = fNew.pos - fOrig.pos
@@ -244,7 +263,17 @@ object GastricCameraRig {
                 bestS = node.s
             }
         }
-        return bestS.coerceIn(0.05f, 0.96f)
+        var refinedS = bestS
+        var refinedDistSq = bestDistSq
+        for (k in -4..4) {
+            val sCand = (bestS + k * 0.002f).coerceIn(0.01f, 0.99f)
+            val dSq = (point - contract.sampleCenterline(sCand).pos).lengthSq()
+            if (dSq < refinedDistSq) {
+                refinedDistSq = dSq
+                refinedS = sCand
+            }
+        }
+        return refinedS.coerceIn(0.05f, 0.96f)
     }
 
     private fun clampEyeWallSafe(
@@ -260,7 +289,7 @@ object GastricCameraRig {
         if (rDist < 1e-6f) return rawEye
         val theta = atan2(a, g)
         val wallR = contract.evaluateRadius(s, theta)
-        val maxAllowedR = (wallR - GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M).coerceAtLeast(0.001f)
+        val maxAllowedR = (wallR - (GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M + 0.0004f)).coerceAtLeast(0.001f)
         if (rDist <= maxAllowedR) return rawEye
         val scale = maxAllowedR / rDist
         val axialProj = rel.dot(frame.tangent)

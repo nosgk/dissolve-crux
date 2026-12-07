@@ -507,6 +507,7 @@
     <string name="endo_station_angle">Angle</string>
     <string name="endo_station_antrum">Antrum</string>
     <string name="endo_station_pylorus">Pylorus</string>
+    <string name="endo_station_duodenum">Duodenum</string>
     <string name="endo_auto_tour">Tour</string>
 
     <string name="endo_body_zone_upper">Upper</string>
@@ -518,11 +519,18 @@
     <string name="endo_wall_anterior">Anterior</string>
     <string name="endo_wall_posterior">Posterior</string>
 
+    <string name="endo_duod_d1_bulb">D1 Bulb</string>
+    <string name="endo_duod_d2_papilla">D2 Papilla</string>
+    <string name="endo_duod_d3_horiz">D3 Horiz</string>
+
     <string name="endo_sub_cardia">Z-Line · Cardia</string>
     <string name="endo_sub_fundus">Fundic Dome</string>
     <string name="endo_sub_angle">Angular Incisura</string>
     <string name="endo_sub_antrum">Smooth Antrum</string>
-    <string name="endo_sub_pylorus">Pyloric Ring</string>
+    <string name="endo_sub_pylorus">Pyloric Ring · Canal</string>
+    <string name="endo_sub_duod_d1">D1 Bulb · Fornix</string>
+    <string name="endo_sub_duod_d2">D2 Papilla · Kerckring</string>
+    <string name="endo_sub_duod_d3">D3 Horizontal · Villi</string>
 
     <string name="endo_patient_position">Left Lateral</string>
     <string name="endo_scope_forward">Forward</string>
@@ -536,6 +544,7 @@
     <string name="endo_barrier_mucosal_ph">Mucosal Barrier pH ~6.8</string>
     <string name="endo_barrier_zline">Z-Line Junction</string>
     <string name="endo_barrier_duodenal">Duodenal HCO3-</string>
+    <string name="endo_barrier_duod_alkaline">Alkaline pH ~6.4</string>
 
     <string name="endo_state_calm">Basal Slow Wave</string>
     <string name="endo_state_secrete">Mucus Ripple</string>
@@ -544,6 +553,7 @@
     <string name="endo_state_cardia_tone">Cardia Tone</string>
     <string name="endo_state_pylorus_closed">Pylorus Closed</string>
     <string name="endo_state_pylorus_open">Pylorus Open</string>
+    <string name="endo_state_duod_segmentation">Duod. Segment</string>
     <string name="endo_reset_view_hint">2x Reset</string>
 
     <!-- Phase 2: Fullscreen Gastroscopy & Interactive Digestion Simulation -->

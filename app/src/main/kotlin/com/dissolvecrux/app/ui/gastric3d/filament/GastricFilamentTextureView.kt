@@ -156,7 +156,7 @@ class GastricFilamentTextureView(
                     runCatching {
                         rt.renderLiveFrame(frameTimeNanos, renderState)
                     }.onFailure { err ->
-                        Log.e(TAG, "Filament renderFrame error: ${err.message}")
+                        Log.e(TAG, "Filament renderFrame error", err)
                     }
                 }
             }
@@ -175,7 +175,7 @@ class GastricFilamentTextureView(
         val rt = runtime ?: runCatching {
             GastricFilamentRuntime.acquire(context)
         }.onFailure { err ->
-            Log.e(TAG, "Failed to initialize Filament runtime: ${err.message}")
+            Log.e(TAG, "Failed to initialize Filament runtime", err)
         }.getOrNull()
         runtime = rt
         rt?.attachSurface(this, isFullscreen)
@@ -242,20 +242,25 @@ internal fun GastricFilamentViewportHost(
     var filamentViewRef by remember { mutableStateOf<GastricFilamentTextureView?>(null) }
 
     DisposableEffect(lifecycleOwner, filamentViewRef) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_RESUME -> {
-                    filamentViewRef?.setHostPaused(false)
-                    filamentViewRef?.requestImmediateRefresh()
+        val targetView = filamentViewRef
+        if (targetView == null) {
+            onDispose { }
+        } else {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> {
+                        targetView.setHostPaused(false)
+                        targetView.requestImmediateRefresh()
+                    }
+                    Lifecycle.Event.ON_PAUSE -> targetView.setHostPaused(true)
+                    else -> Unit
                 }
-                Lifecycle.Event.ON_PAUSE -> filamentViewRef?.setHostPaused(true)
-                else -> Unit
             }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose {
-            lifecycleOwner.lifecycle.removeObserver(observer)
-            filamentViewRef?.setHostPaused(true)
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose {
+                lifecycleOwner.lifecycle.removeObserver(observer)
+                targetView.setHostPaused(true)
+            }
         }
     }
 
