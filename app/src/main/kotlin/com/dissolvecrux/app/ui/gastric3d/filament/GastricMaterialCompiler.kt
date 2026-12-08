@@ -58,7 +58,7 @@ class CompiledGastricMaterials(
 object GastricMaterialCompiler {
     private const val TAG = "GastricMatCompiler"
     private const val CACHE_DIR_NAME = "filament_materials"
-    private const val SHADER_ABI_REV = "f1811_v8_calibrated"
+    private const val SHADER_ABI_REV = "f1811_v8_calibrated_r2"
 
     fun compileAll(context: Context, engine: Engine): CompiledGastricMaterials {
         val targetApi = if (engine.backend == Engine.Backend.VULKAN) TargetApi.VULKAN else TargetApi.OPENGL
@@ -783,10 +783,12 @@ object GastricMaterialCompiler {
             refractedHdr += vec3(0.24, 0.23, 0.22) * meniscusRim * (0.28 + 0.72 * fresnel) * spotCone * fluidDepthAtten * (1.0 - foamWeight * 0.5);
 
             // Diffuse LED-lit surface albedo: near-zero for clear fasting water, creamy/amber for chyme/cola, bright pearl-white for lacy foam!
+            // Gentle near-lens (<2.5 cm) damping prevents heavy-fed turbid fluid/foam from blowing out to a white glare bar.
+            float nearFluidDamp = mix(0.32, 1.0, smoothstep(0.008, 0.032, camDist));
             vec3 foamTint = mix(vec3(0.92, 0.93, 0.95), vec3(0.84, 0.66, 0.46), colaFactor * 0.68);
-            vec3 suspAlbedo = fluidTint * mix(0.03, 0.72, smoothstep(0.10, 0.72, turbidity)) * mix(1.0, 0.42, colaFactor);
+            vec3 suspAlbedo = fluidTint * mix(0.03, 0.64, smoothstep(0.10, 0.72, turbidity)) * mix(1.0, 0.42, colaFactor);
             vec3 surfaceDiffuse = suspAlbedo * opacityFrac * (1.0 - foamWeight) + foamTint * foamWeight;
-            surfaceDiffuse *= fluidDepthAtten;
+            surfaceDiffuse *= fluidDepthAtten * nearFluidDamp;
 
             float edgeAlpha = clamp(smoothstep(0.00005, 0.00090, subDepth), 0.0, 1.0);
             float alpha = clamp(max(edgeAlpha, max(meniscusRim * 0.55, foamWeight * 0.92)), 0.0, 1.0);
