@@ -1076,6 +1076,11 @@ class GastricAnatomyContractTest {
         var minAntrumScale = 1f
         var minDuodScale = 1f
         var maxDuodScale = 1f
+        var maxSkDuod = 0f
+        var maxCombinedBodySqueeze = 0f
+        var maxCombinedAntrumSqueeze = 0f
+        var maxCombinedDuodSqueeze = 0f
+        var minDuodEffRadiusMm = Float.POSITIVE_INFINITY
         val rs = GastricRenderState().apply { motionIntensity = 1.40f }
 
         for (step in 0 until 200) {
@@ -1111,42 +1116,98 @@ class GastricAnatomyContractTest {
             assertTrue("livingMotion[2] antralSystole in [0,1]", frame.uniforms.livingMotion[2] in 0f..1f)
             assertTrue("livingMotion[3] duodSurge in [0,1]", frame.uniforms.livingMotion[3] in 0f..1f)
 
-            minBodyScale = minOf(
-                minBodyScale,
+            val bodyBone = minOf(
                 frame.boneDrives.radialScaleForBone("DEF_GC_Body_02"),
                 frame.boneDrives.radialScaleForBone("DEF_GC_Body_03"),
                 frame.boneDrives.radialScaleForBone("DEF_GC_Body_04"),
             )
-            minAntrumScale = minOf(
-                minAntrumScale,
+            val antrumBone = minOf(
                 frame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_01_GC"),
                 frame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_02_GC"),
                 frame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_03_GC"),
             )
-            minDuodScale = minOf(
-                minDuodScale,
-                frame.boneDrives.radialScaleForBone("DEF_Duod_D2"),
-                frame.boneDrives.radialScaleForBone("DEF_Duod_D3"),
+            val duodSupBone = frame.boneDrives.radialScaleForBone("DEF_Duod_SupFlex")
+            val duodD2Bone = frame.boneDrives.radialScaleForBone("DEF_Duod_D2")
+            val duodD3Bone = frame.boneDrives.radialScaleForBone("DEF_Duod_D3")
+            val skDuod = frame.shapeKeyWeight("SK_Duodenum_Segmentation")
+            val skBody = maxOf(
+                frame.shapeKeyWeight("SK_Peristalsis_PhaseA_UpperBody"),
+                frame.shapeKeyWeight("SK_Peristalsis_PhaseB_LowerBody"),
             )
-            maxDuodScale = maxOf(
-                maxDuodScale,
-                frame.boneDrives.radialScaleForBone("DEF_Duod_D2"),
-                frame.boneDrives.radialScaleForBone("DEF_Duod_D3"),
-            )
+            val skAntC = frame.shapeKeyWeight("SK_Peristalsis_PhaseC_MidAntrum")
+            val skAntD = frame.shapeKeyWeight("SK_Peristalsis_PhaseD_PrePyloric")
+
+            // Coordinated non-collapse Tier-1 bone & Tier-2 morph floors (prevents Tier-1+2+3 double-collapse!)
+            assertTrue("DEF_GC_Body_* must stay >= 0.64f (actual=$bodyBone)", bodyBone >= 0.64f - 1e-5f)
+            assertTrue("DEF_Ring_Antrum_*_GC must stay >= 0.52f (actual=$antrumBone)", antrumBone >= 0.52f - 1e-5f)
+            assertTrue("DEF_Duod_* must stay in 0.76..1.24 (D2=$duodD2Bone, D3=$duodD3Bone)", duodD2Bone in 0.76f..1.24f && duodD3Bone in 0.76f..1.24f)
+            assertTrue("SK_Duodenum_Segmentation must stay <= 0.50f (actual=$skDuod)", skDuod <= 0.50f + 1e-5f)
+            if (skAntC > 0.05f && skAntD > 0.05f) {
+                assertTrue("Distal Antrum PhaseC+PhaseD anti-overlap sum <= 0.48f (${skAntC + skAntD})", skAntC + skAntD <= 0.48f + 1e-4f)
+            }
+
+            minBodyScale = minOf(minBodyScale, bodyBone)
+            minAntrumScale = minOf(minAntrumScale, antrumBone)
+            minDuodScale = minOf(minDuodScale, duodD2Bone, duodD3Bone)
+            maxDuodScale = maxOf(maxDuodScale, duodD2Bone, duodD3Bone)
+            maxSkDuod = maxOf(maxSkDuod, skDuod)
+
+            // Combined 3-tier effective radial squeeze vs v4 SM_Stomach_Lumen_Runtime.glb morph amplitudes
+            val effBodyR = (50.0f - skBody * 18.1f) * bodyBone - 4.5f
+            val effAntrumR = (35.6f - maxOf(skAntC * 18.4f, skAntD * 14.6f)) * antrumBone - 5.5f
+            val effDuodR = (14.8f - skDuod * 9.8f) * duodSupBone - 2.6f
+            maxCombinedBodySqueeze = maxOf(maxCombinedBodySqueeze, 1f - effBodyR / 50.0f)
+            maxCombinedAntrumSqueeze = maxOf(maxCombinedAntrumSqueeze, 1f - effAntrumR / 35.6f)
+            maxCombinedDuodSqueeze = maxOf(maxCombinedDuodSqueeze, 1f - effDuodR / 14.8f)
+            minDuodEffRadiusMm = minOf(minDuodEffRadiusMm, effDuodR)
         }
 
         assertTrue("Multi-wave relay must keep primary & secondary waves visibly separated", sawMultiWaveSeparation)
         assertTrue("Asymmetric breathing must span full heave range ($minBreath..$maxBreath)", minBreath < -0.75f && maxBreath > 0.85f)
         assertTrue("Cardiac double-peak impulse must span systolic peak & diastole ($minHr..$maxHr)", minHr < -0.25f && maxHr > 0.80f)
         assertTrue("Terminal antral systole must surge strongly ($peakSystole)", peakSystole > 0.70f)
-        assertTrue("Body peristalsis must squeeze >= 30% (minScale=$minBodyScale <= 0.70)", minBodyScale <= 0.70f)
-        assertTrue("Antral constriction ring must squeeze >= 50% (minScale=$minAntrumScale <= 0.50)", minAntrumScale <= 0.50f)
+        assertTrue("Combined 3-tier Body peristalsis must squeeze >= 35% (actual=${maxCombinedBodySqueeze * 100}%)", maxCombinedBodySqueeze >= 0.35f)
+        assertTrue("Combined 3-tier Antral constriction ring must squeeze >= 55% (actual=${maxCombinedAntrumSqueeze * 100}%)", maxCombinedAntrumSqueeze >= 0.55f)
         assertTrue(
-            "Duodenal 10-12 cpm accordion segmentation must squeeze >= 25% & expand >= 15% ($minDuodScale..$maxDuodScale)",
-            minDuodScale <= 0.75f && maxDuodScale >= 1.15f,
+            "Combined 3-tier Duodenal accordion must squeeze >= 45% & expand pouch >= +18% (sq=${maxCombinedDuodSqueeze * 100}%, bone=$minDuodScale..$maxDuodScale, sk=$maxSkDuod)",
+            maxCombinedDuodSqueeze >= 0.45f && minDuodScale <= 0.84f && maxDuodScale >= 1.18f && maxSkDuod >= 0.30f,
+        )
+        assertTrue(
+            "Duodenum S6b effective lumen radius must stay strictly > r_off(1.25mm)+carry(2mm)+nearM(2mm) = 5.25mm (actual=${minDuodEffRadiusMm}mm)",
+            minDuodEffRadiusMm >= 5.25f,
         )
 
+        // Extreme 250% slider must also stay strictly inside non-collapse Tier-1/Tier-2 bounds!
+        val extremeState = GastricRenderState().apply {
+            motionIntensity = 2.5f
+            peristalsisWaveS = 0.455f
+            peristalsisWaveStrength = 1.0f
+            antralSystole = 1.0f
+            duodSurge = 1.0f
+            fluidEmptyingFlow = 1.0f
+            duodenalSegmentationPhase = 1.57f
+        }
+        val extFrame = extremeState.buildDeformationFrame(c)
+        assertTrue("250% DEF_Duod_D2 >= 0.76f", extFrame.boneDrives.radialScaleForBone("DEF_Duod_D2") >= 0.76f - 1e-5f)
+        assertTrue("250% SK_Duodenum_Segmentation <= 0.50f", extFrame.shapeKeyWeight("SK_Duodenum_Segmentation") <= 0.50f + 1e-5f)
+        assertTrue("250% DEF_Ring_Antrum_02_GC >= 0.52f", extFrame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_02_GC") >= 0.52f - 1e-5f)
+
         // 2. Organ-carried camera intimacy stays strictly wall-safe (> 2x nearM) even at 250% extreme carry & max free travel!
+        //    And in narrow Duodenum (st=6), lateral organ-carry is strictly capped <= 2.2 mm!
+        val duodBaseEye = GastricCameraRig.evaluateLivePose(stationPos = 6.0f, contract = c).eye
+        val duodCarryEye = GastricCameraRig.evaluateLivePose(
+            stationPos = 6.0f,
+            shakeX = 0.095f,
+            shakeY = -0.095f,
+            breathHeaveM = 0.0035f,
+            contract = c,
+        ).eye
+        val duodCarryDispM = (duodCarryEye - duodBaseEye).length()
+        assertTrue(
+            "Narrow Duodenum organ-carry must stay compact (<= 3.2 mm 3D, lateral <= 2.0 mm; actual=$duodCarryDispM m)",
+            duodCarryDispM <= 0.0032f,
+        )
+
         for (st in 1..6) {
             for (fwd in listOf(-0.065f, 0f, 0.065f)) {
                 val pose = GastricCameraRig.evaluateLivePose(

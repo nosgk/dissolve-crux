@@ -2149,24 +2149,26 @@ internal class LivingGastricPhysicsEngine(
             val aorticGain = if (sp in 0.7f..3.2f) 1.0f else 0.48f
             val cardiacBump = hrPulseWave * aorticGain
 
-            // 1. Soft-tissue lateral/vertical camera carry (up to ±5 mm in GastricCameraRig, strictly wall-safe!)
-            val audioSway = (0.014f + tremor * 0.026f + snap.audioEnvelope * 0.016f) * carryScale
+            // 1. Soft-tissue lateral/vertical camera carry (up to ±5 mm in Stomach; strictly capped <= 2.0 mm in narrow Duodenum!)
+            val duodNarrowClamp = ((sp - 5.2f) / 0.35f).coerceIn(0f, 1f)
+            val shakeLatLimit = 0.095f + (0.036f - 0.095f) * duodNarrowClamp // 0.036 * 0.055 = 1.98 mm <= 2.0 mm in D1-D3!
+            val audioSway = (0.014f + tremor * 0.026f + snap.audioEnvelope * 0.016f) * carryScale * (1f - duodNarrowClamp * 0.50f)
             val waveNudgeX = (sin(snap.peristalsisPhase * 1.05f + 0.4f) * gastricSurge * 0.036f +
-                duodOsc * snap.duodSurge * duodWeight * 0.044f) * carryScale.coerceAtMost(1.85f)
+                duodOsc * snap.duodSurge * duodWeight * 0.018f) * carryScale.coerceAtMost(1.85f)
             val waveNudgeY = (cos(snap.peristalsisPhase * 0.92f) * gastricSurge * 0.032f +
-                cos(duodCamPhase) * snap.duodSurge * duodWeight * 0.038f +
+                cos(duodCamPhase) * snap.duodSurge * duodWeight * 0.016f +
                 cardiacBump * 0.012f * carryScale.coerceAtMost(1.6f)) * carryScale.coerceAtMost(1.85f)
 
             camShakeX = (
                 (sin(snap.timeSec * 1.9f) * 0.52f + sin(snap.timeSec * 5.2f + 1.1f) * 0.26f +
                     sin(snap.timeSec * 11.4f) * 0.16f * tremor) * audioSway +
-                    waveNudgeX + b.stereoTilt * 0.014f * carryScale.coerceAtMost(1.5f)
-                ).coerceIn(-0.095f, 0.095f)
+                    waveNudgeX + b.stereoTilt * 0.014f * carryScale.coerceAtMost(1.5f) * (1f - duodNarrowClamp * 0.5f)
+                ).coerceIn(-shakeLatLimit, shakeLatLimit)
             camShakeY = (
                 (cos(snap.timeSec * 1.6f + 0.5f) * 0.52f + cos(snap.timeSec * 4.7f) * 0.26f +
                     cos(snap.timeSec * 10.2f) * 0.16f * tremor) * audioSway +
                     waveNudgeY
-                ).coerceIn(-0.095f, 0.095f)
+                ).coerceIn(-shakeLatLimit, shakeLatLimit)
 
             // 2. Organic roll coupled to diaphragmatic breathing, passing waves & duodenal accordion twist
             val breathRoll = snap.breathPhaseWave * 0.016f
@@ -2178,7 +2180,7 @@ internal class LivingGastricPhysicsEngine(
 
             // 3. Viscoelastic breathing heave, pitch/yaw rock, and brief dynamic FOV tightening as walls surge close!
             val targetBreathHeave = (snap.breathPhaseWave * 0.0021f + cardiacBump * 0.00035f) *
-                carryScale.coerceAtMost(1.55f)
+                carryScale.coerceAtMost(1.55f) * (1f - duodNarrowClamp * 0.55f)
             val targetOrganPitch = (snap.breathPhaseWave * 0.026f +
                 (gastricSurge - 0.35f) * 0.030f +
                 duodOsc * duodWeight * 0.034f +
