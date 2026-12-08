@@ -502,7 +502,7 @@ fun GastricEndoscopyVisualizer(
     var dragYawOffset by remember { mutableFloatStateOf(0f) }
     var dragPitchOffset by remember { mutableFloatStateOf(0f) }
     var freeCamForwardOffsetM by remember { mutableFloatStateOf(0f) }
-    var motionIntensity by remember { mutableFloatStateOf(1.0f) }
+    var motionIntensity by remember { mutableFloatStateOf(LivingGastricPhysicsEngine.DEFAULT_MOTION_INTENSITY) }
     var isFullscreen by remember { mutableStateOf(false) }
 
     // Pre-allocated 18-band spectrum scratch, coupled digestion + camera physics & lock-free GPU state
@@ -1712,7 +1712,8 @@ internal class LivingGastricPhysicsEngine(
         const val MAX_LOOK_PITCH_RAD: Float = 0.85f
         const val MAX_FREE_CAM_FORWARD_M: Float = 0.065f
         const val MIN_MOTION_INTENSITY: Float = 0.0f
-        const val MAX_MOTION_INTENSITY: Float = 2.0f
+        const val DEFAULT_MOTION_INTENSITY: Float = 1.40f
+        const val MAX_MOTION_INTENSITY: Float = 2.5f
         const val BODY_WALL_TRANSITION_DURATION_SEC: Float = 0.45f
     }
 
@@ -1750,7 +1751,7 @@ internal class LivingGastricPhysicsEngine(
             _freeCamForwardTarget = value.coerceIn(-MAX_FREE_CAM_FORWARD_M, MAX_FREE_CAM_FORWARD_M)
         }
 
-    @Volatile private var _motionIntensity: Float = 1.0f
+    @Volatile private var _motionIntensity: Float = DEFAULT_MOTION_INTENSITY
     var motionIntensity: Float
         get() = _motionIntensity
         set(value) {
@@ -1839,12 +1840,26 @@ internal class LivingGastricPhysicsEngine(
     val intraluminalPressureMmHg: Float get() = pressureSpring.value.coerceIn(4f, 180f)
     val mucusLakeVolumeMl: Int get() = latestDigestionSnapshot.fluidVolumeMl.roundToInt().coerceAtLeast(0)
 
-    // Subtle organic handheld endoscope micro-jitter (x, y, roll)
+    // Organ-carried camera motion springs (breathing heave, peristaltic/duodenal wall nudge, cardiac impulse & FOV squeeze)
+    private val camBreathHeaveSpring = OrganicViscoSpring(0f)
+    private val camOrganPitchSpring = OrganicViscoSpring(0f)
+    private val camOrganYawSpring = OrganicViscoSpring(0f)
+    private val camOrganFovSpring = OrganicViscoSpring(0f)
+
+    // Organic organ-carried endoscope displacement & tilt (x, y, roll, breath heave, pitch, yaw, FOV delta)
     var camShakeX: Float = 0f
         private set
     var camShakeY: Float = 0f
         private set
     var camRollRad: Float = 0f
+        private set
+    var camBreathHeaveM: Float = 0f
+        private set
+    var camOrganPitchRad: Float = 0f
+        private set
+    var camOrganYawRad: Float = 0f
+        private set
+    var camOrganFovDeltaDeg: Float = 0f
         private set
 
     // Zone-accurate, hysteresis-stabilized physiological motility state
@@ -1910,7 +1925,7 @@ internal class LivingGastricPhysicsEngine(
             max(profile.peakPressureMmHg - profile.basalPressureMmHg, 1f)).coerceIn(0f, 1f)
         val activeDigest = snap.phase != GastricDigestionPhase.FASTING_REST ||
             snap.totalVolumeMl > GastricDigestionEngine.FASTING_FLUID_ML + 12f ||
-            snap.activeParticleCount > 0
+            snap.bolusCount > 0 || snap.chymeCount > 0
         return ClinicalHudBarSnapshot(
             stationIndex = profile.stationIndex,
             tempTenths = (bodyTempC * 10f).roundToInt(),
@@ -1946,6 +1961,10 @@ internal class LivingGastricPhysicsEngine(
         target.camShakeX = camShakeX
         target.camShakeY = camShakeY
         target.camRollRad = camRollRad
+        target.camBreathHeaveM = camBreathHeaveM
+        target.camOrganPitchRad = camOrganPitchRad
+        target.camOrganYawRad = camOrganYawRad
+        target.camOrganFovDeltaDeg = camOrganFovDeltaDeg
         target.reverbWet = latestReverbWet
         target.bubbleActivity = snap.bubbleActivity
         target.reducedMotion = reducedMotion
@@ -1959,10 +1978,14 @@ internal class LivingGastricPhysicsEngine(
         target.bodyWallPreset = bodyWallPreset
         target.duodenumPreset = duodenumPreset
 
-        // Phase 2/4 Coupled Organ Motility (3.0 cpm Gastric + independent 11.5 cpm Duodenal)
+        // Phase 2/4/v4 Coupled Organ Motility (Multi-Wave 3.0 cpm Gastric + Breathing + Systole + 11.5 cpm Duodenal)
         target.rugaeContraction = snap.rugaeContraction
         target.peristalsisWaveS = snap.peristalsisWaveS
+        target.secondaryWaveS = snap.secondaryWaveS
         target.peristalsisWaveStrength = snap.peristalsisWaveStrength
+        target.breathPhaseWave = snap.breathPhaseWave
+        target.antralSystole = snap.antralSystole
+        target.duodSurge = snap.duodSurge
         target.cardiaAperture = snap.cardiaAperture
         target.esophagusWaveU = snap.esophagusWaveU
         target.esophagusWaveStrength = snap.esophagusWaveStrength
@@ -2074,28 +2097,108 @@ internal class LivingGastricPhysicsEngine(
             freeCamForwardSpring.velocity = 0f
         }
 
-        // 3. Subtle Organic Handheld Endoscope Micro-Tremor (scaled by user motionIntensity)
+        // 3. Organ-Carried Camera Motion: Breathing Heave + Passing Peristaltic/Duodenal Wall Nudge + Cardiac Impulse + Audio Sway
         val lowDelta = (b.lowBass - prevLowBass).coerceAtLeast(0f)
         prevLowBass += (b.lowBass - prevLowBass) * (dt * 7.5f).coerceAtMost(1f)
         val tremorTarget = if (active) {
-            (0.10f + b.lowBass * 0.34f + lowDelta * 0.95f + snap.audioBeatPulse * 0.20f).coerceIn(0.06f, 0.85f)
+            (0.14f + b.lowBass * 0.38f + lowDelta * 1.05f + snap.audioBeatPulse * 0.24f).coerceIn(0.08f, 0.95f)
         } else {
-            0.06f
+            0.10f
         }
         tremorSpring.step(tremorTarget, dt, stiffnessIn = 36f, stiffnessOut = 11f, dampingRatio = 0.82f)
-        val shakeScale = motionIntensity.coerceIn(0f, 1.5f)
+        val shakeScale = motionIntensity.coerceIn(0f, MAX_MOTION_INTENSITY)
         if (reducedMotion || shakeScale <= 1e-3f) {
             camShakeX = 0f
             camShakeY = 0f
             camRollRad = 0f
+            camBreathHeaveSpring.step(0f, dt, 14f, 14f, 0.95f)
+            camOrganPitchSpring.step(0f, dt, 14f, 14f, 0.95f)
+            camOrganYawSpring.step(0f, dt, 14f, 14f, 0.95f)
+            camOrganFovSpring.step(0f, dt, 14f, 14f, 0.95f)
+            camBreathHeaveM = 0f
+            camOrganPitchRad = 0f
+            camOrganYawRad = 0f
+            camOrganFovDeltaDeg = 0f
         } else {
-            val driftAmt = (0.008f + tremor * 0.015f) * shakeScale
-            camShakeX = (sin(snap.timeSec * 2.1f) * 0.58f + sin(snap.timeSec * 6.1f + 1.2f) * 0.24f +
-                sin(snap.timeSec * 13.5f) * 0.18f * tremor) * driftAmt
-            camShakeY = (cos(snap.timeSec * 1.8f + 0.5f) * 0.58f + cos(snap.timeSec * 5.4f) * 0.24f +
-                cos(snap.timeSec * 11.9f) * 0.18f * tremor) * driftAmt
-            camRollRad = ((sin(snap.timeSec * 0.82f) * 0.010f + sin(snap.timeSec * 3.2f) * 0.007f * tremor) * shakeScale)
-                .coerceIn(-0.024f, 0.024f)
+            val carryScale = shakeScale.coerceIn(0f, 2.25f)
+            val sp = stationPos
+            // Estimate camera's current axial s along GI tract for wave-proximity wall nudge coupling
+            val camS = when {
+                sp < 0.7f -> 0.08f
+                sp < 1.5f -> 0.08f
+                sp < 2.6f -> 0.135f + bodyZone * 0.120f
+                sp < 3.5f -> 0.3787f
+                sp < 4.5f -> 0.445f
+                sp < 5.3f -> 0.495f
+                else -> 0.56f + smoothDuodenumPreset * 0.15f
+            }
+            val inStomach = if (sp in 1.2f..5.35f) 1f else 0.25f
+            val dW1 = (camS - snap.peristalsisWaveS) / 0.075f
+            val dW2 = (camS - snap.secondaryWaveS) / 0.080f
+            val waveAtCam = max(kotlin.math.exp(-dW1 * dW1), 0.82f * kotlin.math.exp(-dW2 * dW2)) *
+                snap.peristalsisWaveStrength * inStomach
+            val systoleAtCam = if (sp in 2.6f..5.35f) snap.antralSystole else snap.antralSystole * 0.22f
+            val gastricSurge = (waveAtCam * 0.90f + systoleAtCam * 0.65f).coerceIn(0f, 1.35f)
+
+            val duodWeight = ((sp - 5.15f) / 0.45f).coerceIn(0f, 1f)
+            val duodCamPhase = snap.duodenalSegmentationPhase - smoothDuodenumPreset * 1.92f
+            val duodOsc = sin(duodCamPhase)
+            val duodSqueeze = (0.5f + 0.5f * duodOsc) * snap.duodSurge * duodWeight
+
+            // Cardiac/aortic micro-bump is strongest in Fundus/Upper Body near the descending aorta
+            val aorticGain = if (sp in 0.7f..3.2f) 1.0f else 0.48f
+            val cardiacBump = hrPulseWave * aorticGain
+
+            // 1. Soft-tissue lateral/vertical camera carry (up to ±5 mm in GastricCameraRig, strictly wall-safe!)
+            val audioSway = (0.014f + tremor * 0.026f + snap.audioEnvelope * 0.016f) * carryScale
+            val waveNudgeX = (sin(snap.peristalsisPhase * 1.05f + 0.4f) * gastricSurge * 0.036f +
+                duodOsc * snap.duodSurge * duodWeight * 0.044f) * carryScale.coerceAtMost(1.85f)
+            val waveNudgeY = (cos(snap.peristalsisPhase * 0.92f) * gastricSurge * 0.032f +
+                cos(duodCamPhase) * snap.duodSurge * duodWeight * 0.038f +
+                cardiacBump * 0.012f * carryScale.coerceAtMost(1.6f)) * carryScale.coerceAtMost(1.85f)
+
+            camShakeX = (
+                (sin(snap.timeSec * 1.9f) * 0.52f + sin(snap.timeSec * 5.2f + 1.1f) * 0.26f +
+                    sin(snap.timeSec * 11.4f) * 0.16f * tremor) * audioSway +
+                    waveNudgeX + b.stereoTilt * 0.014f * carryScale.coerceAtMost(1.5f)
+                ).coerceIn(-0.095f, 0.095f)
+            camShakeY = (
+                (cos(snap.timeSec * 1.6f + 0.5f) * 0.52f + cos(snap.timeSec * 4.7f) * 0.26f +
+                    cos(snap.timeSec * 10.2f) * 0.16f * tremor) * audioSway +
+                    waveNudgeY
+                ).coerceIn(-0.095f, 0.095f)
+
+            // 2. Organic roll coupled to diaphragmatic breathing, passing waves & duodenal accordion twist
+            val breathRoll = snap.breathPhaseWave * 0.016f
+            val waveRoll = sin(snap.peristalsisPhase * 0.85f) * gastricSurge * 0.032f +
+                duodOsc * snap.duodSurge * duodWeight * 0.042f
+            val audioRoll = sin(snap.timeSec * 2.8f) * 0.014f * tremor
+            camRollRad = ((breathRoll + waveRoll + audioRoll) * carryScale.coerceAtMost(1.75f))
+                .coerceIn(-0.088f, 0.088f)
+
+            // 3. Viscoelastic breathing heave, pitch/yaw rock, and brief dynamic FOV tightening as walls surge close!
+            val targetBreathHeave = (snap.breathPhaseWave * 0.0021f + cardiacBump * 0.00035f) *
+                carryScale.coerceAtMost(1.55f)
+            val targetOrganPitch = (snap.breathPhaseWave * 0.026f +
+                (gastricSurge - 0.35f) * 0.030f +
+                duodOsc * duodWeight * 0.034f +
+                cardiacBump * 0.007f) * carryScale.coerceAtMost(1.65f)
+            val targetOrganYaw = (sin(snap.peristalsisPhase * 0.78f + 1.2f) * gastricSurge * 0.028f +
+                cos(duodCamPhase) * duodWeight * 0.036f +
+                b.stereoTilt * 0.022f) * carryScale.coerceAtMost(1.65f)
+            // Negative FOV delta gently tightens lens as a contraction ring or duodenal accordion closes in!
+            val squeezePulse = max(gastricSurge * 0.72f, duodSqueeze * 0.95f)
+            val targetOrganFov = ((0.65f - squeezePulse * 3.8f + snap.breathPhaseWave * 0.55f) *
+                carryScale.coerceAtMost(1.45f)).coerceIn(-5.0f, 1.8f)
+
+            camBreathHeaveM = camBreathHeaveSpring.step(targetBreathHeave, dt, 10f, 8f, 0.90f)
+                .coerceIn(-0.0035f, 0.0035f)
+            camOrganPitchRad = camOrganPitchSpring.step(targetOrganPitch, dt, 11f, 8f, 0.88f)
+                .coerceIn(-0.088f, 0.088f)
+            camOrganYawRad = camOrganYawSpring.step(targetOrganYaw, dt, 11f, 8f, 0.88f)
+                .coerceIn(-0.080f, 0.080f)
+            camOrganFovDeltaDeg = camOrganFovSpring.step(targetOrganFov, dt, 9f, 6.5f, 0.92f)
+                .coerceIn(-5.2f, 2.0f)
         }
 
         // 4. Smooth Zone-Specific Luminal pH & Intraluminal Pressure (mmHg) from Digestion Engine

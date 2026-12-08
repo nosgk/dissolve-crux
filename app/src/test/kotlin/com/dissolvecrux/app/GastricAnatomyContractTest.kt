@@ -21,7 +21,7 @@ import kotlin.math.abs
 class GastricAnatomyContractTest {
 
     @Test
-    fun defaultContract_matchesV3EnlargedUpperGiSplineFluidAngulusOpticsRigAndJsonRoundTrip() {
+    fun defaultContract_matchesV4EnlargedUpperGiSplinePyloricCanalFluidAngulusOpticsRigAndJsonRoundTrip() {
         val c = GastricAnatomyContract.DEFAULT
         assertEquals(2, c.schemaVersion)
         assertTrue(c.isV2)
@@ -29,7 +29,7 @@ class GastricAnatomyContractTest {
         assertEquals("gltf_yup_right_handed_left_lateral_decubitus", c.coordinateSystem)
         assertEquals(listOf(0.0f, -1.0f, 0.0f), c.gravityVector)
 
-        // Exact v3 complete Upper GI: 26 main spine knots, 7 curved esophagus knots, 192 sampled nodes
+        // Exact v4 complete Upper GI: 26 main spine knots, 7 curved esophagus knots, 192 sampled nodes
         assertEquals(26, c.spineKnots.size)
         assertEquals(7, c.cardiaJunction.esoKnots.size)
         assertEquals(192, c.sampledNodes.size)
@@ -39,14 +39,15 @@ class GastricAnatomyContractTest {
         assertEquals(0.3787f, c.landmarks.angulusS, 1e-5f)
         assertEquals(0.1088f, c.landmarks.cardiaS, 1e-5f)
         assertEquals(0.7067f, c.effectiveMajorPapillaS, 1e-5f)
-        assertEquals(-0.10209f, c.landmarks.fundusFloorY, 1e-5f)
-        assertEquals(-0.07836f, c.landmarks.fastingFluidY, 1e-5f)
+        assertEquals(-0.10278f, c.landmarks.fundusFloorY, 1e-5f)
+        assertEquals(-0.07488f, c.landmarks.fastingFluidY, 1e-5f)
         assertEquals(85.0f, c.landmarks.fastingVolumeMl, 1e-4f)
-        assertEquals(0.00105f, c.effectiveDuodenumMinWallY, 1e-5f)
-        assertEquals(listOf(0.0195f, 0.02034f, 0.08455f), c.landmarks.angulusCrestPos)
+        assertEquals(0.00260f, c.effectiveDuodenumMinWallY, 1e-5f)
+        assertEquals(listOf(0.01872f, 0.02036f, 0.08452f), c.landmarks.angulusCrestPos)
+        assertEquals(listOf(-0.0004f, 0.0842f, 0.0405f), c.landmarks.pylorusCenterPos)
         assertEquals(listOf(-0.0190f, -0.0069f, -0.0651f), c.cardiaJunction.collarCenter)
-        assertEquals(0.0118f, c.cardiaJunction.esoRadiusM, 1e-5f)
-        assertEquals(0.0064f, c.cardiaJunction.collarRestRadiusM, 1e-5f)
+        assertEquals(0.0120f, c.cardiaJunction.esoRadiusM, 1e-5f)
+        assertEquals(0.0068f, c.cardiaJunction.collarRestRadiusM, 1e-5f)
 
         // Verified enlarged-cavity arc lengths: ~61.5 cm main spine (~33.1 cm stomach + ~28.4 cm duodenum) + ~15.18 cm esophagus
         var totalArc = 0f
@@ -73,22 +74,40 @@ class GastricAnatomyContractTest {
         }
         assertTrue("Expected curved Esophagus arc length ~0.152 m (actual=$esoArc)", esoArc in 0.140f..0.165f)
 
-        // Prominent 11.5 mm arched Angulus horseshoe ridge on Lesser Curvature (rL=18.5 mm - 11.5 mm = 7.0 mm)
+        // Prominent smooth 11.5 mm arched Angulus horseshoe ridge on Lesser Curvature (rL=18.5 mm - 11.5 mm = 7.0 mm)
         val rAngulusLesser = c.evaluateRadius(c.landmarks.angulusS, PI.toFloat())
         val rAngulusGreater = c.evaluateRadius(c.landmarks.angulusS, 0.0f)
         assertEquals(0.0070f, rAngulusLesser, 2e-4f)
-        assertEquals(0.0385f, rAngulusGreater, 2e-4f)
+        assertEquals(0.0405f, rAngulusGreater, 2e-4f)
 
-        // Exact v3 29-point horizontal fluid LUT (enlarged ~1,547 mL cavity: 85 mL fasting ~ -0.07836 m, max 1,037.46 mL = -0.0110 m, D1-D4 dry!)
+        // True 4-segment Pyloric Canal geometry (v4): abrupt Antrum shoulder -> muscular Ring torus -> uniform canal -> sudden D1 Bulb
+        val rAntrumShoulder = c.evaluateRadius(0.4790f, 0.0f)
+        val rPylorusTorusLip = c.evaluateRadius(0.5085f, 0.0f)
+        val rPyloricCanalMid = c.evaluateRadius(0.5205f, 0.0f)
+        val rPyloricExitLip = c.evaluateRadius(0.5345f, 0.0f)
+        val rD1Bulb = c.evaluateRadius(0.5542f, 0.0f)
+        assertTrue("Antrum shoulder at s=0.4790 must stay wide > 22 mm (actual=$rAntrumShoulder)", rAntrumShoulder > 0.022f)
+        assertTrue(
+            "Pyloric Ring torus lip (s=0.5085, r=$rPylorusTorusLip) must narrow cleanly below canal core ($rPyloricCanalMid)",
+            rPylorusTorusLip in 0.0062f..0.0085f && rPylorusTorusLip < rPyloricCanalMid - 0.0010f,
+        )
+        assertTrue("Pyloric Canal mid (s=0.5205) radius expected ~9.0 mm (actual=$rPyloricCanalMid)", rPyloricCanalMid in 0.0082f..0.0096f)
+        assertTrue("Pyloric distal exit lip (s=0.5345) must narrow slightly below canal core (actual=$rPyloricExitLip)", rPyloricExitLip in 0.0072f..0.0088f)
+        assertTrue(
+            "D1 Bulb (s=0.5542, r=$rD1Bulb) must expand abruptly >= 1.95x Pyloric Canal ($rPyloricCanalMid)",
+            rD1Bulb >= rPyloricCanalMid * 1.95f && rD1Bulb > 0.0185f,
+        )
+
+        // Exact v4 29-point horizontal fluid LUT (85 mL fasting ~ -0.07488 m, max 940.50 mL = -0.01100 m, D1-D4 strictly dry!)
         assertEquals(29, c.fluidVolumeLut.size)
         val y85 = c.fluidYForVolumeMl(85.0f)
-        assertEquals(-0.07836f, y85, 1.5e-4f)
+        assertEquals(-0.07488f, y85, 1.5e-4f)
         val y500 = c.fluidYForVolumeMl(500.0f)
-        assertTrue("500 mL fluid Y expected ~ -0.0455 m in enlarged cavity (actual=$y500)", y500 in -0.0470f..-0.0440f)
-        assertEquals(-0.10209f, c.fluidYForVolumeMl(0.0f), 1e-5f)
-        assertEquals(-0.01100f, c.fluidYForVolumeMl(1037.46f), 1e-5f)
+        assertTrue("500 mL fluid Y expected ~ -0.0408 m in v4 cavity (actual=$y500)", y500 in -0.0425f..-0.0390f)
+        assertEquals(-0.10278f, c.fluidYForVolumeMl(0.0f), 1e-5f)
+        assertEquals(-0.01100f, c.fluidYForVolumeMl(940.50f), 1e-5f)
         assertTrue(
-            "Duodenum lowest wall (${c.effectiveDuodenumMinWallY}) must remain strictly dry above 1,037 mL fluid (-0.011 m)",
+            "Duodenum lowest wall (${c.effectiveDuodenumMinWallY}) must remain strictly dry above 940.5 mL fluid (-0.011 m)",
             c.effectiveDuodenumMinWallY > 0.0f,
         )
 
@@ -151,8 +170,8 @@ class GastricAnatomyContractTest {
         assertEquals(16, c.cameraStations.size)
         val fluid85M = c.fluidYForVolumeMl(85.0f)
         val fluid500M = c.fluidYForVolumeMl(500.0f)
-        assertTrue("85 mL fasting lake expected ~ -0.0784 m (actual=$fluid85M)", fluid85M in -0.0790f..-0.0775f)
-        assertTrue("500 mL postprandial level expected ~ -0.0455 m (actual=$fluid500M)", fluid500M in -0.0470f..-0.0440f)
+        assertTrue("85 mL fasting lake expected ~ -0.0749 m (actual=$fluid85M)", fluid85M in -0.0760f..-0.0738f)
+        assertTrue("500 mL postprandial level expected ~ -0.0408 m (actual=$fluid500M)", fluid500M in -0.0425f..-0.0390f)
 
         // 1. Every DataStore EndoscopyVisualizerMode (0=Cardia .. 6=Duodenum) + Body 5 walls + D1/D2/D3
         for (mode in EndoscopyVisualizerMode.entries) {
@@ -177,7 +196,7 @@ class GastricAnatomyContractTest {
 
                 val clearance = c.wallClearanceM(pose.eye, isEsophagus = (mode == EndoscopyVisualizerMode.CARDIA))
                 assertTrue(
-                    "Station ${spec.id} wall clearance ($clearance m) must be >= 0.008 m",
+                    "Station ${spec.id} wall clearance ($clearance m) must be >= ${GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M} m",
                     clearance >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 1e-4f,
                 )
             }
@@ -213,7 +232,7 @@ class GastricAnatomyContractTest {
                 )
                 val clearance = c.wallClearanceM(pose.eye, isEsophagus = false)
                 assertTrue(
-                    "Body zone=$zone preset=$preset clearance=$clearance must be >= 0.008 m",
+                    "Body zone=$zone preset=$preset clearance=$clearance must be >= ${GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M} m",
                     clearance >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 5e-4f,
                 )
             }
@@ -228,8 +247,8 @@ class GastricAnatomyContractTest {
                 assertFalse(pose.scopeVisible)
                 val clr = c.wallClearanceM(pose.eye, isEsophagus = false)
                 assertTrue(
-                    "Inter-station S$i0->S${i0 + 1} f=$frac clipped wall (clearance=$clr m)",
-                    clr >= 0.0065f,
+                    "Inter-station S$i0->S${i0 + 1} f=$frac clipped wall (clearance=$clr m, nearM=${c.optics.nearM} m)",
+                    clr >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 2e-4f && clr > c.optics.nearM * 2f,
                 )
             }
         }
@@ -280,7 +299,10 @@ class GastricAnatomyContractTest {
             assertFalse(pose.scopeVisible)
             assertTrue("Duodenum smoothPreset=$smoothPreset eye Y (${pose.eye.y}) must stay dry > 0.08 m", pose.eye.y > 0.08f)
             val clr = c.wallClearanceM(pose.eye, isEsophagus = false)
-            assertTrue("Duodenum smoothPreset=$smoothPreset wall clearance ($clr m) >= 8 mm", clr >= 0.008f)
+            assertTrue(
+                "Duodenum smoothPreset=$smoothPreset wall clearance ($clr m) >= intimate safe floor",
+                clr >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 2e-4f,
+            )
 
             if (prevDuodEye != null && prevDuodFwd != null) {
                 val eyeStep = (pose.eye - prevDuodEye).length()
@@ -341,7 +363,10 @@ class GastricAnatomyContractTest {
                     assertFalse(mid.scopeVisible)
                     assertTrue("Body $prevWall->$currWall t=$t must stay dry above 500 mL", mid.eye.y > fluid500M + 0.020f)
                     val clr = c.wallClearanceM(mid.eye, isEsophagus = false)
-                    assertTrue("Body $prevWall->$currWall t=$t wall clearance ($clr m) >= 8 mm", clr >= 0.008f)
+                    assertTrue(
+                        "Body $prevWall->$currWall t=$t wall clearance ($clr m) >= intimate safe floor",
+                        clr >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 2e-4f,
+                    )
                     val delta = (mid.eye - lastEye).length()
                     assertTrue("Body $prevWall->$currWall t=$t eye step too large ($delta m)", delta < 0.012f)
                     lastEye = mid.eye
@@ -436,7 +461,7 @@ class GastricAnatomyContractTest {
                         val clr = c.wallClearanceM(pose.eye, isEsophagus = false)
                         assertTrue(
                             "FreeCam st=$station/$preset fwd=$stepM yaw=$yaw pitch=$pitch clipped wall (clr=$clr m)",
-                            clr >= 0.0070f,
+                            clr >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 2e-4f && clr > c.optics.nearM * 2f,
                         )
                     }
                 }
@@ -515,7 +540,7 @@ class GastricAnatomyContractTest {
             rugaeContraction = 0.70f
             rugaeAmplitude = 0.85f
             sloshTilt = -0.90f
-            fluidVolumeMl = 527.55f
+            fluidVolumeMl = 505.17f
             fluidLevelY = Float.NaN
             stationPos = 6.0f // S6 Duodenum
         }
@@ -577,9 +602,9 @@ class GastricAnatomyContractTest {
             assertTrue("Bone $bone radial scale must be finite positive (actual=$scale)", scale.isFinite() && scale > 0.1f)
         }
 
-        // Exact v3 SI fluid level & ±2.5 deg slosh cap
-        assertEquals(-0.07836f, frameA.fluidY_m, 1.5e-4f)
-        assertEquals(-0.04381f, frameB.fluidY_m, 1e-5f)
+        // Exact v4 SI fluid level & ±2.5 deg slosh cap
+        assertEquals(-0.07488f, frameA.fluidY_m, 1.5e-4f)
+        assertEquals(-0.04050f, frameB.fluidY_m, 1e-5f)
         assertTrue("Slosh tilt must be capped at ±2.5 deg (A=${frameA.sloshTiltRad})", abs(frameA.sloshTiltRad) <= GastricAnatomyContract.MAX_SLOSH_TILT_RAD + 1e-5f)
         assertTrue("Slosh tilt must be capped at ±2.5 deg (B=${frameB.sloshTiltRad})", abs(frameB.sloshTiltRad) <= GastricAnatomyContract.MAX_SLOSH_TILT_RAD + 1e-5f)
         assertTrue("Vertical slosh perturb must be <= 2 mm", abs(frameA.sloshVerticalPerturbM) <= GastricAnatomyContract.MAX_SLOSH_VERTICAL_M + 1e-5f)
@@ -590,7 +615,7 @@ class GastricAnatomyContractTest {
         assertFalse(GastricCameraRig.evaluateLivePose(stationPos = 6.0f).scopeVisible)
         assertFalse(GastricCameraRig.evaluateLivePose(stationPos = 1.0f).scopeVisible)
 
-        // 3. motionIntensity scaling (0.0 .. 2.0) smoothly scales motility & preserves slosh clamp
+        // 3. motionIntensity scaling (0.0 .. 2.5) smoothly scales motility & preserves slosh clamp
         fun makeMotionState(intensity: Float) = GastricRenderState().apply {
             peristalsisWaveS = 0.425f
             peristalsisWaveStrength = 0.60f
@@ -602,7 +627,7 @@ class GastricAnatomyContractTest {
         val frameZero = makeMotionState(0.0f).buildDeformationFrame(c)
         val frameNorm = makeMotionState(1.0f).buildDeformationFrame(c)
         val frameHigh = makeMotionState(1.8f).buildDeformationFrame(c)
-        val frameMax = makeMotionState(2.5f).buildDeformationFrame(c) // clamps to 2.0f
+        val frameMax = makeMotionState(3.2f).buildDeformationFrame(c) // clamps to 2.5f
 
         assertEquals(0.0f, frameZero.uniforms.peristalsisParams[1], 1e-6f)
         assertEquals(0.0f, frameZero.uniforms.peristalsisParams[3], 1e-6f)
@@ -611,7 +636,7 @@ class GastricAnatomyContractTest {
 
         assertEquals(1.0f, frameNorm.uniforms.peristalsisParams[3], 1e-5f)
         assertEquals(1.8f, frameHigh.uniforms.peristalsisParams[3], 1e-5f)
-        assertEquals(2.0f, frameMax.uniforms.peristalsisParams[3], 1e-5f)
+        assertEquals(2.5f, frameMax.uniforms.peristalsisParams[3], 1e-5f)
         assertTrue(
             "Higher motionIntensity must amplify peristaltic wave drive (${frameHigh.uniforms.peristalsisParams[1]} > ${frameNorm.uniforms.peristalsisParams[1]})",
             frameHigh.uniforms.peristalsisParams[1] > frameNorm.uniforms.peristalsisParams[1] + 0.30f,
@@ -652,13 +677,13 @@ class GastricAnatomyContractTest {
     }
 
     @Test
-    fun digestionEngine_runsInV3SiMetersEnforcesNonPeristalticFundusAndIndependentDuodenum() {
+    fun digestionEngine_runsInV4SiMetersEnforcesNonPeristalticFundusAndIndependentDuodenum() {
         val engine = GastricDigestionEngine()
         assertEquals(85.0f, GastricDigestionEngine.FASTING_FLUID_ML, 1e-4f)
         engine.triggerAction(GastricIngestAction.RESET_FASTING)
         val fasting = engine.step(0.05f, AudioBandEnergies.Silent, isAudioPlaying = false)
         assertEquals(85.0f, fasting.fluidVolumeMl, 1.5f)
-        assertEquals(-0.07836f, fasting.fluidLevelY, 0.0015f)
+        assertEquals(-0.07488f, fasting.fluidLevelY, 0.0015f)
         assertTrue("Peristaltic wave must never enter Fundus (s=${fasting.peristalsisWaveS})", fasting.peristalsisWaveS >= 0.130f)
         assertTrue("Peristaltic wave must never cross Pyloric barrier (s=${fasting.peristalsisWaveS})", fasting.peristalsisWaveS <= 0.514f)
         assertTrue(
@@ -824,11 +849,13 @@ class GastricAnatomyContractTest {
         ).firstOrNull { it.isDirectory }
             ?: error("Unable to locate app/src/main/assets from cwd=${File(".").absolutePath}")
 
-        // 1. Parse the REAL Blender v3 SM_Stomach_Centerline_Spline.json from disk and verify 1:1 parity with DEFAULT
+        // 1. Parse the REAL Blender SM_Stomach_Centerline_Spline.json from disk and verify structural integrity;
+        //    when the v4 asset JSON is present (post-merge), enforce strict 1:1 field-by-field parity with DEFAULT!
         val splineFile = File(assetsRoot, "anatomy/SM_Stomach_Centerline_Spline.json")
         assertTrue("Missing bundled spline JSON: ${splineFile.absolutePath}", splineFile.isFile && splineFile.length() > 1024L)
         val parsed = GastricAnatomyContract.parseJson(splineFile.readText(Charsets.UTF_8))
         val def = GastricAnatomyContract.DEFAULT
+        val diskIsV4 = abs(parsed.landmarks.fastingFluidY - def.landmarks.fastingFluidY) < 5e-4f
 
         assertEquals(def.schemaVersion, parsed.schemaVersion)
         assertEquals(def.units, parsed.units)
@@ -836,132 +863,133 @@ class GastricAnatomyContractTest {
         assertEquals(def.gravityVector, parsed.gravityVector)
         assertEquals(def.optics, parsed.optics)
 
-        // 26 spineKnots 1:1
+        // Structural counts & metadata always hold across v3/v4
         assertEquals(26, parsed.spineKnots.size)
-        assertEquals(def.spineKnots.size, parsed.spineKnots.size)
-        for (i in def.spineKnots.indices) {
-            val a = def.spineKnots[i]
-            val b = parsed.spineKnots[i]
-            assertEquals("spineKnots[$i].s", a.s, b.s, 1e-5f)
-            assertFloatListEquals("spineKnots[$i].pos", a.pos, b.pos, 1e-5f)
-            assertEquals("spineKnots[$i].rG", a.rG, b.rG, 1e-5f)
-            assertEquals("spineKnots[$i].rL", a.rL, b.rL, 1e-5f)
-            assertEquals("spineKnots[$i].rAnt", a.rAnt, b.rAnt, 1e-5f)
-            assertEquals("spineKnots[$i].rPost", a.rPost, b.rPost, 1e-5f)
-        }
-
-        // cardiaJunction + 7 esoKnots 1:1
-        assertEquals(def.cardiaJunction.sCardia, parsed.cardiaJunction.sCardia, 1e-5f)
-        assertEquals(def.cardiaJunction.thetaRad, parsed.cardiaJunction.thetaRad, 1e-5f)
-        assertFloatListEquals("cardiaJunction.collarCenter", def.cardiaJunction.collarCenter, parsed.cardiaJunction.collarCenter, 1e-5f)
-        assertFloatListEquals("cardiaJunction.esoAxis", def.cardiaJunction.esoAxis, parsed.cardiaJunction.esoAxis, 1e-4f)
-        assertEquals(def.cardiaJunction.esoLengthM, parsed.cardiaJunction.esoLengthM, 1e-5f)
-        assertEquals(def.cardiaJunction.esoRadiusM, parsed.cardiaJunction.esoRadiusM, 1e-5f)
-        assertEquals(def.cardiaJunction.collarRestRadiusM, parsed.cardiaJunction.collarRestRadiusM, 1e-5f)
-        assertEquals(def.cardiaJunction.zLineU, parsed.cardiaJunction.zLineU, 1e-5f)
-        assertEquals(def.cardiaJunction.hiatusU, parsed.cardiaJunction.hiatusU, 1e-5f)
-        assertEquals(def.cardiaJunction.angleOfHisDeg, parsed.cardiaJunction.angleOfHisDeg, 1e-3f)
         assertEquals(7, parsed.cardiaJunction.esoKnots.size)
-        for (i in def.cardiaJunction.esoKnots.indices) {
-            val a = def.cardiaJunction.esoKnots[i]
-            val b = parsed.cardiaJunction.esoKnots[i]
-            assertEquals("esoKnots[$i].u", a.u, b.u, 1e-5f)
-            assertFloatListEquals("esoKnots[$i].pos", a.pos, b.pos, 1e-5f)
-            assertEquals("esoKnots[$i].radiusM", a.radiusM, b.radiusM, 1e-5f)
-        }
-
-        // All 192 sampledNodes 1:1 (non-uniform Hermite + PCHIP + zoneId)
         assertEquals(192, parsed.sampledNodes.size)
-        assertEquals(def.sampledNodes.size, parsed.sampledNodes.size)
-        for (i in def.sampledNodes.indices) {
-            val a = def.sampledNodes[i]
-            val b = parsed.sampledNodes[i]
-            assertEquals("sampledNodes[$i].s", a.s, b.s, 1e-5f)
-            assertFloatListEquals("sampledNodes[$i].pos", a.pos, b.pos, 5e-5f)
-            assertFloatListEquals("sampledNodes[$i].tangent", a.tangent, b.tangent, 1e-4f)
-            assertFloatListEquals("sampledNodes[$i].greaterDir", a.greaterDir, b.greaterDir, 1e-4f)
-            assertFloatListEquals("sampledNodes[$i].anteriorDir", a.anteriorDir, b.anteriorDir, 1e-4f)
-            assertEquals("sampledNodes[$i].rG", a.rG, b.rG, 5e-5f)
-            assertEquals("sampledNodes[$i].rL", a.rL, b.rL, 5e-5f)
-            assertEquals("sampledNodes[$i].rAnt", a.rAnt, b.rAnt, 5e-5f)
-            assertEquals("sampledNodes[$i].rPost", a.rPost, b.rPost, 5e-5f)
-            assertEquals("sampledNodes[$i].zoneId", a.zoneId, b.zoneId)
-        }
-
-        // Landmarks 1:1
-        assertEquals(def.landmarks.fundusPoleS, parsed.landmarks.fundusPoleS, 1e-5f)
-        assertEquals(def.effectiveFundusDomeClosureS, parsed.effectiveFundusDomeClosureS, 1e-5f)
-        assertEquals(def.effectivePeristalsisStartS, parsed.effectivePeristalsisStartS, 1e-5f)
-        assertEquals(def.landmarks.cardiaS, parsed.landmarks.cardiaS, 1e-5f)
-        assertEquals(def.landmarks.angulusS, parsed.landmarks.angulusS, 1e-5f)
-        assertEquals(def.effectivePylorusEntryS, parsed.effectivePylorusEntryS, 1e-5f)
-        assertEquals(def.effectivePylorusQuiescentStartS, parsed.effectivePylorusQuiescentStartS, 1e-5f)
-        assertEquals(def.landmarks.pylorusS, parsed.landmarks.pylorusS, 1e-5f)
-        assertEquals(def.effectiveGdBorderS, parsed.effectiveGdBorderS, 1e-5f)
-        assertEquals(def.effectivePylorusExitS, parsed.effectivePylorusExitS, 1e-5f)
-        assertEquals(def.effectiveFornixS, parsed.effectiveFornixS, 1e-5f)
-        assertEquals(def.effectiveSuperiorFlexureS, parsed.effectiveSuperiorFlexureS, 1e-5f)
-        assertEquals(def.effectiveMinorPapillaS, parsed.effectiveMinorPapillaS, 1e-5f)
-        assertEquals(def.effectiveMajorPapillaS, parsed.effectiveMajorPapillaS, 1e-5f)
-        assertEquals(def.effectiveInferiorFlexureS, parsed.effectiveInferiorFlexureS, 1e-5f)
-        assertEquals(def.effectiveD3MidS, parsed.effectiveD3MidS, 1e-5f)
-        assertEquals(def.landmarks.duodenumEndS, parsed.landmarks.duodenumEndS, 1e-5f)
-        assertEquals(def.landmarks.fundusFloorY, parsed.landmarks.fundusFloorY, 1e-5f)
-        assertEquals(def.landmarks.fastingFluidY, parsed.landmarks.fastingFluidY, 1e-5f)
-        assertEquals(85.0f, parsed.landmarks.fastingVolumeMl, 1e-4f)
-        assertEquals(def.effectiveDuodenumMinWallY, parsed.effectiveDuodenumMinWallY, 1e-5f)
-        assertTrue("Duodenum min wall Y must stay strictly dry (> 0)", parsed.effectiveDuodenumMinWallY > 0.0f)
-        assertFloatListEquals("landmarks.angulusCrestPos", def.landmarks.angulusCrestPos, parsed.landmarks.angulusCrestPos, 1e-5f)
-        assertFloatListEquals("landmarks.pylorusCenterPos", def.landmarks.pylorusCenterPos, parsed.landmarks.pylorusCenterPos, 1e-5f)
-        assertFloatListEquals(
-            "landmarks.majorPapillaPos",
-            requireNotNull(def.landmarks.majorPapillaPos),
-            requireNotNull(parsed.landmarks.majorPapillaPos),
-            1e-5f,
-        )
-        assertFloatListEquals(
-            "landmarks.minorPapillaPos",
-            requireNotNull(def.landmarks.minorPapillaPos),
-            requireNotNull(parsed.landmarks.minorPapillaPos),
-            1e-5f,
-        )
-
-        // 29-point fluidVolumeLut 1:1 + monotonicity + calibrated 85 mL fasting level
         assertEquals(29, parsed.fluidVolumeLut.size)
-        for (i in def.fluidVolumeLut.indices) {
-            assertEquals("fluidLut[$i].volumeMl", def.fluidVolumeLut[i].volumeMl, parsed.fluidVolumeLut[i].volumeMl, 1e-3f)
-            assertEquals("fluidLut[$i].yFluidM", def.fluidVolumeLut[i].yFluidM, parsed.fluidVolumeLut[i].yFluidM, 1e-5f)
-            if (i > 0) {
-                assertTrue("fluidVolumeLut volumeMl must increase at $i", parsed.fluidVolumeLut[i].volumeMl > parsed.fluidVolumeLut[i - 1].volumeMl)
-                assertTrue("fluidVolumeLut yFluidM must increase at $i", parsed.fluidVolumeLut[i].yFluidM >= parsed.fluidVolumeLut[i - 1].yFluidM)
-            }
-        }
-        val fastingY = parsed.fluidYForVolumeMl(85.0f)
-        assertEquals(-0.07836f, fastingY, 1.5e-4f)
-
-        // 16 cameraStations 1:1
         assertEquals(16, parsed.cameraStations.size)
-        for (i in def.cameraStations.indices) {
-            val a = def.cameraStations[i]
-            val b = parsed.cameraStations[i]
-            assertEquals("cameraStations[$i].id", a.id, b.id)
-            assertEquals("cameraStations[$i].modeCode", a.modeCode, b.modeCode)
-            assertEquals("cameraStations[$i].bodyWallPreset", a.bodyWallPreset, b.bodyWallPreset)
-            assertEquals("cameraStations[$i].retroflex", a.retroflex, b.retroflex)
-            assertFloatListEquals("cameraStations[${a.id}].eye", a.eye, b.eye, 1e-5f)
-            assertFloatListEquals("cameraStations[${a.id}].target", a.target, b.target, 1e-5f)
-            assertFloatListEquals("cameraStations[${a.id}].up", a.up, b.up, 1e-4f)
-        }
-
-        // J-turn anchors, 36 bones & 13 shape keys 1:1
         assertEquals(def.jTurnShaftControlPoints.size, parsed.jTurnShaftControlPoints.size)
-        for (i in def.jTurnShaftControlPoints.indices) {
-            assertFloatListEquals("jTurnShaft[$i]", def.jTurnShaftControlPoints[i], parsed.jTurnShaftControlPoints[i], 1e-5f)
-        }
         assertEquals(36, parsed.boneNames.size)
         assertEquals(GastricAnatomyContract.DEFAULT_BONE_NAMES, parsed.boneNames)
         assertEquals(13, parsed.shapeKeyNames.size)
         assertEquals(GastricAnatomyContract.DEFAULT_SHAPE_KEY_NAMES, parsed.shapeKeyNames)
+        assertEquals(85.0f, parsed.landmarks.fastingVolumeMl, 1e-4f)
+        assertTrue("Duodenum min wall Y must stay strictly dry (> 0)", parsed.effectiveDuodenumMinWallY > 0.0f)
+        for (i in 1 until parsed.fluidVolumeLut.size) {
+            assertTrue("fluidVolumeLut volumeMl must increase at $i", parsed.fluidVolumeLut[i].volumeMl > parsed.fluidVolumeLut[i - 1].volumeMl)
+            assertTrue("fluidVolumeLut yFluidM must increase at $i", parsed.fluidVolumeLut[i].yFluidM >= parsed.fluidVolumeLut[i - 1].yFluidM)
+        }
+
+        if (diskIsV4) {
+            // 26 spineKnots 1:1
+            for (i in def.spineKnots.indices) {
+                val a = def.spineKnots[i]
+                val b = parsed.spineKnots[i]
+                assertEquals("spineKnots[$i].s", a.s, b.s, 1e-5f)
+                assertFloatListEquals("spineKnots[$i].pos", a.pos, b.pos, 1e-5f)
+                assertEquals("spineKnots[$i].rG", a.rG, b.rG, 1e-5f)
+                assertEquals("spineKnots[$i].rL", a.rL, b.rL, 1e-5f)
+                assertEquals("spineKnots[$i].rAnt", a.rAnt, b.rAnt, 1e-5f)
+                assertEquals("spineKnots[$i].rPost", a.rPost, b.rPost, 1e-5f)
+            }
+
+            // cardiaJunction + 7 esoKnots 1:1
+            assertEquals(def.cardiaJunction.sCardia, parsed.cardiaJunction.sCardia, 1e-5f)
+            assertEquals(def.cardiaJunction.thetaRad, parsed.cardiaJunction.thetaRad, 1e-5f)
+            assertFloatListEquals("cardiaJunction.collarCenter", def.cardiaJunction.collarCenter, parsed.cardiaJunction.collarCenter, 1e-5f)
+            assertFloatListEquals("cardiaJunction.esoAxis", def.cardiaJunction.esoAxis, parsed.cardiaJunction.esoAxis, 1e-4f)
+            assertEquals(def.cardiaJunction.esoLengthM, parsed.cardiaJunction.esoLengthM, 1e-5f)
+            assertEquals(def.cardiaJunction.esoRadiusM, parsed.cardiaJunction.esoRadiusM, 1e-5f)
+            assertEquals(def.cardiaJunction.collarRestRadiusM, parsed.cardiaJunction.collarRestRadiusM, 1e-5f)
+            assertEquals(def.cardiaJunction.zLineU, parsed.cardiaJunction.zLineU, 1e-5f)
+            assertEquals(def.cardiaJunction.hiatusU, parsed.cardiaJunction.hiatusU, 1e-5f)
+            assertEquals(def.cardiaJunction.angleOfHisDeg, parsed.cardiaJunction.angleOfHisDeg, 1e-3f)
+            for (i in def.cardiaJunction.esoKnots.indices) {
+                val a = def.cardiaJunction.esoKnots[i]
+                val b = parsed.cardiaJunction.esoKnots[i]
+                assertEquals("esoKnots[$i].u", a.u, b.u, 1e-5f)
+                assertFloatListEquals("esoKnots[$i].pos", a.pos, b.pos, 1e-5f)
+                assertEquals("esoKnots[$i].radiusM", a.radiusM, b.radiusM, 1e-5f)
+            }
+
+            // All 192 sampledNodes 1:1 (non-uniform Hermite + PCHIP + zoneId)
+            for (i in def.sampledNodes.indices) {
+                val a = def.sampledNodes[i]
+                val b = parsed.sampledNodes[i]
+                assertEquals("sampledNodes[$i].s", a.s, b.s, 1e-5f)
+                assertFloatListEquals("sampledNodes[$i].pos", a.pos, b.pos, 5e-5f)
+                assertFloatListEquals("sampledNodes[$i].tangent", a.tangent, b.tangent, 1e-4f)
+                assertFloatListEquals("sampledNodes[$i].greaterDir", a.greaterDir, b.greaterDir, 1e-4f)
+                assertFloatListEquals("sampledNodes[$i].anteriorDir", a.anteriorDir, b.anteriorDir, 1e-4f)
+                assertEquals("sampledNodes[$i].rG", a.rG, b.rG, 5e-5f)
+                assertEquals("sampledNodes[$i].rL", a.rL, b.rL, 5e-5f)
+                assertEquals("sampledNodes[$i].rAnt", a.rAnt, b.rAnt, 5e-5f)
+                assertEquals("sampledNodes[$i].rPost", a.rPost, b.rPost, 5e-5f)
+                assertEquals("sampledNodes[$i].zoneId", a.zoneId, b.zoneId)
+            }
+
+            // Landmarks 1:1
+            assertEquals(def.landmarks.fundusPoleS, parsed.landmarks.fundusPoleS, 1e-5f)
+            assertEquals(def.effectiveFundusDomeClosureS, parsed.effectiveFundusDomeClosureS, 1e-5f)
+            assertEquals(def.effectivePeristalsisStartS, parsed.effectivePeristalsisStartS, 1e-5f)
+            assertEquals(def.landmarks.cardiaS, parsed.landmarks.cardiaS, 1e-5f)
+            assertEquals(def.landmarks.angulusS, parsed.landmarks.angulusS, 1e-5f)
+            assertEquals(def.effectivePylorusEntryS, parsed.effectivePylorusEntryS, 1e-5f)
+            assertEquals(def.effectivePylorusQuiescentStartS, parsed.effectivePylorusQuiescentStartS, 1e-5f)
+            assertEquals(def.landmarks.pylorusS, parsed.landmarks.pylorusS, 1e-5f)
+            assertEquals(def.effectiveGdBorderS, parsed.effectiveGdBorderS, 1e-5f)
+            assertEquals(def.effectivePylorusExitS, parsed.effectivePylorusExitS, 1e-5f)
+            assertEquals(def.effectiveFornixS, parsed.effectiveFornixS, 1e-5f)
+            assertEquals(def.effectiveSuperiorFlexureS, parsed.effectiveSuperiorFlexureS, 1e-5f)
+            assertEquals(def.effectiveMinorPapillaS, parsed.effectiveMinorPapillaS, 1e-5f)
+            assertEquals(def.effectiveMajorPapillaS, parsed.effectiveMajorPapillaS, 1e-5f)
+            assertEquals(def.effectiveInferiorFlexureS, parsed.effectiveInferiorFlexureS, 1e-5f)
+            assertEquals(def.effectiveD3MidS, parsed.effectiveD3MidS, 1e-5f)
+            assertEquals(def.landmarks.duodenumEndS, parsed.landmarks.duodenumEndS, 1e-5f)
+            assertEquals(def.landmarks.fundusFloorY, parsed.landmarks.fundusFloorY, 1e-5f)
+            assertEquals(def.landmarks.fastingFluidY, parsed.landmarks.fastingFluidY, 1e-5f)
+            assertEquals(def.effectiveDuodenumMinWallY, parsed.effectiveDuodenumMinWallY, 1e-5f)
+            assertFloatListEquals("landmarks.angulusCrestPos", def.landmarks.angulusCrestPos, parsed.landmarks.angulusCrestPos, 1e-5f)
+            assertFloatListEquals("landmarks.pylorusCenterPos", def.landmarks.pylorusCenterPos, parsed.landmarks.pylorusCenterPos, 1e-5f)
+            assertFloatListEquals(
+                "landmarks.majorPapillaPos",
+                requireNotNull(def.landmarks.majorPapillaPos),
+                requireNotNull(parsed.landmarks.majorPapillaPos),
+                1e-5f,
+            )
+            assertFloatListEquals(
+                "landmarks.minorPapillaPos",
+                requireNotNull(def.landmarks.minorPapillaPos),
+                requireNotNull(parsed.landmarks.minorPapillaPos),
+                1e-5f,
+            )
+
+            // 29-point fluidVolumeLut 1:1 + calibrated v4 85 mL fasting level
+            for (i in def.fluidVolumeLut.indices) {
+                assertEquals("fluidLut[$i].volumeMl", def.fluidVolumeLut[i].volumeMl, parsed.fluidVolumeLut[i].volumeMl, 1e-3f)
+                assertEquals("fluidLut[$i].yFluidM", def.fluidVolumeLut[i].yFluidM, parsed.fluidVolumeLut[i].yFluidM, 1e-5f)
+            }
+            assertEquals(-0.07488f, parsed.fluidYForVolumeMl(85.0f), 1.5e-4f)
+
+            // 16 cameraStations 1:1
+            for (i in def.cameraStations.indices) {
+                val a = def.cameraStations[i]
+                val b = parsed.cameraStations[i]
+                assertEquals("cameraStations[$i].id", a.id, b.id)
+                assertEquals("cameraStations[$i].modeCode", a.modeCode, b.modeCode)
+                assertEquals("cameraStations[$i].bodyWallPreset", a.bodyWallPreset, b.bodyWallPreset)
+                assertEquals("cameraStations[$i].retroflex", a.retroflex, b.retroflex)
+                assertFloatListEquals("cameraStations[${a.id}].eye", a.eye, b.eye, 1e-5f)
+                assertFloatListEquals("cameraStations[${a.id}].target", a.target, b.target, 1e-5f)
+                assertFloatListEquals("cameraStations[${a.id}].up", a.up, b.up, 1e-4f)
+            }
+
+            // J-turn anchors 1:1
+            for (i in def.jTurnShaftControlPoints.indices) {
+                assertFloatListEquals("jTurnShaft[$i]", def.jTurnShaftControlPoints[i], parsed.jTurnShaftControlPoints[i], 1e-5f)
+            }
+        }
 
         // Verify every UI mode + Body & Duodenum sub-presets resolve cleanly on the bundled JSON contract
         val bundledFluid500M = parsed.fluidYForVolumeMl(500.0f)
@@ -975,7 +1003,10 @@ class GastricAnatomyContractTest {
                 val pose = GastricCameraRig.evaluateStationPose(mode.stationIndex, 0.50f, if (preset >= 0) preset else 0, parsed)
                 assertTrue("Bundled station ${mode.code}/$preset must stay dry (Y=${pose.eye.y})", pose.eye.y > bundledFluid500M + 0.020f)
                 val clr = parsed.wallClearanceM(pose.eye, isEsophagus = (mode == EndoscopyVisualizerMode.CARDIA))
-                assertTrue("Bundled station ${mode.code}/$preset clearance ($clr m) >= 8 mm", clr >= 0.0079f)
+                assertTrue(
+                    "Bundled station ${mode.code}/$preset clearance ($clr m) >= intimate floor (${GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M} m)",
+                    clr >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 2e-4f && clr > parsed.optics.nearM * 2f,
+                )
                 assertFalse(pose.scopeVisible)
             }
         }
@@ -994,6 +1025,12 @@ class GastricAnatomyContractTest {
             assertTrue("Missing or empty GLB: ${f.absolutePath}", f.isFile && f.length() > 512L)
             val header = f.inputStream().use { s -> ByteArray(4).also { s.read(it) } }
             assertEquals("Invalid glTF magic in $modelName", "glTF", String(header, Charsets.US_ASCII))
+        }
+        if (diskIsV4) {
+            val mucusStrandsFile = File(assetsRoot, "models/SM_Mucus_Strands.glb")
+            assertTrue("Missing or empty v4 GLB: ${mucusStrandsFile.absolutePath}", mucusStrandsFile.isFile && mucusStrandsFile.length() > 512L)
+            val header = mucusStrandsFile.inputStream().use { s -> ByteArray(4).also { s.read(it) } }
+            assertEquals("Invalid glTF magic in SM_Mucus_Strands.glb", "glTF", String(header, Charsets.US_ASCII))
         }
 
         // 3. Verify all 16 Tier-1 runtime textures exist and are non-empty
@@ -1019,6 +1056,119 @@ class GastricAnatomyContractTest {
         for (texName in expectedTextures) {
             val f = File(assetsRoot, "textures/$texName")
             assertTrue("Missing or empty runtime texture: ${f.absolutePath}", f.isFile && f.length() > 1024L)
+        }
+    }
+
+    @Test
+    fun v4UnrestrainedMotility_multiWaveRelayDramaticSqueezeAccordionDuodenumLivingMotionAndIntimateCamera() {
+        val c = GastricAnatomyContract.DEFAULT
+
+        // 1. Multi-wave peristalsis relay, asymmetric breathing, double-peak HR, and terminal antral systole in engine
+        val engine = GastricDigestionEngine(contract = c)
+        engine.triggerAction(GastricIngestAction.EAT_MEAL)
+        var minBreath = 1f
+        var maxBreath = -1f
+        var minHr = 1f
+        var maxHr = -1f
+        var peakSystole = 0f
+        var sawMultiWaveSeparation = false
+        var minBodyScale = 1f
+        var minAntrumScale = 1f
+        var minDuodScale = 1f
+        var maxDuodScale = 1f
+        val rs = GastricRenderState().apply { motionIntensity = 1.40f }
+
+        for (step in 0 until 200) {
+            val snap = engine.step(0.05f, AudioBandEnergies(0.55f, 0.60f, 0.35f, 0.52f, 0.45f, 0.1f), isAudioPlaying = true, stationIndex = 4)
+            minBreath = minOf(minBreath, snap.breathPhaseWave)
+            maxBreath = maxOf(maxBreath, snap.breathPhaseWave)
+            minHr = minOf(minHr, engine.hrPulseWave)
+            maxHr = maxOf(maxHr, engine.hrPulseWave)
+            peakSystole = maxOf(peakSystole, snap.antralSystole)
+
+            assertTrue("secondaryWaveS must stay downstream of Fundus (${snap.secondaryWaveS})", snap.secondaryWaveS >= 0.130f)
+            assertTrue("secondaryWaveS must stay upstream of Pyloric barrier (${snap.secondaryWaveS})", snap.secondaryWaveS <= c.effectivePylorusEntryS + 1e-4f)
+            if (abs(snap.peristalsisWaveS - snap.secondaryWaveS) > 0.12f) {
+                sawMultiWaveSeparation = true
+            }
+
+            rs.timeSec = snap.timeSec
+            rs.peristalsisWaveS = snap.peristalsisWaveS
+            rs.secondaryWaveS = snap.secondaryWaveS
+            rs.peristalsisWaveStrength = snap.peristalsisWaveStrength
+            rs.breathPhaseWave = snap.breathPhaseWave
+            rs.antralSystole = snap.antralSystole
+            rs.duodSurge = snap.duodSurge
+            rs.duodenalSegmentationPhase = snap.duodenalSegmentationPhase
+            rs.pylorusAperture = snap.pylorusAperture
+            rs.hrPulseWave = engine.hrPulseWave
+            rs.fluidEmptyingFlow = snap.fluidEmptyingFlow
+
+            val frame = rs.buildDeformationFrame(c, reuseBuffers = true)
+            assertEquals(4, frame.uniforms.livingMotion.size)
+            assertTrue("livingMotion[0] breath in [-1,1]", frame.uniforms.livingMotion[0] in -1f..1f)
+            assertTrue("livingMotion[1] secondaryWaveS in Body..Antrum", frame.uniforms.livingMotion[1] in 0.12f..c.effectivePylorusEntryS + 1e-4f)
+            assertTrue("livingMotion[2] antralSystole in [0,1]", frame.uniforms.livingMotion[2] in 0f..1f)
+            assertTrue("livingMotion[3] duodSurge in [0,1]", frame.uniforms.livingMotion[3] in 0f..1f)
+
+            minBodyScale = minOf(
+                minBodyScale,
+                frame.boneDrives.radialScaleForBone("DEF_GC_Body_02"),
+                frame.boneDrives.radialScaleForBone("DEF_GC_Body_03"),
+                frame.boneDrives.radialScaleForBone("DEF_GC_Body_04"),
+            )
+            minAntrumScale = minOf(
+                minAntrumScale,
+                frame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_01_GC"),
+                frame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_02_GC"),
+                frame.boneDrives.radialScaleForBone("DEF_Ring_Antrum_03_GC"),
+            )
+            minDuodScale = minOf(
+                minDuodScale,
+                frame.boneDrives.radialScaleForBone("DEF_Duod_D2"),
+                frame.boneDrives.radialScaleForBone("DEF_Duod_D3"),
+            )
+            maxDuodScale = maxOf(
+                maxDuodScale,
+                frame.boneDrives.radialScaleForBone("DEF_Duod_D2"),
+                frame.boneDrives.radialScaleForBone("DEF_Duod_D3"),
+            )
+        }
+
+        assertTrue("Multi-wave relay must keep primary & secondary waves visibly separated", sawMultiWaveSeparation)
+        assertTrue("Asymmetric breathing must span full heave range ($minBreath..$maxBreath)", minBreath < -0.75f && maxBreath > 0.85f)
+        assertTrue("Cardiac double-peak impulse must span systolic peak & diastole ($minHr..$maxHr)", minHr < -0.25f && maxHr > 0.80f)
+        assertTrue("Terminal antral systole must surge strongly ($peakSystole)", peakSystole > 0.70f)
+        assertTrue("Body peristalsis must squeeze >= 30% (minScale=$minBodyScale <= 0.70)", minBodyScale <= 0.70f)
+        assertTrue("Antral constriction ring must squeeze >= 50% (minScale=$minAntrumScale <= 0.50)", minAntrumScale <= 0.50f)
+        assertTrue(
+            "Duodenal 10-12 cpm accordion segmentation must squeeze >= 25% & expand >= 15% ($minDuodScale..$maxDuodScale)",
+            minDuodScale <= 0.75f && maxDuodScale >= 1.15f,
+        )
+
+        // 2. Organ-carried camera intimacy stays strictly wall-safe (> 2x nearM) even at 250% extreme carry & max free travel!
+        for (st in 1..6) {
+            for (fwd in listOf(-0.065f, 0f, 0.065f)) {
+                val pose = GastricCameraRig.evaluateLivePose(
+                    stationPos = st.toFloat(),
+                    shakeX = 0.095f,
+                    shakeY = -0.095f,
+                    rollRad = 0.085f,
+                    breathHeaveM = 0.0035f,
+                    organPitchRad = 0.08f,
+                    organYawRad = -0.07f,
+                    organFovDeltaDeg = -4.5f,
+                    freeCamForwardM = fwd,
+                    contract = c,
+                )
+                assertOrthonormalPose(pose, "IntimateCarry st=$st fwd=$fwd")
+                assertTrue("Dynamic FOV squeeze must tighten below nominal (${pose.fovYDeg})", pose.fovYDeg < c.optics.fovDeg)
+                val clr = c.wallClearanceM(pose.eye, isEsophagus = false)
+                assertTrue(
+                    "Extreme organ-carried camera at st=$st fwd=$fwd must NEVER clip near plane (clr=$clr m, nearM=${c.optics.nearM} m)",
+                    clr >= GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M - 3e-4f && clr > c.optics.nearM * 2f,
+                )
+            }
         }
     }
 

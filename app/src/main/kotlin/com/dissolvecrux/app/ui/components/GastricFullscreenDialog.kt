@@ -767,9 +767,13 @@ private fun FreeCameraAndMotionDeck(
     onNudgeFreeForward: (Float) -> Unit,
     onResetFreeCamera: () -> Unit,
 ) {
-    val intensityPct = (motionIntensity.coerceIn(0f, 2f) * 100f).roundToInt()
+    val intensityPct = (motionIntensity.coerceIn(
+        LivingGastricPhysicsEngine.MIN_MOTION_INTENSITY,
+        LivingGastricPhysicsEngine.MAX_MOTION_INTENSITY,
+    ) * 100f).roundToInt()
     val sliderAccent = when {
         intensityPct <= 2 -> OsdClinicalMuted
+        intensityPct >= 180 -> MucosaSalmonAccent
         intensityPct > 130 -> ColaAmberAccent
         else -> MucusClearCyan
     }
@@ -827,7 +831,7 @@ private fun FreeCameraAndMotionDeck(
             }
         }
 
-        // 1. Audio / Motility Intensity Slider (0%..200%, default 100%)
+        // 1. Audio / Motility Intensity Slider (0%..250%, default 140% deep immersion)
         Column(
             modifier = Modifier
                 .fillMaxWidth()

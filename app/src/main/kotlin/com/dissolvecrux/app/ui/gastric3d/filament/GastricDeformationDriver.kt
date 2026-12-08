@@ -27,7 +27,9 @@ class GastricDeformationDriver(
         val name: String,
         val entity: Int,
         val restLocalMatrix: FloatArray,
+        val isRoot: Boolean,
         val isFundus: Boolean,
+        val isUpperBody: Boolean,
         val isAngulus: Boolean,
         val compensatedParentName: String?,
     )
@@ -106,7 +108,9 @@ class GastricDeformationDriver(
                         name = boneName,
                         entity = entity,
                         restLocalMatrix = rest,
+                        isRoot = boneName == "DEF_Root",
                         isFundus = boneName == "DEF_Fundus_Base" || boneName == "DEF_Fundus_Dome",
+                        isUpperBody = boneName == "DEF_Body_01" || boneName == "DEF_Body_02",
                         isAngulus = boneName == "DEF_Angulus",
                         compensatedParentName = parentName,
                     ),
@@ -175,9 +179,9 @@ class GastricDeformationDriver(
                 val rawRadialScale = drives.radialScaleForBone(bone.name)
                 // Preserve gentle spine-chain scale on DEF_Pyloric_Canal so downstream 91-deg/92-deg
                 // duodenal flexures never receive anisotropic shear while DEF_Pylorus_Ring + SK_Pylorus_Closed_Stellate
-                // drive full stellate closure cleanly.
+                // drive full 4-stage zipper & stellate closure cleanly.
                 val desiredScale = if (bone.name == "DEF_Pyloric_Canal") {
-                    rawRadialScale.coerceIn(0.92f, 1.04f)
+                    rawRadialScale.coerceIn(0.90f, 1.05f)
                 } else {
                     rawRadialScale
                 }
@@ -185,33 +189,41 @@ class GastricDeformationDriver(
                 // Compensate child bones whose parent applies non-1.0 radial/uniform scale so:
                 // - Cardia LES pinch never collapses DEF_Esoph_01 -> DEF_Esoph_Hiatus -> DEF_Esoph_Thoracic onto S0/S0_HIATUS
                 // - DEF_Fundus_Dome never double-scales on top of DEF_Fundus_Base
-                // - DEF_Duod_Bulb..DEF_Duod_D4 never compound parent scales or clip narrow D2/D3 cameras
+                // - DEF_Duod_Bulb..DEF_Duod_D4 achieve unrestrained alternating 25-55% accordion squeezing & pouch expansion
+                //   without compounding parent scales or collapsing downstream chains!
                 val parentName = bone.compensatedParentName
                 val radialScale = if (parentName != null) {
                     val parentRaw = drives.radialScaleForBone(parentName)
                     val parentScale = if (parentName == "DEF_Pyloric_Canal") {
-                        parentRaw.coerceIn(0.92f, 1.04f)
+                        parentRaw.coerceIn(0.90f, 1.05f)
                     } else {
-                        parentRaw.coerceAtLeast(0.50f)
+                        parentRaw.coerceAtLeast(0.42f)
                     }
-                    (desiredScale / parentScale).coerceIn(0.65f, 1.65f)
+                    (desiredScale / parentScale).coerceIn(0.32f, 3.10f)
                 } else {
                     desiredScale
                 }
                 val pitchRad = when {
-                    // Hard physiological invariant: Fundus receives ONLY relaxation + breathing sway (0 peristalsis)
-                    bone.isFundus -> if (bone.name == "DEF_Fundus_Dome") drives.fundusBreathPitchRad else drives.fundusBreathPitchRad * 0.55f
+                    // Hard physiological invariant: Fundus receives ONLY relaxation + breathing heave + cardiac micro-pulse (0 peristalsis)
+                    bone.isFundus -> if (bone.name == "DEF_Fundus_Dome") {
+                        drives.fundusBreathPitchRad + drives.hrPulsePitchRad
+                    } else {
+                        drives.fundusBreathPitchRad * 0.62f + drives.hrPulsePitchRad * 0.72f
+                    }
+                    bone.isUpperBody -> drives.hrPulsePitchRad * 0.45f
                     bone.isAngulus -> drives.angulusFlexRad
                     else -> 0f
                 }
 
                 // Blender bone local axis Y is longitudinal; X/Z are radial cross-section axes
                 val axialScale = if (bone.isFundus) radialScale else 1.0f
-                buildLocalScalePitchMatrix(
+                val translateY = if (bone.isRoot) drives.organBreathHeaveY_m.coerceIn(-0.0032f, 0.0032f) else 0f
+                buildLocalScalePitchTranslateMatrix(
                     sx = radialScale,
                     sy = axialScale,
                     sz = radialScale,
                     pitchXRad = pitchRad,
+                    ty = translateY,
                     out = deltaMatrix,
                 )
                 multiplyMat4ColMajor(bone.restLocalMatrix, deltaMatrix, composedMatrix)
@@ -277,6 +289,15 @@ class GastricDeformationDriver(
         )
         mat.setParameter("scopeLight0", u.scopeLight0[0], u.scopeLight0[1], u.scopeLight0[2], u.scopeLight0[3])
         mat.setParameter("anatGates", u.anatGates[0], u.anatGates[1], u.anatGates[2], u.anatGates[3])
+        mat.setParameter("livingMotion", u.livingMotion[0], u.livingMotion[1], u.livingMotion[2], u.livingMotion[3])
+        // Shared livingMotion pack also drives gastricFluid breathing/systole ripple & foam surges
+        scene.fluidMatInst.setParameter(
+            "livingMotion",
+            u.livingMotion[0],
+            u.livingMotion[1],
+            u.livingMotion[2],
+            u.livingMotion[3],
+        )
     }
 
     companion object {
@@ -297,18 +318,19 @@ class GastricDeformationDriver(
             "DEF_Duod_D4" to "DEF_Duod_D3",
         )
 
-        /** Writes column-major `RotX(pitchXRad) * Scale(sx, sy, sz)` into [out] without allocations. */
-        private fun buildLocalScalePitchMatrix(
+        /** Writes column-major `T(0, ty, 0) * RotX(pitchXRad) * Scale(sx, sy, sz)` into [out] without allocations. */
+        private fun buildLocalScalePitchTranslateMatrix(
             sx: Float,
             sy: Float,
             sz: Float,
             pitchXRad: Float,
+            ty: Float,
             out: FloatArray,
         ) {
             val c = if (pitchXRad != 0f) cos(pitchXRad) else 1f
             val s = if (pitchXRad != 0f) sin(pitchXRad) else 0f
             out[0] = sx;  out[4] = 0f;      out[8] = 0f;       out[12] = 0f
-            out[1] = 0f;  out[5] = c * sy;  out[9] = -s * sz;  out[13] = 0f
+            out[1] = 0f;  out[5] = c * sy;  out[9] = -s * sz;  out[13] = ty
             out[2] = 0f;  out[6] = s * sy;  out[10] = c * sz;  out[14] = 0f
             out[3] = 0f;  out[7] = 0f;      out[11] = 0f;      out[15] = 1f
         }

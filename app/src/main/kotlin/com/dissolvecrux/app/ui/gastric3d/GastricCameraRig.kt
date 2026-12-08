@@ -16,9 +16,10 @@ import kotlin.math.sqrt
  * Pure-JVM clinical endoscopic camera rig operating strictly in glTF/Filament Y-Up SI meters
  * against [GastricAnatomyContract].
  *
- * Maps all 6 canonical stations (`0=Cardia .. 5=Pylorus`), Body sub-zones (`UPPER/MID/LOWER`),
- * and 5 Body wall presets (`PANORAMIC/GREATER/LESSER/ANTERIOR/POSTERIOR`) 1:1 to blueprint §3.5
- * while guaranteeing `>= 0.008 m` wall clearance, dry eye position above `500 mL` (`Y > -0.0180 m`),
+ * Maps all 7 canonical stations (`0=Cardia .. 6=Duodenum`), Body sub-zones (`UPPER/MID/LOWER`),
+ * 5 Body wall presets (`PANORAMIC/GREATER/LESSER/ANTERIOR/POSTERIOR`), and D1/D2/D3 Duodenum views
+ * while supporting visceral wall-intimate camera proximity (`>= 0.0045 m`, strictly `> nearM = 0.002 m`),
+ * organ-carried breathing/peristaltic/cardiac/duodenal motion, dry eye height above `500 mL`,
  * and smooth wall-safe Auto-Tour interpolation.
  *
  * Strictly zero `android.*` and zero `com.google.android.filament.*` imports.
@@ -55,8 +56,14 @@ object GastricCameraRig {
     /** Minimum dry eye height in SI meters (strictly above 500 mL postprandial fluid `-0.0180 m`). */
     const val MIN_DRY_EYE_Y_M = -0.0175f
 
-    /** Maximum handheld micro-tremor displacement in SI meters (`±1.2 mm`). */
-    private const val MAX_HANDHELD_SHAKE_M = 0.0012f
+    /** Maximum organ-carried soft-tissue camera displacement in SI meters (`±5.0 mm`, strictly wall-safe!). */
+    const val MAX_ORGAN_CARRY_M = 0.0050f
+
+    /** Maximum diaphragmatic breathing vertical heave carried onto the scope (`±3.5 mm`). */
+    private const val MAX_BREATH_HEAVE_M = 0.0035f
+
+    /** Wall-intimate safe clearance floor (`4.5 mm`, strictly `> nearM = 2.0 mm` so walls press close without clipping). */
+    const val INTIMATE_WALL_CLEARANCE_M = GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M
 
     data class CameraPose(
         val eye: AnatVec3,
@@ -106,6 +113,9 @@ object GastricCameraRig {
             shakeX = 0f,
             shakeY = 0f,
             rollRad = 0f,
+            breathHeaveM = 0f,
+            organPitchRad = 0f,
+            organYawRad = 0f,
             isRetroflexed = base.isRetroflexed,
             scopeVisible = false,
             fovYDeg = contract.optics.fovDeg,
@@ -118,7 +128,8 @@ object GastricCameraRig {
      * Evaluates the live interpolated endoscopic camera pose (SI meters) for any continuous
      * `stationPos in [0..6]`, continuous `smoothDuodenumPreset in [0..2]` (D1 -> D2 -> D3 spline glide),
      * smooth Body wall-preset crossfade, additive look rotation (`lookYaw`, `lookPitch`),
-     * and wall-safe free-camera forward/backward travel (`freeCamForwardM`).
+     * wall-safe free-camera forward/backward travel (`freeCamForwardM`), and visceral organ-carried
+     * breathing heave, peristaltic/duodenal wall nudge, cardiac micro-bump, and dynamic FOV squeeze.
      */
     fun evaluateLivePose(
         stationPos: Float,
@@ -136,6 +147,10 @@ object GastricCameraRig {
         bodyWallTransitionT: Float = 1.0f,
         freeCamForwardM: Float = 0f,
         fovBoostDeg: Float = 0f,
+        breathHeaveM: Float = 0f,
+        organPitchRad: Float = 0f,
+        organYawRad: Float = 0f,
+        organFovDeltaDeg: Float = 0f,
     ): CameraPose {
         val clamped = stationPos.coerceIn(0f, MAX_STATION_INDEX.toFloat())
         val idx0 = min(clamped.toInt(), MAX_STATION_INDEX - 1)
@@ -177,6 +192,11 @@ object GastricCameraRig {
         val targetDist = p0.targetDist + (p1.targetDist - p0.targetDist) * smoothT
 
         val isRetro = if (smoothT < 0.5f) p0.isRetroflexed else p1.isRetroflexed
+        val effectiveFovDeg = (
+            contract.optics.fovDeg +
+                fovBoostDeg.coerceIn(0f, 7.0f) +
+                organFovDeltaDeg.coerceIn(-5.5f, 2.5f)
+            ).coerceIn(92.0f, 114.0f)
 
         return finalizePose(
             eye = eye,
@@ -189,9 +209,12 @@ object GastricCameraRig {
             shakeX = shakeX,
             shakeY = shakeY,
             rollRad = rollRad,
+            breathHeaveM = breathHeaveM,
+            organPitchRad = organPitchRad,
+            organYawRad = organYawRad,
             isRetroflexed = isRetro,
             scopeVisible = false,
-            fovYDeg = (contract.optics.fovDeg + fovBoostDeg.coerceIn(0f, 7.0f)),
+            fovYDeg = effectiveFovDeg,
             contract = contract,
             stationPos = clamped,
         )
@@ -217,6 +240,10 @@ object GastricCameraRig {
         bodyWallTransitionT = state.bodyWallTransitionT,
         freeCamForwardM = state.freeCamForwardM,
         fovBoostDeg = state.transitionFovBoostDeg,
+        breathHeaveM = state.camBreathHeaveM,
+        organPitchRad = state.camOrganPitchRad,
+        organYawRad = state.camOrganYawRad,
+        organFovDeltaDeg = state.camOrganFovDeltaDeg,
     )
 
     private fun buildSmoothDuodenumPose(
@@ -365,19 +392,42 @@ object GastricCameraRig {
         s: Float,
         contract: GastricAnatomyContract,
     ): AnatVec3 {
-        val frame = contract.sampleCenterline(s)
-        val rel = rawEye - frame.pos
-        val g = rel.dot(frame.greaterDir)
-        val a = rel.dot(frame.anteriorDir)
-        val rDist = sqrt(g * g + a * a)
-        if (rDist < 1e-6f) return rawEye
-        val theta = atan2(a, g)
-        val wallR = contract.evaluateRadius(s, theta)
-        val maxAllowedR = (wallR - (GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M + 0.0004f)).coerceAtLeast(0.001f)
-        if (rDist <= maxAllowedR) return rawEye
-        val scale = maxAllowedR / rDist
-        val axialProj = rel.dot(frame.tangent)
-        return frame.pos + frame.tangent * axialProj + frame.greaterDir * (g * scale) + frame.anteriorDir * (a * scale)
+        var cur = rawEye
+        var curS = s
+        // 2-pass curvature-aware radial clamp ensures narrow bends (Pyloric Canal, D1/D2 flexures) stay >= 4.5 mm!
+        for (iter in 0 until 2) {
+            val frame = contract.sampleCenterline(curS)
+            val rel = cur - frame.pos
+            val g = rel.dot(frame.greaterDir)
+            val a = rel.dot(frame.anteriorDir)
+            val rDist = sqrt(g * g + a * a)
+            if (rDist < 1e-6f) break
+            val theta = atan2(a, g)
+            val wallR = contract.evaluateRadius(curS, theta)
+            // Wall-intimate safe clearance floor (~4.8 mm -> walls surge close to lens without ever touching nearM = 2.0 mm!)
+            val maxAllowedR = (wallR - (INTIMATE_WALL_CLEARANCE_M + 0.0003f)).coerceAtLeast(0.0008f)
+            if (rDist <= maxAllowedR) break
+            val scale = maxAllowedR / rDist
+            val axialProj = rel.dot(frame.tangent)
+            cur = frame.pos + frame.tangent * axialProj + frame.greaterDir * (g * scale) + frame.anteriorDir * (a * scale)
+            curS = closestCenterlineS(cur, contract)
+        }
+        return cur
+    }
+
+    private fun clampEsophagusSafe(
+        candidate: AnatVec3,
+        contract: GastricAnatomyContract,
+    ): AnatVec3 {
+        val esoCenter = contract.evaluateEsophagusCenter(0.16f)
+        val esoAxis = contract.cardiaJunction.esoAxisUnit
+        val relE = candidate - esoCenter
+        val axE = relE.dot(esoAxis).coerceIn(-0.045f, 0.045f)
+        val perpE = relE - esoAxis * relE.dot(esoAxis)
+        val maxR = 0.0045f
+        val pLen = perpE.length()
+        val safePerp = if (pLen > maxR) perpE * (maxR / pLen) else perpE
+        return esoCenter + esoAxis * axE + safePerp
     }
 
     private fun finalizePose(
@@ -391,6 +441,9 @@ object GastricCameraRig {
         shakeX: Float,
         shakeY: Float,
         rollRad: Float,
+        breathHeaveM: Float,
+        organPitchRad: Float,
+        organYawRad: Float,
         isRetroflexed: Boolean,
         scopeVisible: Boolean,
         fovYDeg: Float,
@@ -406,9 +459,11 @@ object GastricCameraRig {
         val baseRight = baseFwd.cross(safeUpHint).normalized()
         val baseUp = baseRight.cross(baseFwd).normalized()
 
-        // Generous free-camera look range (supports touch-drag + Fullscreen Up/Down/Left/Right controls!)
-        val clampedYaw = lookYaw.coerceIn(-1.25f, 1.25f)
-        val clampedPitch = lookPitch.coerceIn(-0.85f, 0.85f)
+        // Generous free-camera look range + organic breathing/peristaltic/duodenal pitch & yaw rock
+        val clampedYaw = (lookYaw.coerceIn(-1.25f, 1.25f) + organYawRad.coerceIn(-0.085f, 0.085f))
+            .coerceIn(-1.35f, 1.35f)
+        val clampedPitch = (lookPitch.coerceIn(-0.85f, 0.85f) + organPitchRad.coerceIn(-0.095f, 0.095f))
+            .coerceIn(-0.95f, 0.95f)
         val cy = cos(clampedYaw)
         val sy = sin(clampedYaw)
         val cp = cos(clampedPitch)
@@ -419,8 +474,9 @@ object GastricCameraRig {
         val finalFwd = (yawFwd * cp + baseUp * sp).normalized()
         val pitchedUp = (baseUp * cp - yawFwd * sp).normalized()
 
-        val cr = cos(rollRad)
-        val sr = sin(rollRad)
+        val clampedRoll = rollRad.coerceIn(-0.10f, 0.10f)
+        val cr = cos(clampedRoll)
+        val sr = sin(clampedRoll)
         val finalRight = (yawRight * cr + pitchedUp * sr).normalized()
         val finalUp = finalRight.cross(finalFwd).normalized()
 
@@ -429,16 +485,7 @@ object GastricCameraRig {
             val stepM = freeCamForwardM.coerceIn(-0.065f, 0.065f)
             val candidate = eye + finalFwd * stepM
             if (stationPos < 0.45f) {
-                // In Esophagus: clamp radially to esophagus tube
-                val esoCenter = contract.evaluateEsophagusCenter(0.16f)
-                val esoAxis = contract.cardiaJunction.esoAxisUnit
-                val relE = candidate - esoCenter
-                val axE = relE.dot(esoAxis).coerceIn(-0.045f, 0.045f)
-                val perpE = relE - esoAxis * relE.dot(esoAxis)
-                val maxR = 0.0045f
-                val pLen = perpE.length()
-                val safePerp = if (pLen > maxR) perpE * (maxR / pLen) else perpE
-                esoCenter + esoAxis * axE + safePerp
+                clampEsophagusSafe(candidate, contract)
             } else {
                 val candS = closestCenterlineS(candidate, contract)
                 clampEyeWallSafe(candidate, candS, contract)
@@ -447,10 +494,23 @@ object GastricCameraRig {
             eye
         }
 
-        // Scale handheld micro-tremor capped strictly at ±1.2 mm
-        val sx = (shakeX * 0.03f).coerceIn(-MAX_HANDHELD_SHAKE_M, MAX_HANDHELD_SHAKE_M)
-        val syOff = (shakeY * 0.03f).coerceIn(-MAX_HANDHELD_SHAKE_M, MAX_HANDHELD_SHAKE_M)
-        val finalEye = movedEye + finalRight * sx + finalUp * syOff
+        // Organ-carried soft-tissue camera carry (up to ±5.0 mm lateral/vertical + ±3.5 mm breathing heave)
+        // Re-clamped strictly wall-safe so walls brush intimately near the lens without EVER clipping nearM = 0.002 m!
+        val sx = (shakeX * 0.055f).coerceIn(-MAX_ORGAN_CARRY_M, MAX_ORGAN_CARRY_M)
+        val syOff = (shakeY * 0.055f).coerceIn(-MAX_ORGAN_CARRY_M, MAX_ORGAN_CARRY_M)
+        val heave = breathHeaveM.coerceIn(-MAX_BREATH_HEAVE_M, MAX_BREATH_HEAVE_M)
+        val carriedRaw = movedEye + finalRight * sx + finalUp * syOff + AnatVec3.UP * heave
+        val hasCarry = abs(sx) > 1e-6f || abs(syOff) > 1e-6f || abs(heave) > 1e-6f
+        val finalEye = if (hasCarry) {
+            if (stationPos < 0.45f) {
+                clampEsophagusSafe(carriedRaw, contract)
+            } else {
+                val carryS = closestCenterlineS(carriedRaw, contract)
+                clampEyeWallSafe(carriedRaw, carryS, contract)
+            }
+        } else {
+            movedEye
+        }
         val finalTarget = finalEye + finalFwd * max(targetDist, 0.015f)
 
         return CameraPose(
