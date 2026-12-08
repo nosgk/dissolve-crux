@@ -13,10 +13,13 @@ import com.google.android.filament.Texture
 import com.google.android.filament.TextureSampler
 import com.google.android.filament.gltfio.FilamentAsset
 import com.google.android.filament.gltfio.FilamentInstance
+import org.json.JSONObject
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.PI
 import kotlin.math.exp
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * Loads and manages the 6 runtime `.glb` models, Tier-1 sRGB/Linear textures,
@@ -168,7 +171,12 @@ class GastricFilamentScene(
         }
 
         // Load runtime .glb models (black Fundus endoscope shaft permanently disabled for pure unobstructed dome view!)
-        lumenAsset = loadSingleGlb(assets, "models/SM_Stomach_Lumen_Runtime.glb")?.also { asset ->
+        val lumenBuf = readAssetToDirectBuffer(assets, "models/SM_Stomach_Lumen_Runtime.glb")
+        val lumenBaseNormalQuats = lumenBuf?.let { extractGlbBaseNormalQuats(it) }
+        lumenAsset = lumenBuf?.let { createAssetFromBuffer(it, "models/SM_Stomach_Lumen_Runtime.glb") }?.also { asset ->
+            if (lumenBaseNormalQuats != null) {
+                populateMorphTargetBaseNormalQuats(asset, lumenBaseNormalQuats)
+            }
             bindMaterialToAllPrimitives(asset.renderableEntities, mucosaMatInst)
             session.opaqueScene.addEntities(asset.entities)
         }
@@ -449,6 +457,10 @@ class GastricFilamentScene(
 
     private fun loadSingleGlb(assets: AssetManager, path: String): FilamentAsset? {
         val buf = readAssetToDirectBuffer(assets, path) ?: return null
+        return createAssetFromBuffer(buf, path)
+    }
+
+    private fun createAssetFromBuffer(buf: ByteBuffer, path: String): FilamentAsset? {
         val asset = session.assetLoader.createAsset(buf)
         if (asset == null) {
             Log.w(TAG, "Failed to parse glb asset: $path")
@@ -457,6 +469,119 @@ class GastricFilamentScene(
         session.resourceLoader.loadResources(asset)
         asset.releaseSourceData()
         return asset
+    }
+
+    /**
+     * Parses `meshes[0].primitives[0].attributes.NORMAL` (`VEC3 float32`) directly from a glTF 2.0
+     * binary `.glb` buffer and packs each unit normal into Filament's exact `short4` quaternion
+     * (`toTangentFrame(q, n)` -> `(n_i - baseN) == 0`).
+     *
+     * Workaround for Filament 1.81.1 `gltfio` allocating `MorphTargetBuffer` with `hasTangents=true`
+     * and zeroed `short4(0,0,0,0)` on `POSITION`-only morph targets (which unpacks to `(0,0,+1)` and
+     * flips `+Z`-facing lumen normals dark whenever morph weights are non-zero).
+     */
+    private fun extractGlbBaseNormalQuats(glbBuf: ByteBuffer): Pair<Int, ShortArray>? = runCatching {
+        val buf = glbBuf.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+        buf.rewind()
+        if (buf.remaining() < 28) return null
+        val magic = buf.int
+        val version = buf.int
+        buf.int // total length
+        if (magic != 0x46546C67 || version != 2) return null
+
+        val jsonLen = buf.int
+        val jsonType = buf.int
+        if (jsonType != 0x4E4F534A || jsonLen <= 0 || buf.remaining() < jsonLen) return null
+        val jsonBytes = ByteArray(jsonLen)
+        buf.get(jsonBytes)
+
+        if (buf.remaining() < 8) return null
+        val binLen = buf.int
+        val binType = buf.int
+        if (binType != 0x004E4942 || binLen <= 0 || buf.remaining() < binLen) return null
+        val binStart = buf.position()
+
+        val root = JSONObject(String(jsonBytes, Charsets.UTF_8))
+        val attrs = root.getJSONArray("meshes")
+            .getJSONObject(0)
+            .getJSONArray("primitives")
+            .getJSONObject(0)
+            .getJSONObject("attributes")
+        if (!attrs.has("NORMAL")) return null
+
+        val accIdx = attrs.getInt("NORMAL")
+        val accessor = root.getJSONArray("accessors").getJSONObject(accIdx)
+        if (accessor.optString("type") != "VEC3" || accessor.optInt("componentType") != 5126) return null
+        val vCount = accessor.getInt("count")
+        val bvIdx = accessor.getInt("bufferView")
+        val bv = root.getJSONArray("bufferViews").getJSONObject(bvIdx)
+        val byteOffset = bv.optInt("byteOffset", 0) + accessor.optInt("byteOffset", 0)
+        val stride = bv.optInt("byteStride", 12).coerceAtLeast(12)
+        if (vCount <= 0 || byteOffset < 0 || byteOffset + (vCount - 1) * stride + 12 > binLen) return null
+
+        val quats = ShortArray(vCount * 4)
+        for (v in 0 until vCount) {
+            val pos = binStart + byteOffset + v * stride
+            var nx = buf.getFloat(pos)
+            var ny = buf.getFloat(pos + 4)
+            var nz = buf.getFloat(pos + 8)
+            val len = sqrt(nx * nx + ny * ny + nz * nz)
+            if (len > 1e-6f) {
+                nx /= len
+                ny /= len
+                nz /= len
+            } else {
+                nx = 0f
+                ny = 0f
+                nz = 1f
+            }
+
+            val qx: Float
+            val qy: Float
+            val qz: Float
+            val qw: Float
+            if (nz >= -0.999999f) {
+                val s = sqrt(2f * (1f + nz))
+                qx = -ny / s
+                qy = nx / s
+                qz = 0f
+                qw = 0.5f * s
+            } else {
+                qx = 1f
+                qy = 0f
+                qz = 0f
+                qw = 0f
+            }
+
+            val out = v * 4
+            quats[out + 0] = (qx * 32767f).roundToInt().coerceIn(-32767, 32767).toShort()
+            quats[out + 1] = (qy * 32767f).roundToInt().coerceIn(-32767, 32767).toShort()
+            quats[out + 2] = (qz * 32767f).roundToInt().coerceIn(-32767, 32767).toShort()
+            quats[out + 3] = (qw * 32767f).roundToInt().coerceIn(-32767, 32767).toShort()
+        }
+        vCount to quats
+    }.onFailure { err ->
+        Log.w(TAG, "Failed to extract base normal quats from lumen GLB: ${err.message}")
+    }.getOrNull()
+
+    /** Uploads base normal quaternions to every morph target tangent slice so `(n_i - baseN) == 0`. */
+    private fun populateMorphTargetBaseNormalQuats(asset: FilamentAsset, normalData: Pair<Int, ShortArray>) {
+        val (vCount, quats) = normalData
+        val rm = session.engine.renderableManager
+        for (entity in asset.renderableEntities) {
+            val ri = rm.getInstance(entity)
+            if (ri == 0) continue
+            val mtb = rm.getMorphTargetBuffer(ri) ?: continue
+            if (!mtb.hasTangents()) continue
+            if (mtb.vertexCount != vCount) {
+                Log.w(TAG, "MorphTargetBuffer vertexCount=${mtb.vertexCount} != GLB NORMAL count=$vCount; skipping quat fill")
+                continue
+            }
+            for (t in 0 until mtb.count) {
+                mtb.setTangentsAt(session.engine, t, quats, vCount, 0)
+            }
+            Log.i(TAG, "Populated MorphTargetBuffer base normal quats (verts=$vCount, targets=${mtb.count}, hasTangents=${mtb.hasTangents()})")
+        }
     }
 
     private fun loadOptionalGlb(assets: AssetManager, path: String): FilamentAsset? {
@@ -583,7 +708,7 @@ class GastricFilamentScene(
         private const val TAG = "GastricFilamentScene"
         private const val BASE_LED_CANDELA = 9.0f
         // Per-station LED gain: [Cardia, Fundus, Body, Angulus, Antrum, Pylorus, Duodenum]
-        private val STATION_ZONE_GAINS = floatArrayOf(0.32f, 1.30f, 1.38f, 0.95f, 0.76f, 0.40f, 0.36f)
+        private val STATION_ZONE_GAINS = floatArrayOf(0.18f, 1.32f, 1.38f, 0.95f, 0.68f, 0.36f, 0.36f)
         const val SOLID_POOL_SIZE = 24
         const val CHYME_POOL_SIZE = 20
         const val DROPLET_POOL_SIZE = 32
