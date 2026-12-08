@@ -130,10 +130,10 @@ class GastricBolusInstancer(
                 val tanY = packedScratch[base + 13]
                 val tanZ = packedScratch[base + 14]
 
-                // Approximate sRGB -> Linear RGB for physically accurate AgX albedo tint
-                val linR = sr * sr
-                val linG = sg * sg
-                val linB = sb * sb
+                // Accurate ~2.2 gamma sRGB -> Linear RGB for physically rich AgX dark-cavity chyme & droplet shading
+                val linR = sr * sr * (0.85f + 0.15f * sr)
+                val linG = sg * sg * (0.85f + 0.15f * sg)
+                val linB = sb * sb * (0.85f + 0.15f * sb)
 
                 val slot: PooledSlot
                 val variantIdx: Int
@@ -143,31 +143,31 @@ class GastricBolusInstancer(
                         if (usedSolid >= solidSlots.size) continue
                         slot = solidSlots[usedSolid++]
                         variantIdx = 0
-                        tintW = (0.72f + dissolve * 0.25f).coerceIn(0f, 1f)
+                        tintW = (0.78f + dissolve * 0.20f).coerceIn(0f, 1f)
                     }
                     3 -> { // MEAL_BOLUS
                         if (usedSolid >= solidSlots.size) continue
                         slot = solidSlots[usedSolid++]
                         variantIdx = 1 + ((phase * 7.0f).toInt() and 1)
-                        tintW = (0.68f + dissolve * 0.28f).coerceIn(0f, 1f)
+                        tintW = (0.76f + dissolve * 0.22f).coerceIn(0f, 1f)
                     }
                     4 -> { // CHYME_GLOB
                         if (usedChyme >= chymeSlots.size) continue
                         slot = chymeSlots[usedChyme++]
                         variantIdx = if (dissolve > 0.80f) 2 else ((phase * 5.0f).toInt() and 1)
-                        tintW = 0.88f
+                        tintW = 0.94f
                     }
                     6 -> { // CO2_BUBBLE
                         if (usedDroplet >= dropletSlots.size) continue
                         slot = dropletSlots[usedDroplet++]
                         variantIdx = 1
-                        tintW = sa.coerceIn(0.18f, 0.78f)
+                        tintW = sa.coerceIn(0.22f, 0.82f)
                     }
                     else -> { // WATER_STREAM (0), COLA_FIZZ (1), ACID_DROPLET (5)
                         if (usedDroplet >= dropletSlots.size) continue
                         slot = dropletSlots[usedDroplet++]
                         variantIdx = 0
-                        tintW = sa.coerceIn(0.24f, 0.85f)
+                        tintW = sa.coerceIn(0.28f, 0.88f)
                     }
                 }
 

@@ -152,24 +152,26 @@ class GastricFilamentSession private constructor(
 
         renderer.clearOptions = Renderer.ClearOptions().apply {
             clear = true
-            clearColor = doubleArrayOf(0.012, 0.008, 0.010, 1.0)
+            clearColor = doubleArrayOf(0.004, 0.0015, 0.0025, 1.0)
             discard = true
         }
 
-        // Intracavity warm plum-rose 3-band SH bounce lighting (#361B20 - #4A2528, zero cmgen needed)
+        // Dark-cavity intracavity plum-crimson 3-band SH bounce (low ~640 lm/m² so unlit crevices,
+        // behind-Angulus chambers & deep lumens fall into authentic endoscopic darkness)
         indirectLight = IndirectLight.Builder()
             .irradiance(3, GASTRIC_PLUM_ROSE_SH)
-            .intensity(4200f)
+            .intensity(640f)
             .build(engine)
 
         skybox = Skybox.Builder()
-            .color(0.012f, 0.008f, 0.010f, 1.0f)
+            .color(0.004f, 0.0015f, 0.0025f, 1.0f)
             .build(engine)
 
         colorGrading = ColorGrading.Builder()
             .toneMapper(ToneMapper.Agx(ToneMapper.Agx.AgxLook.NONE))
-            .contrast(1.04f)
-            .saturation(0.96f)
+            .contrast(1.10f)
+            .saturation(1.02f)
+            .vibrance(0.06f)
             .build(engine)
 
         // Perspective endoscopy camera (104 deg 1:1, near 2 mm, far 80 cm) + screen-space lens camera
@@ -225,7 +227,7 @@ class GastricFilamentSession private constructor(
             antiAliasing = View.AntiAliasing.NONE
         }
 
-        // View 2: FluidAndBloomView -> RT_Composite (RGBA8, lightweight AgX ToneMapper; 4-level Bloom & FXAA disabled for 90 FPS!)
+        // View 2: FluidAndBloomView -> RT_Composite (RGBA8, AgX ToneMapper + lightweight 3-level specular micro-halation Bloom)
         fluidBloomView = engine.createView().apply {
             setName("FluidAndBloomView")
             scene = fluidScene
@@ -234,7 +236,13 @@ class GastricFilamentSession private constructor(
             setShadowingEnabled(false)
             colorGrading = this@GastricFilamentSession.colorGrading
             bloomOptions = View.BloomOptions().apply {
-                enabled = false
+                enabled = true
+                strength = 0.16f
+                threshold = true
+                highlight = 24.0f
+                levels = 3
+                resolution = 256
+                quality = View.QualityLevel.LOW
             }
             antiAliasing = View.AntiAliasing.NONE
             dithering = View.Dithering.NONE
@@ -260,7 +268,7 @@ class GastricFilamentSession private constructor(
         fluidScene.addEntity(backdropEntity)
 
         lensMatInst = materials.lensEndoscope.createInstance().apply {
-            setParameter("lensParams", 0f, 0.24f, 0.0012f, 1.0f)
+            setParameter("lensParams", 0f, 0.30f, 0.0013f, 1.0f)
         }
         lensEntity = createFullscreenEntity(lensMatInst, priority = 0)
         lensScene.addEntity(lensEntity)
@@ -356,8 +364,8 @@ class GastricFilamentSession private constructor(
         lastFrameStartNs = cpuStartNs
 
         onPrepareFrame(this)
-        val vig = (0.22f + transitionVignetteBoost.coerceIn(0f, 0.16f))
-        lensMatInst.setParameter("lensParams", timeSec % 1000f, vig, 0.0010f, 1.0f)
+        val vig = (0.30f + transitionVignetteBoost.coerceIn(0f, 0.18f))
+        lensMatInst.setParameter("lensParams", timeSec % 1000f, vig, 0.0013f, 1.0f)
 
         if (!renderer.beginFrame(sc, frameTimeNanos)) return false
         renderer.render(opaqueView)
@@ -678,17 +686,17 @@ class GastricFilamentSession private constructor(
             return vb to ib
         }
 
-        // 3-band SH warm plum-rose intracavity bounce radiance (#361B20 -> #4A2528 in linear RGB)
+        // 3-band SH deep plum-crimson intracavity bounce radiance (rich dark burgundy shadows, zero pastel wash)
         private val GASTRIC_PLUM_ROSE_SH = floatArrayOf(
-            0.165f, 0.058f, 0.062f,   // L00 (ambient base)
-            0.018f, 0.008f, 0.009f,   // L1-1 (+Y slightly brighter Lesser/Antrum)
-            -0.010f, -0.004f, -0.004f, // L10
-            0.012f, 0.005f, 0.005f,   // L11
-            0.005f, 0.002f, 0.002f,   // L2-2
-            -0.004f, -0.002f, -0.002f, // L2-1
-            0.008f, 0.003f, 0.003f,   // L20
-            0.003f, 0.001f, 0.001f,   // L21
-            0.004f, 0.002f, 0.002f,   // L22
+            0.138f, 0.036f, 0.044f,   // L00 (deep plum-crimson ambient base)
+            0.016f, 0.005f, 0.006f,   // L1-1 (+Y slightly warmer Lesser/Antrum bounce)
+            -0.011f, -0.003f, -0.004f, // L10
+            0.010f, 0.003f, 0.004f,   // L11
+            0.004f, 0.001f, 0.002f,   // L2-2
+            -0.004f, -0.001f, -0.002f, // L2-1
+            0.007f, 0.002f, 0.002f,   // L20
+            0.002f, 0.001f, 0.001f,   // L21
+            0.003f, 0.001f, 0.001f,   // L22
         )
     }
 }

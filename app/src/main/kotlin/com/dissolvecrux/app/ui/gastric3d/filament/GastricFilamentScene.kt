@@ -34,6 +34,7 @@ class GastricFilamentScene(
     val lumenAsset: FilamentAsset?
     val shaftAsset: FilamentAsset?
     val fluidAsset: FilamentAsset?
+    val mucusStrandAsset: FilamentAsset?
     val solidBolusAsset: FilamentAsset?
     val chymeAsset: FilamentAsset?
     val dropletBubbleAsset: FilamentAsset?
@@ -44,6 +45,7 @@ class GastricFilamentScene(
 
     val mucosaMatInst: MaterialInstance
     val fluidMatInst: MaterialInstance
+    private val mucusStrandMatInst: MaterialInstance?
     private val shaftMatInst: MaterialInstance
     private val linearDepthMatInst: MaterialInstance
 
@@ -99,11 +101,12 @@ class GastricFilamentScene(
         chymeOrmTex = loadTextureOrSolid(assets, "textures/T_Stomach_Chyme_ORM.png", false, 0xFFFF8C00.toInt())
 
         val fluidNormalTex = loadTextureOrSolid(assets, "textures/T_Stomach_GastricFluid_Normal.png", false, 0xFF8080FF.toInt())
+        // Prefer lacy RGBA saliva-bubble texture (alpha carries bubble rings), falling back cleanly if absent
         val fluidFoamTex = loadTextureOrSolid(
             assets,
-            "textures/T_Stomach_GastricFluid_FoamBaseColor.webp",
+            "textures/foam_bubble.png",
             false,
-            0xFFEBE8E2.toInt(),
+            0x38F4F2EE,
             altPath = "textures/T_Stomach_GastricFluid_FoamBaseColor.png",
         )
 
@@ -128,6 +131,7 @@ class GastricFilamentScene(
             setParameter("detailMucosaNormal", detailMucosaNorm, repeatDetailSampler)
             setParameter("detailVilliNormal", detailVilliNorm, repeatDetailSampler)
             setParameter("detailCapillaryMask", detailCapMask, repeatDetailSampler)
+            setParameter("detailFoamTex", fluidFoamTex, repeatDetailSampler)
             setParameter("timeAudio", 0f, 0.15f, 0.2f, 0f)
             setParameter("peristalsisParams", if (contract.isV2) 0.25f else 0.45f, 0.2f, 0f, 1.0f)
             setParameter("sphincterParams", 0.65f, 0.22f, 0.0f, 0.65f)
@@ -143,6 +147,8 @@ class GastricFilamentScene(
                 duodGateStart,
                 0f,
             )
+            // Safe init default for shared livingMotion uniform (driven every frame by GastricDeformationDriver)
+            setParameter("livingMotion", 0f, 0.18f, 0f, 0.5f)
         }
 
         fluidMatInst = session.materials.gastricFluid.createInstance("gastric_fluid_inst").apply {
@@ -158,6 +164,7 @@ class GastricFilamentScene(
                 contract.optics.farM,
                 0.0022f,
             )
+            setParameter("livingMotion", 0f, 0.18f, 0f, 0.5f)
         }
 
         // Load runtime .glb models (black Fundus endoscope shaft permanently disabled for pure unobstructed dome view!)
@@ -169,6 +176,31 @@ class GastricFilamentScene(
         fluidAsset = loadSingleGlb(assets, "models/SM_Gastric_FluidLake_Dynamic.glb")?.also { asset ->
             bindMaterialToAllPrimitives(asset.renderableEntities, fluidMatInst, disableCulling = true)
             session.fluidScene.addEntities(asset.entities)
+        }
+
+        // Optional translucent glistening mucus-bridge strands (SM_Mucus_Strands.glb) — null-safe when not bundled
+        val loadedStrands = loadOptionalGlb(assets, "models/SM_Mucus_Strands.glb")
+        if (loadedStrands != null) {
+            val strandMat = session.materials.mucusStrand.createInstance("mucus_strand_inst").apply {
+                setParameter("timeAudio", 0f, 0.15f, 0.2f, 0f)
+                setParameter("fluidChem", 0.88f, 0.90f, 0.92f, 0.08f)
+                setParameter(
+                    "depthConfig",
+                    if (session.useLinearDepthFallback) 1f else 0f,
+                    contract.optics.nearM,
+                    contract.optics.farM,
+                    0.0022f,
+                )
+                setParameter("livingMotion", 0f, 0.18f, 0f, 0.5f)
+            }
+            bindMaterialToAllPrimitives(loadedStrands.renderableEntities, strandMat, disableCulling = true)
+            session.fluidScene.addEntities(loadedStrands.entities)
+            mucusStrandAsset = loadedStrands
+            mucusStrandMatInst = strandMat
+            Log.i(TAG, "Loaded optional SM_Mucus_Strands.glb (${loadedStrands.renderableEntities.size} renderables)")
+        } else {
+            mucusStrandAsset = null
+            mucusStrandMatInst = null
         }
 
         val (solidAsset, solidList) = loadInstancedGlb(assets, "models/SM_Bolus_SolidFood_Set.glb", SOLID_POOL_SIZE)
@@ -195,23 +227,53 @@ class GastricFilamentScene(
         }
     }
 
-    /** Re-binds offscreen `RT_Scene` color and depth textures onto the fluid shader after resize. */
+    /** Re-binds offscreen `RT_Scene` color and depth textures onto the fluid & mucus strand shaders after resize. */
     fun bindOffscreenTextures(sceneColor: Texture, sceneDepth: Texture, useLinearFallback: Boolean) {
         if (isDestroyed) return
+        val linFlag = if (useLinearFallback) 1f else 0f
         fluidMatInst.setParameter("sceneColorTex", sceneColor, session.linearClampSampler())
         fluidMatInst.setParameter("sceneDepthTex", sceneDepth, session.nearestClampSampler())
         fluidMatInst.setParameter(
             "depthConfig",
-            if (useLinearFallback) 1f else 0f,
+            linFlag,
             contract.optics.nearM,
             contract.optics.farM,
             0.0022f,
         )
+        mucusStrandMatInst?.let { mat ->
+            mat.setParameter("sceneDepthTex", sceneDepth, session.nearestClampSampler())
+            mat.setParameter(
+                "depthConfig",
+                linFlag,
+                contract.optics.nearM,
+                contract.optics.farM,
+                0.0022f,
+            )
+        }
+    }
+
+    /** Zero-alloc uniform sync for optional `SM_Mucus_Strands.glb` (no-op when not bundled). */
+    fun updateMucusStrandUniforms(
+        timeSec: Float,
+        audioEnv: Float,
+        rugaeAmp: Float,
+        hrPulse: Float,
+        tintR: Float,
+        tintG: Float,
+        tintB: Float,
+        turbidity: Float,
+    ) {
+        val mat = mucusStrandMatInst ?: return
+        if (isDestroyed) return
+        mat.setParameter("timeAudio", timeSec, audioEnv, rugaeAmp, hrPulse)
+        mat.setParameter("fluidChem", tintR, tintG, tintB, turbidity)
     }
 
     /**
-     * Zero-alloc camera & dual coaxial 5800 K LED update with smooth zone-aware near-field ALC
-     * (prevents narrow-lumen Duodenum whitewash while keeping spacious enlarged Fundus/Body rich & luminous).
+     * Zero-alloc camera & dual coaxial 5800 K LED update with authentic endoscopic near-field ALC:
+     * walls pressing within `< 1.5 cm` genuinely brighten and subtly blanch at wet peaks,
+     * mid-distance (`2-5 cm`) renders rich blood-perfused contrast, and deep cavities (`> 6-9 cm`)
+     * plunge naturally into dark plum-black.
      */
     fun updateCameraAndLights(pose: GastricCameraRig.CameraPose, stationPos: Float = 2.0f) {
         if (isDestroyed) return
@@ -240,15 +302,16 @@ class GastricFilamentScene(
         val ry = pose.eye.y + pose.right.y * off.x + pose.up.y * off.y + pose.forward.y * off.z
         val rz = pose.eye.z + pose.right.z * off.x + pose.up.z * off.y + pose.forward.z * off.z
 
-        // Stronger physical near-field ALC + smooth lumen-width exposure compensation (prevents Duodenum overexposure!)
-        val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.004f, 0.090f)
-        val alcGain = 1.0f / (1.0f + 1.45f * exp(-clearanceM * clearanceM * 950.0f))
-        // Smooth station illumination profile: spacious Fundus/Body (1.18) -> Angle/Antrum (0.94) -> narrow Cardia/Pylorus/Duodenum (0.64)
+        // Gentle endoscopic near-field ALC: tames extreme <5mm blowout while allowing walls <1.5cm
+        // to genuinely brighten & softly overexpose/blanch at peaks (real clinical endoscopy optics!)
+        val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.003f, 0.090f)
+        val alcGain = 1.0f / (1.0f + 0.52f * exp(-clearanceM * clearanceM * 1600.0f))
+        // Station gain: spacious Fundus/Body (1.16) -> Angle/Antrum (1.00) -> narrow Cardia/Duodenum (0.82)
         val st = stationPos.coerceIn(0f, 6f)
-        val narrowEsoph = (1f - (st / 0.85f).coerceIn(0f, 1f)) * 0.36f
-        val narrowDistal = ((st - 4.2f) / 1.8f).coerceIn(0f, 1f) * 0.38f
-        val spaciousBoost = (1f - kotlin.math.abs(st - 1.5f).coerceIn(0f, 1.5f) / 1.5f) * 0.20f
-        val zoneGain = (1.0f + spaciousBoost - narrowEsoph - narrowDistal).coerceIn(0.56f, 1.24f)
+        val narrowEsoph = (1f - (st / 0.85f).coerceIn(0f, 1f)) * 0.16f
+        val narrowDistal = ((st - 4.4f) / 1.6f).coerceIn(0f, 1f) * 0.18f
+        val spaciousBoost = (1f - kotlin.math.abs(st - 1.5f).coerceIn(0f, 1.5f) / 1.5f) * 0.16f
+        val zoneGain = (1.0f + spaciousBoost - narrowEsoph - narrowDistal).coerceIn(0.78f, 1.20f)
         val intensityCandela = BASE_LED_CANDELA * alcGain * zoneGain
 
         updateLedPairRaw(opaqueLedEntities, lx, ly, lz, rx, ry, rz, pose.forward.x, pose.forward.y, pose.forward.z, intensityCandela)
@@ -285,6 +348,10 @@ class GastricFilamentScene(
             session.fluidScene.removeEntities(it.entities)
             session.assetLoader.destroyAsset(it)
         }
+        mucusStrandAsset?.let {
+            session.fluidScene.removeEntities(it.entities)
+            session.assetLoader.destroyAsset(it)
+        }
         solidBolusAsset?.let { session.assetLoader.destroyAsset(it) }
         chymeAsset?.let { session.assetLoader.destroyAsset(it) }
         dropletBubbleAsset?.let { session.assetLoader.destroyAsset(it) }
@@ -294,6 +361,7 @@ class GastricFilamentScene(
 
         engine.destroyMaterialInstance(mucosaMatInst)
         engine.destroyMaterialInstance(fluidMatInst)
+        mucusStrandMatInst?.let { engine.destroyMaterialInstance(it) }
         engine.destroyMaterialInstance(shaftMatInst)
         engine.destroyMaterialInstance(linearDepthMatInst)
         for (tex in ownedTextures) {
@@ -303,14 +371,15 @@ class GastricFilamentScene(
     }
 
     private fun createDualCoaxialLeds(scene: com.google.android.filament.Scene): IntArray {
-        val innerRad = (46.0 * PI / 180.0).toFloat()
-        val outerRad = (65.0 * PI / 180.0).toFloat()
+        // Realistic tight endoscopic light-guide beam (38 deg inner / 58 deg outer, 19 cm falloff)
+        val innerRad = (38.0 * PI / 180.0).toFloat()
+        val outerRad = (58.0 * PI / 180.0).toFloat()
         return IntArray(2) {
             val entity = session.entityManager.create()
             LightManager.Builder(LightManager.Type.FOCUSED_SPOT)
                 .color(1.00f, 0.985f, 0.975f) // 5800 K Olympus GIF-H190 white-light LED
                 .intensityCandela(BASE_LED_CANDELA)
-                .falloff(0.45f)
+                .falloff(0.19f)
                 .spotLightCone(innerRad, outerRad)
                 .castShadows(false)
                 .build(session.engine, entity)
@@ -389,6 +458,14 @@ class GastricFilamentScene(
         return asset
     }
 
+    private fun loadOptionalGlb(assets: AssetManager, path: String): FilamentAsset? {
+        val buf = readAssetToDirectBuffer(assets, path, quiet = true) ?: return null
+        val asset = session.assetLoader.createAsset(buf) ?: return null
+        session.resourceLoader.loadResources(asset)
+        asset.releaseSourceData()
+        return asset
+    }
+
     private fun loadInstancedGlb(
         assets: AssetManager,
         path: String,
@@ -406,7 +483,7 @@ class GastricFilamentScene(
         return asset to instances.filterNotNull()
     }
 
-    private fun readAssetToDirectBuffer(assets: AssetManager, path: String): ByteBuffer? = runCatching {
+    private fun readAssetToDirectBuffer(assets: AssetManager, path: String, quiet: Boolean = false): ByteBuffer? = runCatching {
         assets.open(path).use { stream ->
             val bytes = stream.readBytes()
             ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply {
@@ -415,7 +492,9 @@ class GastricFilamentScene(
             }
         }
     }.getOrElse {
-        Log.w(TAG, "Runtime asset not bundled yet (skipping cleanly): $path")
+        if (!quiet) {
+            Log.w(TAG, "Runtime asset not bundled yet (skipping cleanly): $path")
+        }
         null
     }
 
@@ -501,7 +580,7 @@ class GastricFilamentScene(
 
     companion object {
         private const val TAG = "GastricFilamentScene"
-        private const val BASE_LED_CANDELA = 1.65f
+        private const val BASE_LED_CANDELA = 2.15f
         const val SOLID_POOL_SIZE = 24
         const val CHYME_POOL_SIZE = 20
         const val DROPLET_POOL_SIZE = 32

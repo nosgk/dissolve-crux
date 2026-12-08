@@ -65,7 +65,7 @@ class GastricFluidController(
         // Capillary meniscus height locked strictly within 1.8 - 2.5 mm (0.0018 - 0.0025 m)
         val turbidity = u.fluidChem[3].coerceIn(0f, 1f)
         val carbonation = u.fluidDynamics[2].coerceIn(0f, 1f)
-        val meniscusHeightM = (0.00185f + turbidity * 0.00035f + carbonation * 0.00030f)
+        val meniscusHeightM = (0.00190f + turbidity * 0.00035f + carbonation * 0.00025f)
             .coerceIn(0.0018f, 0.0025f)
         mat.setParameter(
             "depthConfig",
@@ -73,6 +73,18 @@ class GastricFluidController(
             scene.contract.optics.nearM,
             scene.contract.optics.farM,
             meniscusHeightM,
+        )
+
+        // Sync optional glistening mucus strands (SM_Mucus_Strands.glb) when bundled
+        scene.updateMucusStrandUniforms(
+            timeSec = u.timeAudio[0],
+            audioEnv = u.timeAudio[1],
+            rugaeAmp = u.timeAudio[2],
+            hrPulse = u.timeAudio[3],
+            tintR = u.fluidChem[0],
+            tintG = u.fluidChem[1],
+            tintB = u.fluidChem[2],
+            turbidity = turbidity,
         )
     }
 
