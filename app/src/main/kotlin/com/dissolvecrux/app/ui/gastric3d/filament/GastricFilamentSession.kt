@@ -239,7 +239,7 @@ class GastricFilamentSession private constructor(
                 enabled = true
                 strength = 0.16f
                 threshold = true
-                highlight = 1.05f
+                highlight = 24.0f
                 levels = 3
                 resolution = 256
                 quality = View.QualityLevel.LOW

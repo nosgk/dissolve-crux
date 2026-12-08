@@ -58,7 +58,7 @@ class CompiledGastricMaterials(
 object GastricMaterialCompiler {
     private const val TAG = "GastricMatCompiler"
     private const val CACHE_DIR_NAME = "filament_materials"
-    private const val SHADER_ABI_REV = "f1811_v7_visceral"
+    private const val SHADER_ABI_REV = "f1811_v7_visceral_r2"
 
     fun compileAll(context: Context, engine: Engine): CompiledGastricMaterials {
         val targetApi = if (engine.backend == Engine.Backend.VULKAN) TargetApi.VULKAN else TargetApi.OPENGL
@@ -515,7 +515,8 @@ object GastricMaterialCompiler {
             nCombined = blendNormalRNM(nCombined, nMicroWet, mix(0.16, 0.10, duodAllMask));
 
             // Analytical GPU wave-slope normal flow -> wet specular glints visibly sweep across every living wave!
-            vec3 nDynamic = normalize(vec3(nCombined.x - waveSlopeTh, nCombined.y - waveSlopeS, max(nCombined.z, 0.14)));
+            // GLB tangent basis: T aligns with -theta (dot=-0.94), B aligns with +s (dot=+0.95)
+            vec3 nDynamic = normalize(vec3(nCombined.x + waveSlopeTh, nCombined.y - waveSlopeS, max(nCombined.z, 0.14)));
             material.normal = nDynamic;
             prepareMaterial(material);
 
@@ -757,9 +758,9 @@ object GastricMaterialCompiler {
             float foamCluster = clamp(shoreFoamBand * 0.95 + openRaft + fizzRaft, 0.0, 1.0);
             float foamWeight = clamp(foamCluster * (0.18 + 0.95 * texFoam) * smoothstep(0.00005, 0.00055, subDepth), 0.0, mix(0.76, 0.92, carb));
 
-            // Delicate capillary wetting meniscus rim highlight right along wall contact line
+            // Delicate capillary wetting meniscus rim highlight right along wall contact line (feathered cleanly to 0 at discard edge!)
             float mDiff = (subDepth - meniscusH * 0.55) / (meniscusH * 0.58);
-            float meniscusRim = exp(-(mDiff * mDiff));
+            float meniscusRim = exp(-(mDiff * mDiff)) * smoothstep(0.00005, 0.00038, subDepth);
 
             // Schlick Fresnel dark-cavity reflection (water/mucus IOR 1.335 -> F0 ~ 0.021)
             vec3 N = getWorldNormalVector();
