@@ -306,12 +306,13 @@ class GastricFilamentScene(
         // (<1.5 cm) genuinely brighten & subtly blanch at peaks, and cavernous Body/Fundus stay vivid!
         val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.003f, 0.095f)
         val alcGain = 1.0f / (1.0f + 0.85f * exp(-clearanceM * clearanceM * 1800.0f))
-        // Smooth station illumination profile: spacious Fundus/Body (1.45) -> Angle/Antrum (1.12) -> narrow Cardia/Pylorus/Duodenum (0.90)
+        // Smooth 7-station Hermite zone illumination curve (0=Cardia .. 6=Duodenum):
+        // preserves photorealistic Fundus/Body (1.30/1.38) while taming narrow Cardia/Pylorus/Duodenum overexposure!
         val st = stationPos.coerceIn(0f, 6f)
-        val narrowEsoph = (1f - (st / 0.85f).coerceIn(0f, 1f)) * 0.22f
-        val narrowDistal = ((st - 4.2f) / 1.8f).coerceIn(0f, 1f) * 0.22f
-        val spaciousBoost = (1f - kotlin.math.abs(st - 1.6f).coerceIn(0f, 1.6f) / 1.6f) * 0.35f
-        val zoneGain = (1.10f + spaciousBoost - narrowEsoph - narrowDistal).coerceIn(0.86f, 1.48f)
+        val i0 = st.toInt().coerceIn(0, 5)
+        val frac = (st - i0).coerceIn(0f, 1f)
+        val smoothT = frac * frac * (3f - 2f * frac)
+        val zoneGain = STATION_ZONE_GAINS[i0] + (STATION_ZONE_GAINS[i0 + 1] - STATION_ZONE_GAINS[i0]) * smoothT
         val intensityCandela = BASE_LED_CANDELA * alcGain * zoneGain
 
         updateLedPairRaw(opaqueLedEntities, lx, ly, lz, rx, ry, rz, pose.forward.x, pose.forward.y, pose.forward.z, intensityCandela)
@@ -581,6 +582,8 @@ class GastricFilamentScene(
     companion object {
         private const val TAG = "GastricFilamentScene"
         private const val BASE_LED_CANDELA = 9.0f
+        // Per-station LED gain: [Cardia, Fundus, Body, Angulus, Antrum, Pylorus, Duodenum]
+        private val STATION_ZONE_GAINS = floatArrayOf(0.32f, 1.30f, 1.38f, 0.95f, 0.76f, 0.40f, 0.36f)
         const val SOLID_POOL_SIZE = 24
         const val CHYME_POOL_SIZE = 20
         const val DROPLET_POOL_SIZE = 32
