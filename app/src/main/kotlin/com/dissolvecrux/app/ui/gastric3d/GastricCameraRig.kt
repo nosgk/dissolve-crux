@@ -56,11 +56,15 @@ object GastricCameraRig {
     /** Minimum dry eye height in SI meters (strictly above 500 mL postprandial fluid `-0.0180 m`). */
     const val MIN_DRY_EYE_Y_M = -0.0175f
 
-    /** Maximum organ-carried soft-tissue camera displacement in SI meters (`±5.0 mm`, strictly wall-safe!). */
+    /** Maximum organ-carried soft-tissue camera displacement in SI meters (`±5.0 mm` in stomach, strictly wall-safe!). */
     const val MAX_ORGAN_CARRY_M = 0.0050f
 
-    /** Maximum diaphragmatic breathing vertical heave carried onto the scope (`±3.5 mm`). */
+    /** Narrow Duodenum (`stationPos >= 5.2`) lateral organ-carry cap (`±2.0 mm` so surging Kerckring shelves never brush `nearM = 2 mm`). */
+    const val MAX_DUODENUM_CARRY_M = 0.0020f
+
+    /** Maximum diaphragmatic breathing vertical heave carried onto the scope (`±3.5 mm`, `±1.4 mm` in narrow Duodenum). */
     private const val MAX_BREATH_HEAVE_M = 0.0035f
+    private const val MAX_DUODENUM_BREATH_HEAVE_M = 0.0014f
 
     /** Wall-intimate safe clearance floor (`4.5 mm`, strictly `> nearM = 2.0 mm` so walls press close without clipping). */
     const val INTIMATE_WALL_CLEARANCE_M = GastricAnatomyContract.MIN_CAMERA_WALL_CLEARANCE_M
@@ -494,11 +498,14 @@ object GastricCameraRig {
             eye
         }
 
-        // Organ-carried soft-tissue camera carry (up to ±5.0 mm lateral/vertical + ±3.5 mm breathing heave)
+        // Organ-carried soft-tissue camera carry (up to ±5.0 mm in Stomach; strictly <= ±2.0 mm in narrow Duodenum!)
         // Re-clamped strictly wall-safe so walls brush intimately near the lens without EVER clipping nearM = 0.002 m!
-        val sx = (shakeX * 0.055f).coerceIn(-MAX_ORGAN_CARRY_M, MAX_ORGAN_CARRY_M)
-        val syOff = (shakeY * 0.055f).coerceIn(-MAX_ORGAN_CARRY_M, MAX_ORGAN_CARRY_M)
-        val heave = breathHeaveM.coerceIn(-MAX_BREATH_HEAVE_M, MAX_BREATH_HEAVE_M)
+        val duodNarrowBlend = ((stationPos - 5.2f) / 0.35f).coerceIn(0f, 1f)
+        val carryCapM = MAX_ORGAN_CARRY_M + (MAX_DUODENUM_CARRY_M - MAX_ORGAN_CARRY_M) * duodNarrowBlend
+        val heaveCapM = MAX_BREATH_HEAVE_M + (MAX_DUODENUM_BREATH_HEAVE_M - MAX_BREATH_HEAVE_M) * duodNarrowBlend
+        val sx = (shakeX * 0.055f).coerceIn(-carryCapM, carryCapM)
+        val syOff = (shakeY * 0.055f).coerceIn(-carryCapM, carryCapM)
+        val heave = breathHeaveM.coerceIn(-heaveCapM, heaveCapM)
         val carriedRaw = movedEye + finalRight * sx + finalUp * syOff + AnatVec3.UP * heave
         val hasCarry = abs(sx) > 1e-6f || abs(syOff) > 1e-6f || abs(heave) > 1e-6f
         val finalEye = if (hasCarry) {
