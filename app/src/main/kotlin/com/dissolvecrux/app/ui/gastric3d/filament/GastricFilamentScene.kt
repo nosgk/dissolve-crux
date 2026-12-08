@@ -302,16 +302,16 @@ class GastricFilamentScene(
         val ry = pose.eye.y + pose.right.y * off.x + pose.up.y * off.y + pose.forward.y * off.z
         val rz = pose.eye.z + pose.right.z * off.x + pose.up.z * off.y + pose.forward.z * off.z
 
-        // Gentle endoscopic near-field ALC: tames extreme <5mm blowout while allowing walls <1.5cm
-        // to genuinely brighten & softly overexpose/blanch at peaks (real clinical endoscopy optics!)
-        val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.003f, 0.090f)
-        val alcGain = 1.0f / (1.0f + 0.52f * exp(-clearanceM * clearanceM * 1600.0f))
-        // Station gain: spacious Fundus/Body (1.16) -> Angle/Antrum (1.00) -> narrow Cardia/Duodenum (0.82)
+        // Calibrated endoscopic near-field ALC: tames extreme <6mm blowout while letting close walls
+        // (<1.5 cm) genuinely brighten & subtly blanch at peaks, and cavernous Body/Fundus stay vivid!
+        val clearanceM = contract.wallClearanceM(pose.eye).coerceIn(0.003f, 0.095f)
+        val alcGain = 1.0f / (1.0f + 0.85f * exp(-clearanceM * clearanceM * 1800.0f))
+        // Smooth station illumination profile: spacious Fundus/Body (1.45) -> Angle/Antrum (1.12) -> narrow Cardia/Pylorus/Duodenum (0.90)
         val st = stationPos.coerceIn(0f, 6f)
-        val narrowEsoph = (1f - (st / 0.85f).coerceIn(0f, 1f)) * 0.16f
-        val narrowDistal = ((st - 4.4f) / 1.6f).coerceIn(0f, 1f) * 0.18f
-        val spaciousBoost = (1f - kotlin.math.abs(st - 1.5f).coerceIn(0f, 1.5f) / 1.5f) * 0.16f
-        val zoneGain = (1.0f + spaciousBoost - narrowEsoph - narrowDistal).coerceIn(0.78f, 1.20f)
+        val narrowEsoph = (1f - (st / 0.85f).coerceIn(0f, 1f)) * 0.22f
+        val narrowDistal = ((st - 4.2f) / 1.8f).coerceIn(0f, 1f) * 0.22f
+        val spaciousBoost = (1f - kotlin.math.abs(st - 1.6f).coerceIn(0f, 1.6f) / 1.6f) * 0.35f
+        val zoneGain = (1.10f + spaciousBoost - narrowEsoph - narrowDistal).coerceIn(0.86f, 1.48f)
         val intensityCandela = BASE_LED_CANDELA * alcGain * zoneGain
 
         updateLedPairRaw(opaqueLedEntities, lx, ly, lz, rx, ry, rz, pose.forward.x, pose.forward.y, pose.forward.z, intensityCandela)
@@ -371,15 +371,15 @@ class GastricFilamentScene(
     }
 
     private fun createDualCoaxialLeds(scene: com.google.android.filament.Scene): IntArray {
-        // Realistic tight endoscopic light-guide beam (38 deg inner / 58 deg outer, 19 cm falloff)
-        val innerRad = (38.0 * PI / 180.0).toFloat()
-        val outerRad = (58.0 * PI / 180.0).toFloat()
+        // Wide-angle Olympus GIF-H190 light-guide beam matched to 104 deg FOV (56 deg inner / 78 deg outer, 36 cm falloff)
+        val innerRad = (56.0 * PI / 180.0).toFloat()
+        val outerRad = (78.0 * PI / 180.0).toFloat()
         return IntArray(2) {
             val entity = session.entityManager.create()
             LightManager.Builder(LightManager.Type.FOCUSED_SPOT)
                 .color(1.00f, 0.985f, 0.975f) // 5800 K Olympus GIF-H190 white-light LED
                 .intensityCandela(BASE_LED_CANDELA)
-                .falloff(0.19f)
+                .falloff(0.36f)
                 .spotLightCone(innerRad, outerRad)
                 .castShadows(false)
                 .build(session.engine, entity)
@@ -580,7 +580,7 @@ class GastricFilamentScene(
 
     companion object {
         private const val TAG = "GastricFilamentScene"
-        private const val BASE_LED_CANDELA = 2.15f
+        private const val BASE_LED_CANDELA = 9.0f
         const val SOLID_POOL_SIZE = 24
         const val CHYME_POOL_SIZE = 20
         const val DROPLET_POOL_SIZE = 32

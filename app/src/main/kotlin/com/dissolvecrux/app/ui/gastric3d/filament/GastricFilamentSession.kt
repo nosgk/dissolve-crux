@@ -156,22 +156,22 @@ class GastricFilamentSession private constructor(
             discard = true
         }
 
-        // Dark-cavity intracavity plum-crimson 3-band SH bounce (low ~640 lm/m² so unlit crevices,
-        // behind-Angulus chambers & deep lumens fall into authentic endoscopic darkness)
+        // Rich warm crimson-plum intracavity 3-band SH bounce (~1500 lm/m² so deep chambers &
+        // V-crevices stay authentically moody while mid-cavity walls remain vividly blood-perfused)
         indirectLight = IndirectLight.Builder()
             .irradiance(3, GASTRIC_PLUM_ROSE_SH)
-            .intensity(640f)
+            .intensity(1500f)
             .build(engine)
 
         skybox = Skybox.Builder()
-            .color(0.004f, 0.0015f, 0.0025f, 1.0f)
+            .color(0.006f, 0.002f, 0.003f, 1.0f)
             .build(engine)
 
         colorGrading = ColorGrading.Builder()
             .toneMapper(ToneMapper.Agx(ToneMapper.Agx.AgxLook.NONE))
-            .contrast(1.10f)
-            .saturation(1.02f)
-            .vibrance(0.06f)
+            .contrast(1.06f)
+            .saturation(1.15f)
+            .vibrance(0.14f)
             .build(engine)
 
         // Perspective endoscopy camera (104 deg 1:1, near 2 mm, far 80 cm) + screen-space lens camera
@@ -268,7 +268,7 @@ class GastricFilamentSession private constructor(
         fluidScene.addEntity(backdropEntity)
 
         lensMatInst = materials.lensEndoscope.createInstance().apply {
-            setParameter("lensParams", 0f, 0.30f, 0.0013f, 1.0f)
+            setParameter("lensParams", 0f, 0.18f, 0.0012f, 1.0f)
         }
         lensEntity = createFullscreenEntity(lensMatInst, priority = 0)
         lensScene.addEntity(lensEntity)
@@ -364,8 +364,8 @@ class GastricFilamentSession private constructor(
         lastFrameStartNs = cpuStartNs
 
         onPrepareFrame(this)
-        val vig = (0.30f + transitionVignetteBoost.coerceIn(0f, 0.18f))
-        lensMatInst.setParameter("lensParams", timeSec % 1000f, vig, 0.0013f, 1.0f)
+        val vig = (0.18f + transitionVignetteBoost.coerceIn(0f, 0.16f))
+        lensMatInst.setParameter("lensParams", timeSec % 1000f, vig, 0.0012f, 1.0f)
 
         if (!renderer.beginFrame(sc, frameTimeNanos)) return false
         renderer.render(opaqueView)
@@ -686,17 +686,17 @@ class GastricFilamentSession private constructor(
             return vb to ib
         }
 
-        // 3-band SH deep plum-crimson intracavity bounce radiance (rich dark burgundy shadows, zero pastel wash)
+        // 3-band SH warm crimson-rose intracavity bounce radiance (blood-perfused warmth, never muddy gray-brown)
         private val GASTRIC_PLUM_ROSE_SH = floatArrayOf(
-            0.138f, 0.036f, 0.044f,   // L00 (deep plum-crimson ambient base)
-            0.016f, 0.005f, 0.006f,   // L1-1 (+Y slightly warmer Lesser/Antrum bounce)
-            -0.011f, -0.003f, -0.004f, // L10
-            0.010f, 0.003f, 0.004f,   // L11
-            0.004f, 0.001f, 0.002f,   // L2-2
+            0.195f, 0.056f, 0.058f,   // L00 (warm crimson-plum ambient base)
+            0.022f, 0.007f, 0.007f,   // L1-1 (+Y slightly warmer Lesser/Antrum bounce)
+            -0.012f, -0.004f, -0.004f, // L10
+            0.014f, 0.004f, 0.004f,   // L11
+            0.005f, 0.002f, 0.002f,   // L2-2
             -0.004f, -0.001f, -0.002f, // L2-1
-            0.007f, 0.002f, 0.002f,   // L20
-            0.002f, 0.001f, 0.001f,   // L21
-            0.003f, 0.001f, 0.001f,   // L22
+            0.008f, 0.003f, 0.003f,   // L20
+            0.003f, 0.001f, 0.001f,   // L21
+            0.004f, 0.001f, 0.001f,   // L22
         )
     }
 }
