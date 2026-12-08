@@ -821,8 +821,8 @@ class GastricEndoscopy3DTest {
         val engine = LivingGastricPhysicsEngine(initialStation = 2f, isPreview = false)
         val state = GastricRenderState()
 
-        // 1. motionIntensity clamping strictly within [0.0f .. 2.0f]
-        assertEquals(1.0f, engine.motionIntensity, 1e-6f)
+        // 1. motionIntensity clamping strictly within [0.0f .. 2.5f] with deep-immersion 1.40f default
+        assertEquals(LivingGastricPhysicsEngine.DEFAULT_MOTION_INTENSITY, engine.motionIntensity, 1e-6f)
         engine.motionIntensity = -1.5f
         assertEquals(0.0f, engine.motionIntensity, 1e-6f)
         engine.step(0.03f)
@@ -831,13 +831,20 @@ class GastricEndoscopy3DTest {
         assertEquals(0.0f, engine.camShakeX, 1e-6f)
         assertEquals(0.0f, engine.camShakeY, 1e-6f)
         assertEquals(0.0f, engine.camRollRad, 1e-6f)
+        assertEquals(0.0f, engine.camBreathHeaveM, 1e-6f)
+        assertEquals(0.0f, engine.camOrganPitchRad, 1e-6f)
+        assertEquals(0.0f, engine.camOrganYawRad, 1e-6f)
+        assertEquals(0.0f, engine.camOrganFovDeltaDeg, 1e-6f)
 
         engine.motionIntensity = 4.25f
-        assertEquals(2.0f, engine.motionIntensity, 1e-6f)
-        engine.step(0.03f)
+        assertEquals(2.5f, engine.motionIntensity, 1e-6f)
+        for (i in 0 until 15) engine.step(0.03f)
         engine.publishTo(state)
-        assertEquals(2.0f, state.motionIntensity, 1e-6f)
+        assertEquals(2.5f, state.motionIntensity, 1e-6f)
         assertTrue("hrPulseWave must stay finite in [-1..1]", state.hrPulseWave in -1f..1f)
+        assertTrue("breathPhaseWave must stay finite in [-1..1]", state.breathPhaseWave in -1f..1f)
+        assertTrue("Organ-carried camera heave/tilt must engage actively at high intensity",
+            abs(engine.camBreathHeaveM) > 1e-4f || abs(engine.camOrganPitchRad) > 1e-3f)
 
         // 2. freeCamForwardM clamping strictly within [-0.065f .. +0.065f] m
         for (i in 0 until 12) engine.nudgeFreeForward(+0.02f)
@@ -940,13 +947,16 @@ class GastricEndoscopy3DTest {
             stereoTilt = 0.1f,
         )
 
-        // 1. Healthy fasting baseline (~85 mL deepened Fundus clear fluid lake, pH ~1.8, 0 particles)
+        // 1. Healthy fasting baseline (~85 mL deepened Fundus clear fluid lake, pH ~1.8, 0 solid/liquid boluses, subtle ambient living saliva bubbles/mucus droplets!)
         engine.triggerAction(GastricIngestAction.RESET_FASTING)
         val fasting = engine.step(0.05f, AudioBandEnergies.Silent, isAudioPlaying = false)
         assertEquals(GastricDigestionPhase.FASTING_REST, fasting.phase)
         assertTrue("Fasting fluid expected ~85 mL (${fasting.fluidVolumeMl})", fasting.fluidVolumeMl in 80f..90f)
         assertTrue("Fasting pH expected ~1.8 (${fasting.luminalPh})", fasting.luminalPh in 1.65f..1.95f)
-        assertEquals(0, fasting.activeParticleCount)
+        assertEquals(0, fasting.bolusCount)
+        assertEquals(0, fasting.chymeCount)
+        assertTrue("Fasting rest should retain subtle living saliva bubbles/clinging mucus droplets (actual=${fasting.activeParticleCount})",
+            fasting.activeParticleCount in 1..12)
 
         // 2. DRINK_WATER: raises fluid volume & fluidLevelY, dilutes/buffers pH, spawns Esophagus->Cardia stream, empties rapidly
         engine.triggerAction(GastricIngestAction.DRINK_WATER)
