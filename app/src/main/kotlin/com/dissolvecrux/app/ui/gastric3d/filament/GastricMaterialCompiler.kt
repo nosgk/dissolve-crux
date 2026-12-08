@@ -58,7 +58,7 @@ class CompiledGastricMaterials(
 object GastricMaterialCompiler {
     private const val TAG = "GastricMatCompiler"
     private const val CACHE_DIR_NAME = "filament_materials"
-    private const val SHADER_ABI_REV = "f1811_v7_visceral_r2"
+    private const val SHADER_ABI_REV = "f1811_v7_visceral_r3"
 
     fun compileAll(context: Context, engine: Engine): CompiledGastricMaterials {
         val targetApi = if (engine.backend == Engine.Backend.VULKAN) TargetApi.VULKAN else TargetApi.OPENGL
@@ -515,8 +515,8 @@ object GastricMaterialCompiler {
             nCombined = blendNormalRNM(nCombined, nMicroWet, mix(0.16, 0.10, duodAllMask));
 
             // Analytical GPU wave-slope normal flow -> wet specular glints visibly sweep across every living wave!
-            // GLB tangent basis: T aligns with -theta (dot=-0.94), B aligns with +s (dot=+0.95)
-            vec3 nDynamic = normalize(vec3(nCombined.x + waveSlopeTh, nCombined.y - waveSlopeS, max(nCombined.z, 0.14)));
+            // v4 GLB tangent basis (60d9776): T aligns with +theta (dot=+0.98), B aligns with +s (dot=+0.91)
+            vec3 nDynamic = normalize(vec3(nCombined.x - waveSlopeTh, nCombined.y - waveSlopeS, max(nCombined.z, 0.14)));
             material.normal = nDynamic;
             prepareMaterial(material);
 
@@ -972,19 +972,26 @@ object GastricMaterialCompiler {
             vec3 N = getWorldNormalVector();
             vec3 V = getWorldViewVector();
             float ndotv = abs(dot(N, V));
-            float fresnel = 0.05 + 0.95 * pow(max(1.0 - ndotv, 0.0001), 3.2);
+            float omv = max(1.0 - ndotv, 0.0001);
+            float fresnel = 0.03 + 0.97 * pow(omv, 3.4);
+            float rimGlint = pow(omv, 4.2);
 
-            // Translucent opalescent pale-rose/milky mucus strand catching bright coaxial LED glints
-            vec3 baseTint = mix(vec3(0.92, 0.86, 0.86), materialParams.fluidChem.rgb, 0.25);
-            float alpha = clamp((0.26 + 0.56 * fresnel) * nearFade, 0.0, 0.84);
+            // Softly taper anchor ends into wet mucosa + subtle saliva micro-beading along strand UV0.x
+            float u = clamp(getUV0().x, 0.0, 1.0);
+            float endTaper = smoothstep(0.0, 0.09, u) * smoothstep(1.0, 0.91, u);
+            float microBead = 0.78 + 0.22 * sin(u * 38.0 + mod(materialParams.timeAudio.x, 628.3185) * 0.45);
 
-            material.baseColor = vec4(baseTint * depthAtten * alpha, alpha);
+            // Ultra-delicate glass-clear wet saliva thread: low core alpha + crisp grazing Fresnel edge glint (NEVER an opaque white rod!)
+            vec3 baseTint = mix(vec3(0.88, 0.80, 0.82), materialParams.fluidChem.rgb, 0.22);
+            float alpha = clamp((0.065 + 0.48 * fresnel * microBead) * endTaper * nearFade, 0.0, 0.58);
+
+            material.baseColor = vec4(baseTint * 0.46 * depthAtten * alpha, alpha);
             material.metallic = 0.0;
-            material.reflectance = 0.65;
-            material.roughness = 0.04;
+            material.reflectance = 0.72;
+            material.roughness = 0.025;
             material.clearCoat = 1.0 * mix(0.25, 1.0, depthAtten);
-            material.clearCoatRoughness = 0.018;
-            vec3 sheenHdr = baseTint * 0.16 * (0.35 + 0.65 * fresnel) * spotCone * depthAtten / (1.0 + camDist * camDist * 450.0);
+            material.clearCoatRoughness = 0.016;
+            vec3 sheenHdr = vec3(0.96, 0.93, 0.94) * (0.04 + 0.26 * rimGlint) * microBead * spotCone * depthAtten / (1.0 + camDist * camDist * 450.0);
             material.emissive = vec4(sheenHdr, 0.0);
         }
     """
