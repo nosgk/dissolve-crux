@@ -1,27 +1,144 @@
-name: Build release-apk-arm64-v8a
+name: Build & Release APK
 
 on:
   workflow_dispatch:
     inputs:
-      task:
-        description: "Gradle build target"
+      release_type:
+        description: "Release channel (pre-release or release)"
         required: true
-        default: "release-apk-arm64-v8a"
+        default: "pre-release"
         type: choice
         options:
-          - release-apk-arm64-v8a
-          - debug-apk
-          - verify-all
-          - unit-tests
+          - pre-release
+          - release
+      build_target:
+        description: "APK build target (v8a signed release APK or debug APK)"
+        required: true
+        default: "v8a"
+        type: choice
+        options:
+          - v8a
+          - debug
+      version_bump:
+        description: "SemVer auto-increment level (starts at v1.0.1)"
+        required: true
+        default: "patch"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+      custom_version:
+        description: "Optional explicit SemVer override (e.g. v1.2.0; leave empty to auto-increment)"
+        required: false
+        default: ""
+        type: string
+
+concurrency:
+  group: dissolve-build-release
+  cancel-in-progress: false
 
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    permissions:
+      contents: write
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Resolve Next Semantic Version
+        id: version
+        env:
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          BUILD_TARGET: ${{ inputs.build_target }}
+          VERSION_BUMP: ${{ inputs.version_bump }}
+          CUSTOM_VERSION: ${{ inputs.custom_version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import sys
+
+          release_type = os.environ["RELEASE_TYPE"].strip()
+          build_target = os.environ["BUILD_TARGET"].strip()
+          version_bump = os.environ["VERSION_BUMP"].strip()
+          custom_version = os.environ.get("CUSTOM_VERSION", "").strip()
+
+          out = subprocess.check_output(
+              ["git", "ls-remote", "--tags", "--refs", "origin"],
+              text=True,
+          )
+          semver_re = re.compile(r"refs/tags/v(\d+)\.(\d+)\.(\d+)$")
+          existing = []
+          for line in out.splitlines():
+              parts = line.split("\t")
+              if len(parts) < 2:
+                  continue
+              m = semver_re.search(parts[1].strip())
+              if m:
+                  existing.append((int(m.group(1)), int(m.group(2)), int(m.group(3))))
+
+          existing_set = set(existing)
+          previous_tuple = max(existing) if existing else None
+          previous_tag = f"v{previous_tuple[0]}.{previous_tuple[1]}.{previous_tuple[2]}" if previous_tuple else ""
+
+          if custom_version:
+              cleaned = custom_version.lstrip("vV")
+              m = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", cleaned)
+              if not m:
+                  print(
+                      f"Error: custom_version '{custom_version}' is not valid SemVer (expected vMAJOR.MINOR.PATCH).",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+              next_tuple = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+              if next_tuple in existing_set:
+                  print(
+                      f"Error: tag v{next_tuple[0]}.{next_tuple[1]}.{next_tuple[2]} already exists on origin.",
+                      file=sys.stderr,
+                  )
+                  sys.exit(1)
+          else:
+              # Baseline is v1.0.0 so the first auto-incremented patch build starts at v1.0.1
+              baseline = max(previous_tuple, (1, 0, 0)) if previous_tuple else (1, 0, 0)
+              major, minor, patch = baseline
+              if version_bump == "major":
+                  next_tuple = (major + 1, 0, 0)
+              elif version_bump == "minor":
+                  next_tuple = (major, minor + 1, 0)
+              else:
+                  next_tuple = (major, minor, patch + 1)
+
+          major, minor, patch = next_tuple
+          if minor >= 1000 or patch >= 1000 or major >= 2000:
+              print(
+                  f"Error: version {major}.{minor}.{patch} exceeds Android versionCode packing bounds.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          version_name = f"{major}.{minor}.{patch}"
+          version_tag = f"v{version_name}"
+          version_code = major * 1_000_000 + minor * 1_000 + patch
+          gradle_version_name = f"{version_name}-debug" if build_target == "debug" else version_name
+
+          print(f"Previous SemVer tag : {previous_tag or '(none; baseline v1.0.0)'}")
+          print(f"Resolved tag        : {version_tag}")
+          print(f"Android versionName : {gradle_version_name}")
+          print(f"Android versionCode : {version_code}")
+          print(f"Channel / Target    : {release_type} / {build_target}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"version_tag={version_tag}\n")
+              f.write(f"version_name={version_name}\n")
+              f.write(f"gradle_version_name={gradle_version_name}\n")
+              f.write(f"version_code={version_code}\n")
+              f.write(f"previous_tag={previous_tag}\n")
+          PY
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -43,26 +160,22 @@ jobs:
           validate-wrappers: false
 
       - name: Run C++20 DSP & Scheduler Unit Tests
-        if: ${{ inputs.task == 'unit-tests' || inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
         run: |
           g++ -std=c++20 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp app/src/main/cpp/tests/dsp_tests.cpp -o /tmp/dsp_tests
           /tmp/dsp_tests
 
-      - name: Run Unit Tests
-        if: ${{ inputs.task == 'unit-tests' || inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
+      - name: Run JVM Unit Tests
         run: gradle testDebugUnitTest --no-daemon --stacktrace
 
-      - name: Build Debug APK (arm64-v8a + x86_64)
-        if: ${{ inputs.task == 'debug-apk' || inputs.task == 'verify-all' }}
-        run: gradle assembleDebug -PtargetAbis=arm64-v8a,x86_64 --no-daemon --stacktrace
-
       - name: Build Release APK (arm64-v8a)
-        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
+        if: ${{ inputs.build_target == 'v8a' }}
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          APP_VERSION_NAME: ${{ steps.version.outputs.gradle_version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
         run: |
           set -euo pipefail
           for var_name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
@@ -80,39 +193,149 @@ jobs:
           keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
 
           export KEYSTORE_PATH="$KEYSTORE_FILE"
-          gradle assembleRelease -PtargetAbis=arm64-v8a --no-daemon --stacktrace
+          gradle assembleRelease \
+            -PtargetAbis=arm64-v8a \
+            -PappVersionName="$APP_VERSION_NAME" \
+            -PappVersionCode="$APP_VERSION_CODE" \
+            --no-daemon --stacktrace
 
-      - name: Prepare and Verify Release APK artifact
-        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
+      - name: Build Debug APK (arm64-v8a + x86_64)
+        if: ${{ inputs.build_target == 'debug' }}
+        env:
+          APP_VERSION_NAME: ${{ steps.version.outputs.gradle_version_name }}
+          APP_VERSION_CODE: ${{ steps.version.outputs.version_code }}
+        run: |
+          set -euo pipefail
+          gradle assembleDebug \
+            -PtargetAbis=arm64-v8a,x86_64 \
+            -PappVersionName="$APP_VERSION_NAME" \
+            -PappVersionCode="$APP_VERSION_CODE" \
+            --no-daemon --stacktrace
+
+      - name: Prepare and Verify APK
+        id: apk
+        env:
+          BUILD_TARGET: ${{ inputs.build_target }}
+          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
         run: |
           set -euo pipefail
           mkdir -p dist
-          APK_PATH=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          test -n "$APK_PATH"
-          cp "$APK_PATH" dist/dissolve-crux-release-arm64-v8a.apk
-
           APKSIGNER="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          CERT_OUT=$("$APKSIGNER" verify --print-certs dist/dissolve-crux-release-arm64-v8a.apk)
+
+          if [ "$BUILD_TARGET" = "v8a" ]; then
+            SRC_APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+            test -n "$SRC_APK"
+            OUT_NAME="dissolve-crux-${VERSION_TAG}-arm64-v8a.apk"
+          else
+            SRC_APK=$(find app/build/outputs/apk/debug -name "*.apk" | head -n 1)
+            test -n "$SRC_APK"
+            OUT_NAME="dissolve-crux-${VERSION_TAG}-debug.apk"
+          fi
+
+          OUT_PATH="dist/${OUT_NAME}"
+          cp "$SRC_APK" "$OUT_PATH"
+          test -s "$OUT_PATH"
+
+          CERT_OUT=$("$APKSIGNER" verify --print-certs "$OUT_PATH")
           echo "$CERT_OUT"
-          if echo "$CERT_OUT" | grep -qi "CN=Android Debug"; then
+          if [ "$BUILD_TARGET" = "v8a" ] && echo "$CERT_OUT" | grep -qi "CN=Android Debug"; then
             echo "Error: release APK was signed with Android Debug key!" >&2
             exit 1
           fi
 
-      - name: Upload Release APK Artifact
-        if: ${{ inputs.task == 'release-apk-arm64-v8a' || inputs.task == 'verify-all' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: release-apk-arm64-v8a
-          path: dist/dissolve-crux-release-arm64-v8a.apk
-          if-no-files-found: error
-          retention-days: 14
+          APK_SHA256=$(sha256sum "$OUT_PATH" | awk '{print $1}')
+          APK_SIZE=$(du -h "$OUT_PATH" | awk '{print $1}')
 
-      - name: Upload Debug APK Artifact
-        if: ${{ inputs.task == 'debug-apk' || inputs.task == 'verify-all' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
-          retention-days: 14
+          {
+            echo "apk_path=${OUT_PATH}"
+            echo "apk_name=${OUT_NAME}"
+            echo "apk_sha256=${APK_SHA256}"
+            echo "apk_size=${APK_SIZE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Tag and Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TYPE: ${{ inputs.release_type }}
+          BUILD_TARGET: ${{ inputs.build_target }}
+          VERSION_TAG: ${{ steps.version.outputs.version_tag }}
+          GRADLE_VERSION_NAME: ${{ steps.version.outputs.gradle_version_name }}
+          VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          PREVIOUS_TAG: ${{ steps.version.outputs.previous_tag }}
+          APK_PATH: ${{ steps.apk.outputs.apk_path }}
+          APK_NAME: ${{ steps.apk.outputs.apk_name }}
+          APK_SHA256: ${{ steps.apk.outputs.apk_sha256 }}
+          APK_SIZE: ${{ steps.apk.outputs.apk_size }}
+        run: |
+          set -euo pipefail
+          test -s "$APK_PATH"
+
+          if git ls-remote --tags --refs origin "refs/tags/${VERSION_TAG}" | grep -q .; then
+            echo "Error: tag ${VERSION_TAG} already exists on origin." >&2
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION_TAG" "$GITHUB_SHA" -m "Release ${VERSION_TAG} (${RELEASE_TYPE} / ${BUILD_TARGET})"
+          git push origin "refs/tags/${VERSION_TAG}"
+
+          if [ "$BUILD_TARGET" = "v8a" ]; then
+            TARGET_LABEL="Release APK (arm64-v8a)"
+            TITLE="Dissolve ${VERSION_TAG} (arm64-v8a)"
+          else
+            TARGET_LABEL="Debug APK (arm64-v8a + x86_64)"
+            TITLE="Dissolve ${VERSION_TAG} (Debug)"
+          fi
+
+          if [ "$RELEASE_TYPE" = "pre-release" ]; then
+            CHANNEL_LABEL="Pre-release"
+          else
+            CHANNEL_LABEL="Release"
+          fi
+
+          NOTES=$(printf '%s\n' \
+            "### Build Info" \
+            "- **Version:** \`${VERSION_TAG}\` (\`versionName=${GRADLE_VERSION_NAME}\`, \`versionCode=${VERSION_CODE}\`)" \
+            "- **Channel:** ${CHANNEL_LABEL}" \
+            "- **Target:** ${TARGET_LABEL}" \
+            "- **APK:** \`${APK_NAME}\` (${APK_SIZE})" \
+            "- **SHA-256:** \`${APK_SHA256}\`" \
+            "- **Commit:** ${GITHUB_SHA}" \
+            "- **Ref:** \`${GITHUB_REF_NAME}\`" \
+            "- **Build Time (UTC):** $(date -u '+%Y-%m-%d %H:%M:%S UTC')" \
+            "- **Workflow Run:** ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}")
+
+          RELEASE_ARGS=(
+            "$VERSION_TAG"
+            "$APK_PATH"
+            --title "$TITLE"
+            --notes "$NOTES"
+            --generate-notes
+          )
+
+          if [ -n "$PREVIOUS_TAG" ]; then
+            RELEASE_ARGS+=(--notes-start-tag "$PREVIOUS_TAG")
+          fi
+
+          if [ "$RELEASE_TYPE" = "pre-release" ]; then
+            RELEASE_ARGS+=(--prerelease)
+          else
+            RELEASE_ARGS+=(--latest)
+          fi
+
+          RELEASE_URL=$(gh release create "${RELEASE_ARGS[@]}")
+          echo "Published GitHub Release: $RELEASE_URL"
+
+          {
+            echo "## Published ${CHANNEL_LABEL}: \`${VERSION_TAG}\`"
+            echo ""
+            echo "| Field | Value |"
+            echo "| --- | --- |"
+            echo "| Release | ${RELEASE_URL} |"
+            echo "| Channel | ${CHANNEL_LABEL} |"
+            echo "| Target | ${TARGET_LABEL} |"
+            echo "| Android Version | \`${GRADLE_VERSION_NAME}\` (\`versionCode=${VERSION_CODE}\`) |"
+            echo "| APK | \`${APK_NAME}\` (${APK_SIZE}) |"
+            echo "| SHA-256 | \`${APK_SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -14,6 +14,17 @@ val targetAbis: List<String> = providers.gradleProperty("targetAbis")
     ?.filter { it.isNotEmpty() }
     ?: listOf("arm64-v8a")
 
+val appVersionCode: Int = providers.gradleProperty("appVersionCode")
+    .orNull
+    ?.toIntOrNull()
+    ?: 1000001
+
+val appVersionName: String = providers.gradleProperty("appVersionName")
+    .orNull
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: "1.0.1"
+
 android {
     namespace = "com.dissolvecrux.app"
     compileSdk = 35
@@ -23,8 +34,8 @@ android {
         applicationId = "com.dissolvecrux.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
