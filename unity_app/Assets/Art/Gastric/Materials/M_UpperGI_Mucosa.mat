@@ -1,0 +1,92 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: M_UpperGI_Mucosa
+  m_Shader: {fileID: 4800000, guid: 189978443a7babf43b253cc1df7ff4a9, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _AntrumAlbedoMap:
+        m_Texture: {fileID: 2800000, guid: 7c58ee009105a5547894af2e513315af, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _CapillaryMap:
+        m_Texture: {fileID: 2800000, guid: 19ad3c2193b21414bad41cba0e81f3c4, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _DetailNormalMap:
+        m_Texture: {fileID: 2800000, guid: c8d7d824a50d549458880bad5c23fdc1, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _DuodenumAlbedoMap:
+        m_Texture: {fileID: 2800000, guid: 22962432a31b6fe4490acf53252106f3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _EsophagusAlbedoMap:
+        m_Texture: {fileID: 2800000, guid: 023cdd36476d5954d8b85e0fa4debdd6, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _FoamMap:
+        m_Texture: {fileID: 2800000, guid: 5280e26ea9c0ce24c9570e7f9daa2408, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MasterAOThickMap:
+        m_Texture: {fileID: 2800000, guid: 21fa37f8a3d627844816603bdc8032a3, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MasterNormalMap:
+        m_Texture: {fileID: 2800000, guid: fb04f5e9187e859439457de6a7ba52bf, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MucosaAlbedoMap:
+        m_Texture: {fileID: 2800000, guid: 1c423aa399e3ba54a8bee14a513407a5, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MucosaHeightMap:
+        m_Texture: {fileID: 2800000, guid: 541fa2b8e9203334f8d6b8eaf66049bb, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MucosaNormalMap:
+        m_Texture: {fileID: 2800000, guid: d9c168dead086ec449803a6d77ac0bec, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MucosaRoughnessMap:
+        m_Texture: {fileID: 2800000, guid: 8d50fcfa6f93a2c4684eba5e069e22af, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _DetailNormalStrength: 0.22
+    - _DetailTiling: 10
+    - _LedPrimaryPower: 1.46
+    - _LedSecondaryPower: 0.55
+    - _NormalStrength: 0
+    - _RugaeNormalStrength: 0.88
+    - _Wetness: 0.94
+    m_Colors:
+    - _AntrumBaseColor: {r: 0.98, g: 0.95, b: 0.95, a: 1}
+    - _BodyBaseColor: {r: 0.96, g: 0.93, b: 0.94, a: 1}
+    - _DeepCavityColor: {r: 0.015, g: 0.008, b: 0.01, a: 1}
+    - _DuodenumBaseColor: {r: 0.99, g: 0.97, b: 0.97, a: 1}
+    - _EsophagusBaseColor: {r: 0.99, g: 0.98, b: 0.98, a: 1}
+    - _SssTint: {r: 0.86, g: 0.58, b: 0.56, a: 1}
+    - _ValleyTint: {r: 0.5, g: 0.36, b: 0.4, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

@@ -1,0 +1,545 @@
+/* DissolveCrux Unity 6 Studio Design System — Warm Obsidian + Clinical Endoscope */
+
+.studio-root {
+    flex-grow: 1;
+    width: 100%;
+    height: 100%;
+    background-color: #0B0D12;
+    color: #F0ECE8;
+    flex-direction: column;
+    font-size: 14px;
+}
+
+.studio-root.oled-black {
+    background-color: #000000;
+}
+
+/* Top Navigation Bar */
+.top-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: 54px;
+    padding-left: 14px;
+    padding-right: 14px;
+    background-color: #10131A;
+    border-bottom-width: 1px;
+    border-bottom-color: #202532;
+    flex-shrink: 0;
+}
+
+.oled-black .top-bar {
+    background-color: #040406;
+    border-bottom-color: #1A1D26;
+}
+
+.brand-group {
+    flex-direction: row;
+    align-items: center;
+}
+
+.brand-title {
+    font-size: 18px;
+    -unity-font-style: bold;
+    color: #E5BA64;
+    margin-right: 10px;
+}
+
+.status-pill {
+    font-size: 11px;
+    color: #93A0B4;
+    background-color: #181C26;
+    border-width: 1px;
+    border-color: #272E3D;
+    border-radius: 12px;
+    padding: 3px 10px;
+}
+
+.tab-strip {
+    flex-direction: row;
+    align-items: center;
+    background-color: #141822;
+    border-radius: 14px;
+    padding: 3px;
+    border-width: 1px;
+    border-color: #232A38;
+}
+
+.tab-btn {
+    height: 32px;
+    padding-left: 16px;
+    padding-right: 16px;
+    border-radius: 10px;
+    background-color: rgba(0, 0, 0, 0);
+    border-width: 0;
+    color: #9AA3B5;
+    font-size: 13px;
+    -unity-font-style: bold;
+    margin: 0 2px;
+}
+
+.tab-btn:hover {
+    background-color: #1F2534;
+    color: #F0ECE8;
+}
+
+.tab-btn.active {
+    background-color: #26211A;
+    border-width: 1px;
+    border-color: #B89146;
+    color: #F3CB76;
+}
+
+.icon-actions {
+    flex-direction: row;
+    align-items: center;
+}
+
+.tool-btn {
+    height: 32px;
+    padding-left: 10px;
+    padding-right: 10px;
+    margin-left: 6px;
+    border-radius: 8px;
+    background-color: #171B25;
+    border-width: 1px;
+    border-color: #283040;
+    color: #D4DAE6;
+    font-size: 12px;
+}
+
+.tool-btn:hover {
+    background-color: #222836;
+    border-color: #465066;
+}
+
+.tool-btn.accent-teal {
+    border-color: #2C8778;
+    color: #5CE0C8;
+}
+
+.tool-btn.accent-gold {
+    border-color: #A8833D;
+    color: #F0C46B;
+}
+
+.tool-btn.accent-rose {
+    border-color: #8A4548;
+    color: #E79698;
+}
+
+/* Main Workspace Area */
+.workspace-host {
+    flex-grow: 1;
+    flex-direction: row;
+    padding: 8px;
+    overflow: hidden;
+}
+
+.workspace-host.portrait-mode {
+    flex-direction: column;
+}
+
+.panel-card {
+    background-color: #11141C;
+    border-width: 1px;
+    border-color: #222836;
+    border-radius: 12px;
+    padding: 10px;
+}
+
+.oled-black .panel-card {
+    background-color: #07080B;
+    border-color: #1B1F29;
+}
+
+.side-channel-col {
+    width: 175px;
+    flex-shrink: 0;
+    flex-direction: column;
+    justify-content: space-between;
+}
+
+.portrait-mode .side-channel-col {
+    display: none;
+}
+
+.center-rack-col {
+    flex-grow: 1;
+    margin-left: 8px;
+    margin-right: 8px;
+    flex-direction: column;
+    overflow: hidden;
+}
+
+.portrait-mode .center-rack-col {
+    margin-left: 0;
+    margin-right: 0;
+}
+
+/* Filter Chip Strip */
+.chip-row {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    margin-bottom: 6px;
+}
+
+.chip-btn {
+    height: 28px;
+    padding-left: 11px;
+    padding-right: 11px;
+    margin-right: 5px;
+    margin-bottom: 4px;
+    border-radius: 8px;
+    background-color: #181C26;
+    border-width: 1px;
+    border-color: #293040;
+    color: #B4BCCB;
+    font-size: 12px;
+}
+
+.chip-btn:hover {
+    background-color: #222836;
+    color: #FFFFFF;
+}
+
+.chip-btn.selected {
+    background-color: #262118;
+    border-color: #CFA04B;
+    color: #F4CB74;
+}
+
+.chip-btn.station-selected {
+    background-color: #29181A;
+    border-color: #C76E72;
+    color: #F2B1B3;
+}
+
+.chip-btn.sub-selected {
+    background-color: #14262A;
+    border-color: #36A69B;
+    color: #6CE4D6;
+}
+
+/* Gastric 3D Embedded Card */
+.gastric-inline-card {
+    background-color: #0B090B;
+    border-width: 1px;
+    border-color: #2A1F22;
+    border-radius: 12px;
+    padding: 8px;
+    margin-bottom: 8px;
+    flex-direction: column;
+    align-items: center;
+}
+
+.gastric-viewport-frame {
+    width: 280px;
+    height: 280px;
+    background-color: #000000;
+    border-width: 1px;
+    border-color: #322427;
+    border-radius: 12px;
+    overflow: hidden;
+    position: relative;
+}
+
+.gastric-viewport-fullscreen {
+    flex-grow: 1;
+    min-width: 320px;
+    min-height: 320px;
+    background-color: #000000;
+    border-width: 1px;
+    border-color: #352529;
+    border-radius: 14px;
+    overflow: hidden;
+    position: relative;
+    align-self: center;
+}
+
+.osd-top-left {
+    position: absolute;
+    left: 10px;
+    top: 8px;
+    font-size: 12px;
+    color: #F2DFDC;
+    background-color: rgba(12, 8, 9, 0.56);
+    padding: 2px 7px;
+    border-radius: 6px;
+}
+
+.osd-top-right {
+    position: absolute;
+    right: 10px;
+    top: 8px;
+    font-size: 12px;
+    color: #77D8EE;
+    background-color: rgba(12, 8, 9, 0.56);
+    padding: 2px 7px;
+    border-radius: 6px;
+}
+
+.osd-bottom-left {
+    position: absolute;
+    left: 10px;
+    bottom: 8px;
+    font-size: 11px;
+    color: #E7D4D1;
+    background-color: rgba(12, 8, 9, 0.56);
+    padding: 2px 7px;
+    border-radius: 6px;
+}
+
+.osd-bottom-right {
+    position: absolute;
+    right: 10px;
+    bottom: 8px;
+    font-size: 11px;
+    color: #EA989B;
+    background-color: rgba(12, 8, 9, 0.56);
+    padding: 2px 7px;
+    border-radius: 6px;
+}
+
+.osd-reset-btn {
+    position: absolute;
+    bottom: 8px;
+    align-self: center;
+    height: 24px;
+    padding: 0 10px;
+    border-radius: 6px;
+    background-color: rgba(16, 18, 24, 0.78);
+    border-width: 1px;
+    border-color: #465066;
+    color: #DCE3F0;
+    font-size: 11px;
+}
+
+/* Knobs Row */
+.knobs-row {
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+    padding-top: 6px;
+    padding-bottom: 6px;
+    min-height: 112px;
+}
+
+/* Tracks & Library Cards */
+.track-card {
+    background-color: #151923;
+    border-width: 1px;
+    border-color: #252C3B;
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+    flex-direction: column;
+}
+
+.track-card.selected {
+    border-color: #CFA04B;
+    background-color: #1D1B17;
+}
+
+.section-heading {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #D7DCE8;
+    margin-bottom: 6px;
+}
+
+.sub-caption {
+    font-size: 11px;
+    color: #8A93A6;
+}
+
+/* Bottom Master Transport Dock */
+.transport-dock {
+    height: 58px;
+    flex-shrink: 0;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding-left: 14px;
+    padding-right: 14px;
+    background-color: #10131A;
+    border-top-width: 1px;
+    border-top-color: #202532;
+}
+
+.oled-black .transport-dock {
+    background-color: #040406;
+    border-top-color: #1A1D26;
+}
+
+.play-primary-btn {
+    height: 38px;
+    min-width: 168px;
+    border-radius: 10px;
+    background-color: #241F15;
+    border-width: 1px;
+    border-color: #CCA04A;
+    color: #F4CE7A;
+    font-size: 14px;
+    -unity-font-style: bold;
+}
+
+.play-primary-btn.playing {
+    background-color: #142B26;
+    border-color: #3ED1B4;
+    color: #7CF4DC;
+}
+
+/* Fullscreen Gastroscopy Overlay (Matches v1.0 Clinical Console!) */
+.fullscreen-overlay {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+    bottom: 0;
+    background-color: #080607;
+    padding: 12px;
+    flex-direction: row;
+}
+
+.fullscreen-overlay.portrait-mode {
+    flex-direction: column;
+}
+
+.fs-left-pane {
+    flex-grow: 1.05;
+    flex-basis: 0;
+    flex-direction: column;
+    margin-right: 12px;
+}
+
+.portrait-mode .fs-left-pane {
+    margin-right: 0;
+    margin-bottom: 10px;
+    flex-grow: 0;
+}
+
+.fs-right-pane {
+    flex-grow: 1.0;
+    flex-basis: 0;
+    flex-direction: column;
+}
+
+.ingest-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+
+.ingest-btn {
+    flex-grow: 1;
+    min-width: 104px;
+    height: 38px;
+    margin: 3px;
+    border-radius: 9px;
+    border-width: 1px;
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: #F4EFEA;
+}
+
+.ingest-water { background-color: #102B36; border-color: #2E7B96; }
+.ingest-cola  { background-color: #362211; border-color: #9A5E28; }
+.ingest-rice  { background-color: #2B281E; border-color: #827858; }
+.ingest-food  { background-color: #3D1920; border-color: #9C424F; }
+.ingest-acid  { background-color: #112A32; border-color: #327A8A; }
+.ingest-empty { background-color: #3B1C20; border-color: #9E4B55; }
+.ingest-reset { background-color: #17171B; border-color: #42424E; }
+
+.tele-grid {
+    flex-direction: row;
+    flex-wrap: wrap;
+}
+
+.tele-card {
+    flex-grow: 1;
+    min-width: 46%;
+    background-color: #110D0F;
+    border-width: 1px;
+    border-color: #2A1E22;
+    border-radius: 9px;
+    padding: 8px 10px;
+    margin: 3px;
+}
+
+.tele-label {
+    font-size: 11px;
+    color: #998A8E;
+    margin-bottom: 2px;
+}
+
+.tele-value {
+    font-size: 15px;
+    -unity-font-style: bold;
+    color: #F2E7E5;
+}
+
+.tele-value.teal { color: #5CD8E6; }
+.tele-value.rose { color: #EB868B; }
+.tele-value.gold { color: #F0C46B; }
+
+.progress-track {
+    height: 6px;
+    background-color: #20171A;
+    border-radius: 3px;
+    overflow: hidden;
+    margin-top: 4px;
+    margin-bottom: 6px;
+}
+
+.progress-fill-rose {
+    height: 100%;
+    background-color: #E28B88;
+    border-radius: 3px;
+}
+
+.progress-fill-teal {
+    height: 100%;
+    background-color: #4AD0C0;
+    border-radius: 3px;
+}
+
+/* Modal Drawer Overlay (Add Filter / Sleep Timer / Preset Dialog) */
+.modal-backdrop {
+    position: absolute;
+    left: 0; right: 0; top: 0; bottom: 0;
+    background-color: rgba(4, 5, 8, 0.78);
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+}
+
+.modal-card {
+    width: 640px;
+    max-width: 94%;
+    max-height: 86%;
+    background-color: #12151E;
+    border-width: 1px;
+    border-color: #2E3648;
+    border-radius: 14px;
+    padding: 14px;
+    flex-direction: column;
+}
+
+/* Slider styling overrides */
+.unity-base-slider__tracker {
+    height: 4px;
+    background-color: #252C3B;
+    border-radius: 2px;
+    border-width: 0;
+}
+
+.unity-base-slider__dragger {
+    width: 14px;
+    height: 14px;
+    border-radius: 7px;
+    background-color: #E5BA64;
+    border-width: 0;
+    margin-top: -5px;
+}
