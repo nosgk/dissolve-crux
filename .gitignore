@@ -8,7 +8,7 @@ plans/
 *.doc
 *.docx
 raw_assets/
-scripts/
+/scripts/
 .cookie*
 
 # Android / Gradle / NDK / IDE
