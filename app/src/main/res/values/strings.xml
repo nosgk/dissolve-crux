@@ -24,6 +24,7 @@
     <string name="action_settings">设置</string>
     <string name="action_save">保存</string>
     <string name="action_cancel">取消</string>
+    <string name="action_close">关闭</string>
     <string name="action_confirm">确认</string>
     <string name="action_delete">删除</string>
     <string name="action_rename">重命名</string>
@@ -599,4 +600,57 @@
     <string name="endo_dash_contents_acid_fmt">胃液 %1$dmL</string>
     <string name="endo_dash_fizz_fmt">气泡 %1$d%%</string>
     <string name="endo_osd_pool_active_fmt">胃液 %1$d mL</string>
+
+    <!-- Preset Live-Edit Save & Unsaved Confirmation -->
+    <string name="preset_save_btn">保存</string>
+    <string name="preset_unsaved_badge">未保存</string>
+    <string name="preset_saved_msg">已保存预设：%1$s</string>
+    <string name="preset_saved_as_new_msg">已另存为新预设：%1$s</string>
+    <string name="preset_unsaved_dialog_title">是否保存预设更改？</string>
+    <string name="preset_unsaved_dialog_body">当前预设「%1$s」有尚未保存的更改。切换或退出前是否保存？</string>
+    <string name="preset_unsaved_action_save">保存更改</string>
+    <string name="preset_unsaved_action_save_as">另存为新预设</string>
+    <string name="preset_unsaved_action_discard">不保存</string>
+    <string name="preset_save_as_dialog_title">另存为新预设</string>
+    <string name="preset_save_as_dialog_desc">内置预设不可直接覆盖，请输入名称将当前修改保存为自定义预设：</string>
+    <string name="preset_custom_copy_suffix">自定义</string>
+
+    <!-- Power-Saving Lightweight Mode -->
+    <string name="settings_lightweight_title">省电轻量模式</string>
+    <string name="settings_lightweight_desc">开启后关闭频谱电平表、3D 活体胃内窥实景、波形绘制及实时音频遥测，仅保留核心调音与播放，大幅降低耗电与手机发热</string>
+    <string name="settings_lightweight_on_status">已开启 · 仅专注调音与播放，非必要视觉与遥测已全部关闭</string>
+    <string name="settings_lightweight_off_status">已关闭 · 显示完整 3D 实景与实时频谱</string>
+    <string name="studio_engine_pill_lightweight_playing">轻量播放</string>
+    <string name="studio_engine_pill_lightweight_idle">轻量就绪</string>
+
+    <!-- Offline ASMR Audio Generator -->
+    <string name="generate_audio_entry_btn">生成音频</string>
+    <string name="generate_audio_title">生成 ASMR 音频</string>
+    <string name="generate_audio_subtitle">使用选定预设高速离线渲染并导出完整立体声音频</string>
+    <string name="generate_audio_live_workspace">当前调音台实时配置</string>
+    <string name="generate_audio_select_preset">选择预设</string>
+    <string name="generate_audio_duration_title">生成时长</string>
+    <string name="generate_audio_sec_short">%1$d秒</string>
+    <string name="generate_audio_min_short">%1$d分钟</string>
+    <string name="generate_audio_custom_min">分钟 (0-120)</string>
+    <string name="generate_audio_custom_sec">秒 (0-59)</string>
+    <string name="generate_audio_duration_bounds_hint">时长需在 5 秒至 120 分钟之间</string>
+    <string name="generate_audio_format_title">输出格式</string>
+    <string name="generate_audio_format_m4a">M4A (AAC)</string>
+    <string name="generate_audio_format_m4a_desc">192kbps 高品质 · 体积小巧</string>
+    <string name="generate_audio_format_wav">WAV (PCM)</string>
+    <string name="generate_audio_format_wav_desc">48kHz 16-bit 无损母带</string>
+    <string name="generate_audio_filename_hint">自定义文件名（留空自动命名）</string>
+    <string name="generate_audio_estimate_summary">预设：%1$s · 时长 %2$s · 预计大小约 %3$s</string>
+    <string name="generate_audio_start_btn">开始生成音频</string>
+    <string name="generate_audio_status_preparing">正在加载「%1$s」所需素材（%2$d 个）…</string>
+    <string name="generate_audio_status_rendering">正在高速渲染「%1$s」…</string>
+    <string name="generate_audio_status_time_fmt">已渲染 %1$s / %2$s</string>
+    <string name="generate_audio_status_saving">正在保存音频文件到 Music/Dissolve …</string>
+    <string name="generate_audio_completed_title">音频生成完成</string>
+    <string name="generate_audio_completed_meta">时长 %1$s · 大小 %2$s\n保存位置：%3$s</string>
+    <string name="generate_audio_share_btn">分享 / 打开</string>
+    <string name="generate_audio_again_btn">继续生成</string>
+    <string name="generate_audio_error_no_sources">所选预设当前没有已启用的音源轨道，请先启用至少一个音源。</string>
+    <string name="generate_audio_error_generic">生成失败：%1$s</string>
 </resources>

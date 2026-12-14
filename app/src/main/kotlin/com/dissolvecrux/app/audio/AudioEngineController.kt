@@ -58,12 +58,16 @@ class AudioEngineController(
     @Volatile
     private var nativePitchEnabled: Boolean = false
 
+    @Volatile
+    private var telemetryEnabled: Boolean = true
+
     suspend fun ensureInitialized(): Boolean = withContext(Dispatchers.IO) {
         if (!initialized) {
             initialized = NativeAudioBridge.nativeInitEngine()
             if (initialized) {
                 NativeAudioBridge.nativeSetRandomAlgorithm(activeRandomMode.nativeCode)
                 NativeAudioBridge.nativeSetNativePitch(nativePitchEnabled)
+                NativeAudioBridge.nativeSetTelemetryEnabled(telemetryEnabled)
             }
         }
         initialized
@@ -80,6 +84,13 @@ class AudioEngineController(
         nativePitchEnabled = enabled
         if (initialized) {
             NativeAudioBridge.nativeSetNativePitch(enabled)
+        }
+    }
+
+    fun setTelemetryEnabled(enabled: Boolean) {
+        telemetryEnabled = enabled
+        if (initialized) {
+            NativeAudioBridge.nativeSetTelemetryEnabled(enabled)
         }
     }
 

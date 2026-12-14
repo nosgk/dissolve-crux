@@ -1,13 +1,17 @@
 package com.dissolvecrux.app
 
+import com.dissolvecrux.app.audio.AsmrAudioGenerator
 import com.dissolvecrux.app.audio.AudioDecodeCache
 import com.dissolvecrux.app.audio.AudioSpectrumAnalyzer
 import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.audio.DecodedPcm
 import com.dissolvecrux.app.audio.FilterNodeState
+import com.dissolvecrux.app.audio.GeneratedAudioFormat
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
+import com.dissolvecrux.app.service.PlaybackServiceState
+import com.dissolvecrux.app.service.SavedPreset
 import com.dissolvecrux.app.data.AntiRepeatPool
 import com.dissolvecrux.app.data.AudioClipSpec
 import com.dissolvecrux.app.data.EndoscopyVisualizerMode
@@ -27,6 +31,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import kotlin.random.Random
 
@@ -286,5 +292,133 @@ class NewFeaturesUnitTest {
         )
         assertTrue("Expected positive stereoTilt when right dominates", rightBiased.stereoTilt > 0.2f)
         assertTrue("Expected negative stereoTilt when left dominates", leftBiased.stereoTilt < -0.2f)
+    }
+
+    @Test
+    fun presetConfigDirtyDetection_ignoresTransientUiSelectionAndDetectsRealEdits() {
+        val baseScene = MixerSceneState(
+            masterVolume = 0.85f,
+            multiLayerMixEnabled = false,
+            selectedSoundscapeId = "sc0",
+            soundscapes = listOf(
+                SoundscapeState(
+                    id = "sc0",
+                    name = "Layer 1",
+                    selectedSourceId = "src0",
+                    selectedFilterId = "flt0",
+                    sources = listOf(
+                        SourceTrackState(id = "src0", soundSetId = "Gurgles", name = "Gurgles", isInterval = true, volume = 0.7f),
+                        SourceTrackState(id = "src1", soundSetId = "Rumble", name = "Rumble", isInterval = false, volume = 0.8f),
+                    ),
+                    filters = listOf(
+                        FilterNodeState.Lowpass(id = "flt0", cutoffHz = 1200f),
+                        FilterNodeState.Reverb(id = "flt1", wetMix = 0.35f),
+                    ),
+                ),
+            ),
+        )
+        val preset = SavedPreset(id = "user_p1", name = "Custom 1", isBuiltIn = false, scene = baseScene)
+
+        // Inspecting different source pad or filter slot does NOT mark preset dirty
+        val inspectedOnly = baseScene.copy(
+            soundscapes = listOf(
+                baseScene.soundscapes[0].copy(
+                    selectedSourceId = "src1",
+                    selectedFilterId = "flt1",
+                ),
+            ),
+        )
+        assertTrue(baseScene.isConfigEquivalentTo(inspectedOnly))
+        val cleanState = PlaybackServiceState(
+            ready = true,
+            presets = listOf(preset),
+            activePresetIndex = 0,
+            scene = inspectedOnly,
+        )
+        assertFalse(cleanState.hasUnsavedPresetChanges)
+
+        // Modifying a real audio parameter immediately marks preset dirty
+        val volumeEdited = inspectedOnly.copy(
+            soundscapes = listOf(
+                inspectedOnly.soundscapes[0].copy(
+                    sources = listOf(
+                        inspectedOnly.soundscapes[0].sources[0].copy(volume = 0.95f),
+                        inspectedOnly.soundscapes[0].sources[1],
+                    ),
+                ),
+            ),
+        )
+        assertFalse(baseScene.isConfigEquivalentTo(volumeEdited))
+        assertTrue(cleanState.copy(scene = volumeEdited).hasUnsavedPresetChanges)
+
+        // Modifying master volume also marks preset dirty
+        assertTrue(cleanState.copy(scene = baseScene.copy(masterVolume = 1.0f)).hasUnsavedPresetChanges)
+    }
+
+    @Test
+    fun lightweightModePreference_defaultsOffAndRoundTripsJson() {
+        val defaults = UserPreferencesSnapshot()
+        assertFalse(defaults.lightweightMode)
+
+        val enabled = defaults.copy(lightweightMode = true)
+        val encoded = PresetShareCodec.json.encodeToString(UserPreferencesSnapshot.serializer(), enabled)
+        val decoded = PresetShareCodec.json.decodeFromString(UserPreferencesSnapshot.serializer(), encoded)
+        assertTrue(decoded.lightweightMode)
+    }
+
+    @Test
+    fun asmrAudioGenerator_wavHeaderFadeEnvelopeAndFileSanitization() {
+        // 1. WAV 44-byte RIFF/WAVE header exactness
+        val dataBytes = 48_000L * 2L * 2L // 1 second stereo 16-bit @ 48kHz
+        val header = AsmrAudioGenerator.buildWavHeader(dataBytes, 48_000, 2, 16)
+        assertEquals(44, header.size)
+        assertEquals("RIFF", String(header, 0, 4, Charsets.US_ASCII))
+        assertEquals("WAVE", String(header, 8, 4, Charsets.US_ASCII))
+        assertEquals("fmt ", String(header, 12, 4, Charsets.US_ASCII))
+        assertEquals("data", String(header, 36, 4, Charsets.US_ASCII))
+        val bb = ByteBuffer.wrap(header).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(36 + dataBytes.toInt(), bb.getInt(4))
+        assertEquals(1.toShort(), bb.getShort(20)) // PCM format
+        assertEquals(2.toShort(), bb.getShort(22)) // stereo
+        assertEquals(48_000, bb.getInt(24))
+        assertEquals(48_000 * 4, bb.getInt(28)) // byteRate
+        assertEquals(4.toShort(), bb.getShort(32)) // blockAlign
+        assertEquals(16.toShort(), bb.getShort(34)) // bitsPerSample
+        assertEquals(dataBytes.toInt(), bb.getInt(40))
+
+        // 2. Smooth raised-cosine fade-in & fade-out envelope
+        val totalFrames = 48_000L * 10L
+        assertEquals(0f, AsmrAudioGenerator.computeFadeGain(0L, totalFrames, 48_000), 1e-4f)
+        assertEquals(1f, AsmrAudioGenerator.computeFadeGain(totalFrames / 2L, totalFrames, 48_000), 1e-4f)
+        assertEquals(0f, AsmrAudioGenerator.computeFadeGain(totalFrames - 1L, totalFrames, 48_000), 1e-4f)
+        val quarterIn = AsmrAudioGenerator.computeFadeGain(18_000L, totalFrames, 48_000)
+        val halfIn = AsmrAudioGenerator.computeFadeGain(36_000L, totalFrames, 48_000)
+        assertTrue("Fade-in must rise monotonically ($quarterIn < $halfIn)", quarterIn in 0.05f..0.45f && halfIn in 0.45f..0.55f)
+
+        // 3. Little-endian PCM16 encoding with saturation clamp
+        val floatBuf = floatArrayOf(1.5f, -1.5f, 0.5f, -0.5f)
+        val pcmOut = ByteArray(8)
+        AsmrAudioGenerator.encodeChunkToPcm16Le(
+            floatBuf = floatBuf,
+            frames = 2,
+            startFrameIndex = totalFrames / 2L,
+            totalFrames = totalFrames,
+            outPcmBytes = pcmOut,
+        )
+        val pcmBb = ByteBuffer.wrap(pcmOut).order(ByteOrder.LITTLE_ENDIAN)
+        assertEquals(32767.toShort(), pcmBb.getShort(0))
+        assertEquals((-32767).toShort(), pcmBb.getShort(2))
+        assertEquals(16384.toShort(), pcmBb.getShort(4))
+        assertEquals((-16383).toShort(), pcmBb.getShort(6))
+
+        // 4. Filename sanitization prevents illegal characters & duplicate extensions
+        assertEquals(
+            "My_Sleep_Mix.m4a",
+            AsmrAudioGenerator.sanitizeOutputFileName("  My/Sleep:Mix.m4a  ", GeneratedAudioFormat.M4A),
+        )
+        assertEquals(
+            "Dissolve_ASMR.wav",
+            AsmrAudioGenerator.sanitizeOutputFileName("   ///  ", GeneratedAudioFormat.WAV),
+        )
     }
 }

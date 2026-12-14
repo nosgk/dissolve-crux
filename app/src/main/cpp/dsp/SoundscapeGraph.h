@@ -146,6 +146,10 @@ public:
      * Forces an immediate trigger on the next block (useful for deterministic unit tests).
      */
     void triggerNowForTest() {
+        for (auto& v : voices_) {
+            v.active = false;
+            v.clip.reset();
+        }
         remainingFrames_ = 0;
         timerInitialized_ = true;
     }
@@ -157,12 +161,20 @@ public:
         nudgeSoon_.store(true, std::memory_order_release);
     }
 
+    bool hasActiveVoices() const {
+        for (const auto& v : voices_) {
+            if (v.active && v.clip) return true;
+        }
+        return false;
+    }
+
     void render(float* outL, float* outR, int numFrames) {
         if (numFrames <= 0) return;
         if (paramsDirty_.exchange(false, std::memory_order_acquire)) {
             applyPendingParams(false);
         }
-        if (nudgeSoon_.exchange(false, std::memory_order_acquire) && active_ && !effectiveMuted_) {
+        if (nudgeSoon_.exchange(false, std::memory_order_acquire) &&
+            active_ && !effectiveMuted_ && !hasActiveVoices()) {
             const int64_t cap = std::max<int64_t>(1, static_cast<int64_t>(0.08f * sampleRate_));
             remainingFrames_ = std::min<int64_t>(std::max<int64_t>(0, remainingFrames_), cap);
         }
@@ -176,26 +188,31 @@ public:
             if (g > maxGain) maxGain = g;
         }
 
-        // Handle sample-accurate trigger scheduling only when track is active and unmuted.
-        if (active_ && !effectiveMuted_ && !clips_.empty()) {
-            int64_t cursor = remainingFrames_;
-            while (cursor < numFrames) {
-                if (cursor >= 0) {
-                    spawnVoices(static_cast<int>(cursor));
+        const bool silentSkip =
+                (maxGain <= 1e-6f && !activeRamp_.isRamping() && !muteRamp_.isRamping());
+        if (!active_ && silentSkip) {
+            // Once disabled and fully faded out, retire ringing voices cleanly.
+            for (auto& v : voices_) {
+                if (v.active) {
+                    v.active = false;
+                    v.clip.reset();
                 }
-                cursor += nextIntervalFrames();
             }
-            remainingFrames_ = cursor - numFrames;
+            return;
         }
 
         const bool bypassPitch = nativePitch_.load(std::memory_order_relaxed);
 
-        if (maxGain <= 1e-6f && !activeRamp_.isRamping() && !muteRamp_.isRamping()) {
-            // Once disabled and fully faded out, retire ringing voices cleanly;
-            // if only muted (e.g. Solo), advance silently so unmute never replays stale triggers.
+        // Sample-accurate post-finish interval scheduler:
+        // The random trigger interval starts counting ONLY after the LAST active voice finishes.
+        int pos = 0;
+        while (pos < numFrames) {
+            int64_t maxRemainingVoiceFrames = 0;
+            bool anyActive = false;
             for (auto& v : voices_) {
                 if (!v.active || !v.clip) continue;
-                if (!active_) {
+                const double endLimit = static_cast<double>(v.clip->frameCount + 2);
+                if (v.readPos >= endLimit) {
                     v.active = false;
                     v.clip.reset();
                     continue;
@@ -204,46 +221,86 @@ public:
                         static_cast<double>(v.clip->sampleRateHz) / static_cast<double>(sampleRate_);
                 const double step = (bypassPitch ? 1.0 : static_cast<double>(v.pitchRate)) * clipRatio;
                 v.stepPerOutFrame = step;
-                const int activeFrames = numFrames - v.startOffset;
-                v.readPos += step * static_cast<double>(std::max(0, activeFrames));
-                v.startOffset = 0;
-                if (v.readPos >= static_cast<double>(v.clip->frameCount + 2)) {
-                    v.active = false;
-                    v.clip.reset();
+                const int64_t rem = (step > 1e-9)
+                        ? std::max<int64_t>(1, static_cast<int64_t>(std::ceil((endLimit - v.readPos) / step)))
+                        : 1;
+                if (rem > maxRemainingVoiceFrames) {
+                    maxRemainingVoiceFrames = rem;
                 }
+                anyActive = true;
             }
-            return;
-        }
 
-        for (auto& v : voices_) {
-            if (!v.active || !v.clip) continue;
-            const int start = std::clamp(v.startOffset, 0, numFrames);
-            const int srcChannels = v.clip->channels;
-            const int endLimit = v.clip->frameCount + 2;
-            const float vGain = v.voiceGain;
-            const double clipRatio =
-                    static_cast<double>(v.clip->sampleRateHz) / static_cast<double>(sampleRate_);
-            const double step = (bypassPitch ? 1.0 : static_cast<double>(v.pitchRate)) * clipRatio;
-            v.stepPerOutFrame = step;
+            if (anyActive) {
+                const int segEnd = static_cast<int>(std::min<int64_t>(
+                        static_cast<int64_t>(numFrames),
+                        static_cast<int64_t>(pos) + maxRemainingVoiceFrames));
+                if (silentSkip) {
+                    // Track is active but muted (e.g. Solo): advance silently so unmute never replays stale triggers.
+                    const int segFrames = segEnd - pos;
+                    for (auto& v : voices_) {
+                        if (!v.active || !v.clip) continue;
+                        v.readPos += v.stepPerOutFrame * static_cast<double>(segFrames);
+                        if (v.readPos >= static_cast<double>(v.clip->frameCount + 2)) {
+                            v.active = false;
+                            v.clip.reset();
+                        }
+                    }
+                } else {
+                    for (auto& v : voices_) {
+                        if (!v.active || !v.clip) continue;
+                        const double endLimit = static_cast<double>(v.clip->frameCount + 2);
+                        const float vGain = v.voiceGain;
+                        const double step = v.stepPerOutFrame;
+                        const StereoPanMatrix panMat = v.panMatrix;
+                        const PcmClip& clip = *v.clip;
 
-            for (int i = start; i < numFrames; ++i) {
-                if (v.readPos >= static_cast<double>(endLimit)) {
-                    v.active = false;
-                    v.clip.reset();
+                        for (int i = pos; i < segEnd; ++i) {
+                            if (v.readPos >= endLimit) {
+                                v.active = false;
+                                v.clip.reset();
+                                break;
+                            }
+                            float rawL = 0.0f, rawR = 0.0f;
+                            clip.sampleCubicHermite(v.readPos, false, rawL, rawR);
+
+                            float panL = 0.0f, panR = 0.0f;
+                            panMat.apply(rawL, rawR, panL, panR);
+
+                            const float g = gainScratch_[static_cast<size_t>(i)] * vGain;
+                            outL[i] += panL * g;
+                            outR[i] += panR * g;
+                            v.readPos += step;
+                            if (v.readPos >= endLimit) {
+                                v.active = false;
+                                v.clip.reset();
+                                break;
+                            }
+                        }
+                    }
+                }
+                pos = segEnd;
+
+                // All voices from the last trigger have finished -> start interval countdown from this exact sample.
+                if (!hasActiveVoices()) {
+                    remainingFrames_ = nextIntervalFrames();
+                }
+            } else {
+                if (!active_ || effectiveMuted_ || clips_.empty()) {
                     break;
                 }
-                float rawL = 0.0f, rawR = 0.0f;
-                v.clip->sampleCubicHermite(v.readPos, false, rawL, rawR);
-
-                float panL = 0.0f, panR = 0.0f;
-                applyStereoPan(rawL, rawR, srcChannels, v.pan, panL, panR);
-
-                const float g = gainScratch_[static_cast<size_t>(i)] * vGain;
-                outL[i] += panL * g;
-                outR[i] += panR * g;
-                v.readPos += step;
+                const int64_t wait = std::max<int64_t>(0, remainingFrames_);
+                if (static_cast<int64_t>(pos) + wait >= static_cast<int64_t>(numFrames)) {
+                    remainingFrames_ = wait - static_cast<int64_t>(numFrames - pos);
+                    break;
+                }
+                pos += static_cast<int>(wait);
+                remainingFrames_ = 0;
+                spawnVoices(0);
+                if (!hasActiveVoices()) {
+                    remainingFrames_ = nextIntervalFrames();
+                    break;
+                }
             }
-            v.startOffset = 0;
         }
     }
 
@@ -273,6 +330,7 @@ private:
         float pitchRate = 1.0f;
         double stepPerOutFrame = 1.0;
         float pan = 0.0f;
+        StereoPanMatrix panMatrix{};
         float voiceGain = 1.0f;
         int startOffset = 0;
         uint64_t birthOrder = 0;
@@ -394,6 +452,17 @@ private:
             const int64_t cap = std::max<int64_t>(1, static_cast<int64_t>(0.25f * sampleRate_));
             remainingFrames_ = std::min<int64_t>(std::max<int64_t>(0, remainingFrames_), cap);
         }
+        // Keep idle countdown bounded when user shortens interval range live.
+        if (timerInitialized_ && !hasActiveVoices()) {
+            const int64_t maxFrames = std::max<int64_t>(
+                    1, static_cast<int64_t>(std::llround(static_cast<double>(intervalMaxSec_) * sampleRate_)));
+            if (remainingFrames_ > maxFrames) {
+                remainingFrames_ = maxFrames;
+            }
+        }
+        if (lastSampledIntervalSec_ > 0.0f) {
+            lastSampledIntervalSec_ = std::clamp(lastSampledIntervalSec_, intervalMinSec_, intervalMaxSec_);
+        }
     }
 
     int64_t nextIntervalFrames() {
@@ -462,6 +531,7 @@ private:
             v.stepPerOutFrame = static_cast<double>(effectiveRate) *
                     (static_cast<double>(clip->sampleRateHz) / static_cast<double>(sampleRate_));
             v.pan = pan;
+            v.panMatrix = computeStereoPanMatrix(clip->channels, pan);
             v.voiceGain = burstGain;
             v.startOffset = startOffset;
             v.birthOrder = ++birthCounter_;
@@ -704,6 +774,15 @@ public:
                     static_cast<double>(v.clip->sampleRateHz) / static_cast<double>(sampleRate_);
             const double totalFrames = static_cast<double>(v.clip->frameCount);
             const int srcChannels = v.clip->channels;
+            const PcmClip& clip = *v.clip;
+
+            // Fast block-level pan matrix when pan smoother has settled (eliminates cos/sin per sample).
+            const bool panSettled = v.panSmoother.isSettled(1e-4f);
+            const float settledPan = panSettled ? v.panSmoother.current() : 0.0f;
+            const bool settledPanActive = panSettled && (std::abs(settledPan) > 1e-4f);
+            const StereoPanMatrix settledPanMat = settledPanActive
+                    ? computeStereoPanMatrix(srcChannels, settledPan)
+                    : StereoPanMatrix{};
 
             for (int i = 0; i < numFrames; ++i) {
                 const float voiceFade = v.fadeRamp.next();
@@ -719,24 +798,36 @@ public:
                         basePitchScratch_[static_cast<size_t>(i)] * v.pitchFactorSmoother.next(),
                         0.25f,
                         4.0f);
-                const float pan = v.panSmoother.next();
 
                 float l = 0.0f, r = 0.0f;
-                v.clip->sampleCubicHermite(v.readPos, true, l, r);
+                clip.sampleCubicHermite(v.readPos, true, l, r);
 
-                if (std::abs(pan) > 1e-4f) {
-                    float panL = 0.0f, panR = 0.0f;
-                    applyStereoPan(l, r, srcChannels, pan, panL, panR);
-                    outL[i] += panL * gain;
-                    outR[i] += panR * gain;
+                if (panSettled) {
+                    if (settledPanActive) {
+                        float panL = 0.0f, panR = 0.0f;
+                        settledPanMat.apply(l, r, panL, panR);
+                        outL[i] += panL * gain;
+                        outR[i] += panR * gain;
+                    } else {
+                        outL[i] += l * gain;
+                        outR[i] += r * gain;
+                    }
                 } else {
-                    outL[i] += l * gain;
-                    outR[i] += r * gain;
+                    const float pan = v.panSmoother.next();
+                    if (std::abs(pan) > 1e-4f) {
+                        float panL = 0.0f, panR = 0.0f;
+                        applyStereoPan(l, r, srcChannels, pan, panL, panR);
+                        outL[i] += panL * gain;
+                        outR[i] += panR * gain;
+                    } else {
+                        outL[i] += l * gain;
+                        outR[i] += r * gain;
+                    }
                 }
 
                 v.readPos += static_cast<double>(rate) * rateRatio;
-                if (v.readPos >= totalFrames) {
-                    v.readPos = std::fmod(v.readPos, totalFrames);
+                while (v.readPos >= totalFrames) {
+                    v.readPos -= totalFrames;
                 }
             }
         }
@@ -1162,6 +1253,11 @@ public:
         if (numFrames <= 0) return;
         if (paramsDirty_.exchange(false, std::memory_order_acquire)) {
             applyPendingParams(false);
+        }
+
+        // Thermal/CPU optimization: completely skip rendering muted soundscapes once faded out.
+        if (!isAudible()) {
+            return;
         }
 
         scratchL_.assign(static_cast<size_t>(numFrames), 0.0f);

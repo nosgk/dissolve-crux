@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.EffectiveMuteMap
+import com.dissolvecrux.app.audio.ParamMapping
 import com.dissolvecrux.app.audio.SoundscapeState
 import com.dissolvecrux.app.audio.SourceTrackState
 import com.dissolvecrux.app.data.AudioClipSpec
@@ -100,6 +101,7 @@ fun WaveformPadMatrix(
     envelopeRevision: Int,
     columns: Int,
     randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+    lightweightMode: Boolean = false,
     onSelectCategory: (StudioSoundCategory) -> Unit,
     onOpenLayerDrawer: () -> Unit,
     onSelectTrack: (String) -> Unit,
@@ -157,7 +159,8 @@ fun WaveformPadMatrix(
             filteredLibrarySets.take(16)
         }
     }
-    LaunchedEffect(visibleSetIds) {
+    LaunchedEffect(visibleSetIds, lightweightMode) {
+        if (lightweightMode) return@LaunchedEffect
         visibleSetIds.forEach { set ->
             WaveformEnvelopeCache.ensureEnvelopeLoaded(context, set)
         }
@@ -490,6 +493,7 @@ fun WaveformPadMatrix(
                                             inBatchMode = inTrackBatchMode,
                                             batchChecked = isBatchChecked,
                                             envelopeRevision = envelopeRevision,
+                                            lightweightMode = lightweightMode,
                                             onSelect = {
                                                 if (inTrackBatchMode) {
                                                     batchTrackIds = if (isBatchChecked) {
@@ -557,6 +561,7 @@ fun WaveformPadMatrix(
                                         inBatchMode = inFolderBatchMode,
                                         batchChecked = isChecked,
                                         envelopeRevision = envelopeRevision,
+                                        lightweightMode = lightweightMode,
                                         onMount = {
                                             if (inFolderBatchMode) {
                                                 batchFolderIds = if (isChecked) {
@@ -638,6 +643,7 @@ private fun MountedSourcePadCard(
     inBatchMode: Boolean,
     batchChecked: Boolean,
     envelopeRevision: Int,
+    lightweightMode: Boolean,
     onSelect: () -> Unit,
     onLongPress: () -> Unit,
     onToggleActive: () -> Unit,
@@ -655,8 +661,8 @@ private fun MountedSourcePadCard(
         baseTag
     }
     val title = SoundCategoryCatalog.compactDisplayName(soundSet, track.name, isZh)
-    val envelopeBars = remember(track.soundSetId, track.isInterval, envelopeRevision) {
-        WaveformEnvelopeCache.getEnvelope(track.soundSetId, isLooping = !track.isInterval)
+    val envelopeBars = remember(track.soundSetId, track.isInterval, envelopeRevision, lightweightMode) {
+        if (lightweightMode) emptyList() else WaveformEnvelopeCache.getEnvelope(track.soundSetId, isLooping = !track.isInterval)
     }
     val totalClips = soundSet?.clips?.size ?: 0
     val activeCount = remember(track.selectedClipKeys, track.isInterval, soundSet) {
@@ -828,14 +834,28 @@ private fun MountedSourcePadCard(
                     )
                 }
 
-                WaveformSilhouetteCanvas(
-                    bars = envelopeBars,
-                    selected = selected,
-                    audible = audible,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp),
-                )
+                if (!lightweightMode) {
+                    WaveformSilhouetteCanvas(
+                        bars = envelopeBars,
+                        selected = selected,
+                        audible = audible,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                    )
+                } else {
+                    Text(
+                        text = "${(track.volume * 100f).toInt()}% · ${
+                            if (track.isInterval) "${ParamMapping.formatIntervalSeconds(track.intervalMinSec)}-${ParamMapping.formatIntervalSeconds(track.intervalMaxSec)}"
+                            else ParamMapping.formatPitchPercent(track.pitch)
+                        }",
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        fontSize = 10.sp,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
     }
@@ -850,6 +870,7 @@ private fun LibraryQuickMountPadCard(
     inBatchMode: Boolean,
     batchChecked: Boolean,
     envelopeRevision: Int,
+    lightweightMode: Boolean,
     onMount: () -> Unit,
     onLongPress: () -> Unit,
     onAudition: () -> Unit,
@@ -860,8 +881,9 @@ private fun LibraryQuickMountPadCard(
     val palette = StudioTheme.colors
     val badgeTag = SoundCategoryCatalog.cornerBadgeTag(soundSet)
     val title = SoundCategoryCatalog.compactDisplayName(soundSet, soundSet.id, isZh)
-    val envelopeBars = remember(soundSet.id, envelopeRevision) {
-        WaveformEnvelopeCache.getEnvelope(soundSet.id, isLooping = soundSet.sourceType == SoundSourceType.LOOPING)
+    val envelopeBars = remember(soundSet.id, envelopeRevision, lightweightMode) {
+        if (lightweightMode) emptyList()
+        else WaveformEnvelopeCache.getEnvelope(soundSet.id, isLooping = soundSet.sourceType == SoundSourceType.LOOPING)
     }
 
     Box(
@@ -987,14 +1009,24 @@ private fun LibraryQuickMountPadCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                WaveformSilhouetteCanvas(
-                    bars = envelopeBars,
-                    selected = mountedCount > 0,
-                    audible = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(28.dp),
-                )
+                if (!lightweightMode) {
+                    WaveformSilhouetteCanvas(
+                        bars = envelopeBars,
+                        selected = mountedCount > 0,
+                        audible = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                    )
+                } else {
+                    Text(
+                        text = tr(R.string.folder_materials_count, soundSet.clips.size),
+                        style = MaterialTheme.typography.labelSmall.tabularNums(),
+                        fontSize = 10.sp,
+                        color = palette.textSecondary,
+                        maxLines = 1,
+                    )
+                }
             }
         }
     }

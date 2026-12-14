@@ -19,9 +19,12 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.dissolvecrux.app.MainActivity
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.AsmrAudioGenerator
 import com.dissolvecrux.app.audio.AudioEngineController
+import com.dissolvecrux.app.audio.AudioGenerationStatus
 import com.dissolvecrux.app.audio.DecodeCacheStats
 import com.dissolvecrux.app.audio.DecodePrecacheResult
+import com.dissolvecrux.app.audio.GeneratedAudioFormat
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
 import com.dissolvecrux.app.audio.OggAssetDecoder
@@ -87,9 +90,19 @@ data class PlaybackServiceState(
     val randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
     val nativePitchEnabled: Boolean = false,
     val endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.BODY,
+    val lightweightMode: Boolean = false,
     val decodeCacheStats: DecodeCacheStats = DecodeCacheStats(),
     val precacheProgress: Pair<Int, Int>? = null,
-)
+    val audioGenerationStatus: AudioGenerationStatus = AudioGenerationStatus.Idle,
+) {
+    /** True when the active workspace scene differs from the currently selected preset's saved config. */
+    val hasUnsavedPresetChanges: Boolean
+        get() {
+            if (!ready) return false
+            val activePreset = presets.getOrNull(activePresetIndex) ?: return false
+            return !scene.isConfigEquivalentTo(activePreset.scene)
+        }
+}
 
 /**
  * Foreground MediaSessionService hosting the C++ Oboe procedural ASMR engine,
@@ -122,6 +135,7 @@ class PlaybackService : MediaSessionService() {
     private var sceneSyncJob: Job? = null
     private var deferredLoadJob: Job? = null
     private var precacheJob: Job? = null
+    private var audioGenerationJob: Job? = null
 
     @Volatile
     private var sceneRevision: Long = 0L
@@ -288,6 +302,7 @@ class PlaybackService : MediaSessionService() {
             engineController.setChannelTrimDb(prefs.leftTrimDb, prefs.rightTrimDb)
             engineController.setRandomAlgorithm(randomAlgo)
             engineController.setNativePitchEnabled(prefs.nativePitchEnabled)
+            engineController.setTelemetryEnabled(!prefs.lightweightMode)
             if (userModifiedSceneBeforeRestore) {
                 val cur = _runtimeState.value
                 val curActiveId = cur.presets.getOrNull(cur.activePresetIndex)?.id
@@ -312,6 +327,7 @@ class PlaybackService : MediaSessionService() {
                     randomAlgorithm = randomAlgo,
                     nativePitchEnabled = prefs.nativePitchEnabled,
                     endoscopyViewMode = endoMode,
+                    lightweightMode = prefs.lightweightMode,
                 )
                 syncMediaSessionMetadata()
                 if (sceneSyncJob == null) {
@@ -345,6 +361,7 @@ class PlaybackService : MediaSessionService() {
                 randomAlgorithm = randomAlgo,
                 nativePitchEnabled = prefs.nativePitchEnabled,
                 endoscopyViewMode = endoMode,
+                lightweightMode = prefs.lightweightMode,
             )
             syncMediaSessionMetadata()
             scheduleSceneSync()
@@ -371,6 +388,7 @@ class PlaybackService : MediaSessionService() {
         sceneSyncJob?.cancel()
         deferredLoadJob?.cancel()
         precacheJob?.cancel()
+        audioGenerationJob?.cancel()
         sleepTimerController.cancel()
         becomingNoisyReceiver.unregister()
         audioFocusController.abandonFocus()
@@ -823,6 +841,20 @@ class PlaybackService : MediaSessionService() {
         persistUserPresetsAndWorkspace(updated, active.id)
     }
 
+    /** Reverts the live workspace scene back to the currently selected preset's saved snapshot. */
+    fun discardActivePresetChanges() {
+        val st = _runtimeState.value
+        val active = st.presets.getOrNull(st.activePresetIndex) ?: return
+        userModifiedSceneBeforeRestore = true
+        persistSceneJob?.cancel()
+        engineController.stopPreview()
+        _runtimeState.value = st.copy(scene = active.scene)
+        scheduleSceneSync()
+        persistSceneJob = serviceScope.launch {
+            presetRepository.saveWorkspace(active.scene, active.id)
+        }
+    }
+
     fun renamePreset(presetId: String, newName: String) {
         val clean = newName.trim().ifEmpty { return }
         val updated = _runtimeState.value.presets.map { p ->
@@ -935,6 +967,78 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             presetRepository.setEndoscopyViewMode(mode)
         }
+    }
+
+    fun setLightweightMode(enabled: Boolean) {
+        _runtimeState.value = _runtimeState.value.copy(lightweightMode = enabled)
+        engineController.setTelemetryEnabled(!enabled)
+        serviceScope.launch {
+            presetRepository.setLightweightMode(enabled)
+        }
+    }
+
+    fun setTelemetryEnabled(enabled: Boolean) {
+        val effective = enabled && !_runtimeState.value.lightweightMode
+        engineController.setTelemetryEnabled(effective)
+    }
+
+    // =========================================================================
+    // Offline ASMR Audio Clip Generation
+    // =========================================================================
+
+    fun startGenerateAsmrAudio(
+        presetName: String,
+        targetScene: MixerSceneState,
+        durationSec: Int,
+        format: GeneratedAudioFormat,
+        customFileName: String? = null,
+    ) {
+        if (audioGenerationJob?.isActive == true) return
+        val st = _runtimeState.value
+        val packSnapshot = effectiveSoundPack
+        audioGenerationJob = serviceScope.launch {
+            try {
+                AsmrAudioGenerator.generate(
+                    context = applicationContext,
+                    engineController = engineController,
+                    pack = packSnapshot,
+                    presetName = presetName,
+                    scene = targetScene,
+                    durationSec = durationSec,
+                    format = format,
+                    customBaseName = customFileName,
+                    randomAlgorithm = st.randomAlgorithm,
+                    nativePitchEnabled = st.nativePitchEnabled,
+                    leftTrimDb = st.leftTrimDb,
+                    rightTrimDb = st.rightTrimDb,
+                    onStatus = { status ->
+                        _runtimeState.update { cur -> cur.copy(audioGenerationStatus = status) }
+                    },
+                )
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                _runtimeState.update { it.copy(audioGenerationStatus = AudioGenerationStatus.Idle) }
+                throw e
+            } catch (t: Throwable) {
+                _runtimeState.update {
+                    it.copy(
+                        audioGenerationStatus = AudioGenerationStatus.Failed(
+                            t.message ?: t.javaClass.simpleName,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun cancelGenerateAsmrAudio() {
+        audioGenerationJob?.cancel()
+        audioGenerationJob = null
+        _runtimeState.update { it.copy(audioGenerationStatus = AudioGenerationStatus.Idle) }
+    }
+
+    fun resetAudioGenerationStatus() {
+        if (audioGenerationJob?.isActive == true) return
+        _runtimeState.update { it.copy(audioGenerationStatus = AudioGenerationStatus.Idle) }
     }
 
     fun refreshDecodeCacheStats() {

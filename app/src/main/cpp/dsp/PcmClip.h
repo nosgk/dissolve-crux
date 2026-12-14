@@ -49,15 +49,44 @@ struct PcmClip {
     /**
      * 4-point Catmull-Rom cubic Hermite interpolation for pitch-shifted varispeed playback.
      */
-    void sampleCubicHermite(double pos, bool loopWrap, float& outL, float& outR) const {
+    inline void sampleCubicHermite(double pos, bool loopWrap, float& outL, float& outR) const {
         if (frameCount <= 0) {
             outL = 0.0f;
             outR = 0.0f;
             return;
         }
 
-        const auto i0 = static_cast<int64_t>(std::floor(pos));
+        const int64_t i0 = (pos >= 0.0) ? static_cast<int64_t>(pos) : static_cast<int64_t>(std::floor(pos));
         const float t = static_cast<float>(pos - static_cast<double>(i0));
+
+        // Fast interior path: avoids 4x bounds/modulo checks for >99.9% of samples.
+        if (i0 >= 1 && i0 + 2 < frameCount) {
+            const int16_t* data = samples.data();
+            if (channels == 1) {
+                const float ym1 = static_cast<float>(data[i0 - 1]);
+                const float y0 = static_cast<float>(data[i0]);
+                const float y1 = static_cast<float>(data[i0 + 1]);
+                const float y2 = static_cast<float>(data[i0 + 2]);
+                const float v = hermite(ym1, y0, y1, y2, t) * kInvInt16;
+                outL = v;
+                outR = v;
+            } else {
+                const size_t base = static_cast<size_t>(i0 - 1) * 2;
+                outL = hermite(
+                        static_cast<float>(data[base]),
+                        static_cast<float>(data[base + 2]),
+                        static_cast<float>(data[base + 4]),
+                        static_cast<float>(data[base + 6]),
+                        t) * kInvInt16;
+                outR = hermite(
+                        static_cast<float>(data[base + 1]),
+                        static_cast<float>(data[base + 3]),
+                        static_cast<float>(data[base + 5]),
+                        static_cast<float>(data[base + 7]),
+                        t) * kInvInt16;
+            }
+            return;
+        }
 
         float lM1 = 0.0f, rM1 = 0.0f;
         float l0 = 0.0f, r0 = 0.0f;

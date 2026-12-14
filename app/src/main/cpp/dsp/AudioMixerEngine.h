@@ -241,6 +241,25 @@ public:
     }
 
     /**
+     * Toggles real-time peak/RMS/correlation/scope telemetry collection in renderChunk().
+     * Disabled in Power-Saving Lightweight Mode, off-tab, background, and offline audio export.
+     */
+    void setTelemetryEnabled(bool enabled) {
+        telemetryEnabled_.store(enabled, std::memory_order_relaxed);
+        if (!enabled) {
+            telemetryPeakL_.store(0.0f, std::memory_order_relaxed);
+            telemetryPeakR_.store(0.0f, std::memory_order_relaxed);
+            telemetryRmsL_.store(0.0f, std::memory_order_relaxed);
+            telemetryRmsR_.store(0.0f, std::memory_order_relaxed);
+            telemetryCorrelation_.store(0.0f, std::memory_order_relaxed);
+        }
+    }
+
+    bool isTelemetryEnabled() const {
+        return telemetryEnabled_.load(std::memory_order_relaxed);
+    }
+
+    /**
      * Lock-free snapshot of real-time stereo peak, RMS, active polyphony, stereo correlation,
      * and 64-point decimated L/R waveform scope samples. Never locks or allocates.
      * Layout: [peakL, peakR, rmsL, rmsR, activeVoices, correlation, scopeL(64), scopeR(64)].
@@ -359,6 +378,7 @@ private:
     std::atomic<bool> previewActiveAtomic_{false};
     std::atomic<int> randomMode_{static_cast<int>(RandomMode::ReduceRepeat)};
     std::atomic<bool> nativePitch_{false};
+    std::atomic<bool> telemetryEnabled_{true};
 
     // Lock-free telemetry atomics updated on audio thread with memory_order_relaxed.
     std::atomic<float> telemetryPeakL_{0.0f};
@@ -464,6 +484,16 @@ private:
                 mixR_[static_cast<size_t>(i)] += pr * pg;
                 preview_.readPos += step;
             }
+        }
+
+        if (!telemetryEnabled_.load(std::memory_order_relaxed)) {
+            for (int i = 0; i < numFrames; ++i) {
+                const float trimL = leftTrimSmoother_.next();
+                const float trimR = rightTrimSmoother_.next();
+                outInterleaved[i * 2] = softLimit(mixL_[static_cast<size_t>(i)] * trimL);
+                outInterleaved[i * 2 + 1] = softLimit(mixR_[static_cast<size_t>(i)] * trimR);
+            }
+            return;
         }
 
         float blockPeakL = 0.0f;

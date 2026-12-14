@@ -19,10 +19,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AddCircleOutline
+import androidx.compose.material.icons.rounded.AudioFile
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Bedtime
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -30,6 +32,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -46,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.dissolvecrux.app.R
+import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.ui.StudioTheme
 import com.dissolvecrux.app.ui.tabularNums
 import com.dissolvecrux.app.ui.tr
@@ -66,12 +70,16 @@ fun StudioTopBar(
     isLandscape: Boolean,
     activeTab: StudioWorkspaceTab,
     isPlaying: Boolean,
-    activeVoices: Int,
+    telemetryState: State<AudioTelemetrySnapshot>,
     loadingProgress: Pair<Int, Int>?,
     multiLayerEnabled: Boolean,
+    lightweightMode: Boolean = false,
+    hasUnsavedChanges: Boolean = false,
+    onSavePresetChanges: () -> Unit = {},
     onSelectTab: (StudioWorkspaceTab) -> Unit,
     onOpenQuickAdd: () -> Unit,
     onOpenRandomizer: () -> Unit,
+    onOpenGenerateAudio: () -> Unit = {},
     onToggleMultiLayer: () -> Unit,
     onOpenDimMode: () -> Unit,
     onOpenTouchLock: () -> Unit,
@@ -111,8 +119,9 @@ fun StudioTopBar(
                 )
                 EngineStatusPill(
                     isPlaying = isPlaying,
-                    activeVoices = activeVoices,
+                    telemetryState = telemetryState,
                     loadingProgress = loadingProgress,
+                    lightweightMode = lightweightMode,
                     compact = false,
                     onClick = onOpenEngineLayers,
                 )
@@ -137,52 +146,67 @@ fun StudioTopBar(
                 }
             }
 
-            // Right: Utility Action Icons
+            // Right: Utility Action Icons + Top-Right Save Button when preset has unsaved edits
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                IconButton(onClick = onOpenRandomizer, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenGenerateAudio, modifier = Modifier.size(38.dp)) {
+                    Icon(
+                        imageVector = Icons.Rounded.AudioFile,
+                        contentDescription = tr(R.string.generate_audio_title),
+                        tint = palette.goldPrimary,
+                        modifier = Modifier.size(19.dp),
+                    )
+                }
+                IconButton(onClick = onOpenRandomizer, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.AutoAwesome,
                         contentDescription = tr(R.string.randomizer_title),
                         tint = palette.cyanSpatial,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
-                IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.AddCircleOutline,
                         contentDescription = tr(R.string.action_add_sound),
                         tint = palette.goldPrimary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
-                IconButton(onClick = onToggleMultiLayer, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onToggleMultiLayer, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Layers,
                         contentDescription = tr(if (multiLayerEnabled) R.string.mix_mode_multi else R.string.mix_mode_single),
                         tint = if (multiLayerEnabled) palette.cyanSpatial else palette.textSecondary,
-                        modifier = Modifier.size(20.dp),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
-                IconButton(onClick = onOpenDimMode, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onOpenDimMode, modifier = Modifier.size(38.dp)) {
                     Icon(
                         imageVector = Icons.Rounded.Bedtime,
                         contentDescription = tr(R.string.action_dim_mode),
                         tint = palette.textSecondary,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
                     )
                 }
                 IconButton(
                     onClick = { onSelectTab(StudioWorkspaceTab.SETTINGS) },
-                    modifier = Modifier.size(40.dp),
+                    modifier = Modifier.size(38.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = tr(R.string.action_settings),
                         tint = if (activeTab == StudioWorkspaceTab.SETTINGS) palette.goldBright else palette.textSecondary,
-                        modifier = Modifier.size(19.dp),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+                if (hasUnsavedChanges) {
+                    Spacer(Modifier.width(4.dp))
+                    TopRightSavePresetButton(
+                        compact = false,
+                        onClick = onSavePresetChanges,
                     )
                 }
             }
@@ -217,44 +241,64 @@ fun StudioTopBar(
                     )
                     EngineStatusPill(
                         isPlaying = isPlaying,
-                        activeVoices = activeVoices,
+                        telemetryState = telemetryState,
                         loadingProgress = loadingProgress,
+                        lightweightMode = lightweightMode,
                         compact = true,
                         onClick = onOpenEngineLayers,
                     )
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onOpenRandomizer, modifier = Modifier.size(40.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                ) {
+                    IconButton(onClick = onOpenGenerateAudio, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Rounded.AudioFile,
+                            contentDescription = tr(R.string.generate_audio_title),
+                            tint = palette.goldPrimary,
+                            modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    IconButton(onClick = onOpenRandomizer, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.AutoAwesome,
                             contentDescription = tr(R.string.randomizer_title),
                             tint = palette.cyanSpatial,
-                            modifier = Modifier.size(20.dp),
+                            modifier = Modifier.size(19.dp),
                         )
                     }
-                    IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onOpenQuickAdd, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Rounded.AddCircleOutline,
                             contentDescription = tr(R.string.action_add_sound),
                             tint = palette.goldPrimary,
-                            modifier = Modifier.size(21.dp),
-                        )
-                    }
-                    IconButton(onClick = onOpenDimMode, modifier = Modifier.size(42.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bedtime,
-                            contentDescription = tr(R.string.action_dim_mode),
-                            tint = palette.textSecondary,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                    IconButton(onClick = onOpenTouchLock, modifier = Modifier.size(42.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.Lock,
-                            contentDescription = tr(R.string.action_lock),
-                            tint = palette.textSecondary,
                             modifier = Modifier.size(19.dp),
+                        )
+                    }
+                    if (!hasUnsavedChanges) {
+                        IconButton(onClick = onOpenDimMode, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bedtime,
+                                contentDescription = tr(R.string.action_dim_mode),
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(19.dp),
+                            )
+                        }
+                        IconButton(onClick = onOpenTouchLock, modifier = Modifier.size(36.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = tr(R.string.action_lock),
+                                tint = palette.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    } else {
+                        Spacer(Modifier.width(3.dp))
+                        TopRightSavePresetButton(
+                            compact = true,
+                            onClick = onSavePresetChanges,
                         )
                     }
                 }
@@ -320,10 +364,46 @@ private fun StudioTabPill(
 }
 
 @Composable
+private fun TopRightSavePresetButton(
+    compact: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = StudioTheme.colors
+    val shape = RoundedCornerShape(9.dp)
+    Row(
+        modifier = Modifier
+            .heightIn(min = 34.dp)
+            .clip(shape)
+            .background(palette.goldPrimary)
+            .border(1.dp, palette.goldBright, shape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Save,
+            contentDescription = tr(R.string.preset_save_btn),
+            tint = palette.onGold,
+            modifier = Modifier.size(15.dp),
+        )
+        Text(
+            text = tr(R.string.preset_save_btn),
+            style = MaterialTheme.typography.labelMedium,
+            fontSize = if (compact) 11.sp else 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = palette.onGold,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
 private fun EngineStatusPill(
     isPlaying: Boolean,
-    activeVoices: Int,
+    telemetryState: State<AudioTelemetrySnapshot>,
     loadingProgress: Pair<Int, Int>?,
+    lightweightMode: Boolean,
     compact: Boolean,
     onClick: () -> Unit,
 ) {
@@ -336,10 +416,15 @@ private fun EngineStatusPill(
                 loadingProgress.first,
                 loadingProgress.second,
             )
+        lightweightMode ->
+            tr(
+                if (isPlaying) R.string.studio_engine_pill_lightweight_playing
+                else R.string.studio_engine_pill_lightweight_idle,
+            )
         isPlaying ->
             tr(
                 if (compact) R.string.studio_engine_pill_online_compact else R.string.studio_engine_pill_online,
-                activeVoices,
+                telemetryState.value.activeVoices,
             )
         else ->
             tr(if (compact) R.string.studio_engine_pill_idle_compact else R.string.studio_engine_pill_idle)

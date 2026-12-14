@@ -131,6 +131,7 @@ class MainActivity : ComponentActivity() {
                         onUpdateSceneParameters = { scene -> boundService?.updateSceneParameters(scene) },
                         onSaveNewPreset = { name -> boundService?.saveAsNewPreset(name) },
                         onOverwritePreset = { boundService?.updateActiveUserPreset() },
+                        onDiscardUnsavedPresetChanges = { boundService?.discardActivePresetChanges() },
                         onRenamePreset = { id, name -> boundService?.renamePreset(id, name) },
                         onDeletePreset = { id -> boundService?.deletePreset(id) },
                         onImportPresetText = { raw, callback ->
@@ -149,6 +150,8 @@ class MainActivity : ComponentActivity() {
                         },
                         onCancelSleepTimer = { boundService?.cancelSleepTimer() },
                         onToggleOledBlack = { enabled -> boundService?.setOledPureBlack(enabled) },
+                        onToggleLightweightMode = { enabled -> boundService?.setLightweightMode(enabled) },
+                        onSetTelemetryEnabled = { enabled -> boundService?.setTelemetryEnabled(enabled) },
                         onSelectLanguage = { lang -> boundService?.setAppLanguage(lang) },
                         onToggleFavorite = { id -> boundService?.toggleFavoriteSoundSet(id) },
                         onBatchSetFavorites = { ids, fav -> boundService?.setFavoritesBatch(ids, fav) },
@@ -187,6 +190,18 @@ class MainActivity : ComponentActivity() {
                         onRandomizePreset = { cfg, save ->
                             boundService?.randomizePreset(cfg, save)
                         },
+                        onStartGenerateAsmrAudio = { presetName, targetScene, durationSec, format, customFileName ->
+                            boundService?.startGenerateAsmrAudio(
+                                presetName = presetName,
+                                targetScene = targetScene,
+                                durationSec = durationSec,
+                                format = format,
+                                customFileName = customFileName,
+                            )
+                        },
+                        onCancelGenerateAsmrAudio = { boundService?.cancelGenerateAsmrAudio() },
+                        onResetAudioGenerationStatus = { boundService?.resetAudioGenerationStatus() },
+                        onExitApp = { finish() },
                     )
                 }
             }
@@ -200,6 +215,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        // Immediately stop native per-sample audio telemetry math while UI is backgrounded / screen-off.
+        serviceFlow.value?.setTelemetryEnabled(false)
         if (isBound) {
             unbindService(serviceConnection)
             isBound = false

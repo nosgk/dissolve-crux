@@ -35,6 +35,28 @@ struct StagedScene {
 
 std::unique_ptr<StagedScene> gStaged;
 
+// Dedicated isolated offline render session for faster-than-real-time ASMR audio export.
+// Uses its own mutex and AudioMixerEngine instance so live playback is never stalled.
+struct OfflineRenderSession {
+    dissolve::dsp::AudioMixerEngine engine;
+    std::vector<std::shared_ptr<dissolve::dsp::SoundscapeNode>> soundscapes;
+    std::unordered_map<std::string, std::shared_ptr<dissolve::dsp::SoundscapeNode>> soundscapeMap;
+    bool prepared = false;
+
+    explicit OfflineRenderSession(float sampleRate) : engine(sampleRate) {
+        engine.setTelemetryEnabled(false);
+    }
+};
+
+std::mutex gOfflineMutex;
+std::unique_ptr<OfflineRenderSession> gOfflineSession;
+
+std::shared_ptr<dissolve::dsp::SoundscapeNode> findOfflineSoundscapeLocked(const std::string& id) {
+    if (!gOfflineSession) return nullptr;
+    auto it = gOfflineSession->soundscapeMap.find(id);
+    return (it != gOfflineSession->soundscapeMap.end()) ? it->second : nullptr;
+}
+
 std::string jstringToStd(JNIEnv* env, jstring s) {
     if (!s) return {};
     const char* chars = env->GetStringUTFChars(s, nullptr);
@@ -827,6 +849,17 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeIsPreviewActive(
 }
 
 JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeSetTelemetryEnabled(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jboolean enabled) {
+    std::lock_guard<std::mutex> lock(gControlMutex);
+    if (gDriver) {
+        gDriver->engine().setTelemetryEnabled(enabled == JNI_TRUE);
+    }
+}
+
+JNIEXPORT void JNICALL
 Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativePollAudioTelemetry(
         JNIEnv* env,
         jobject /* thiz */,
@@ -849,6 +882,285 @@ Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativePollAudioTelemetry(
             0,
             dissolve::dsp::AudioMixerEngine::kTelemetryFloats,
             localBuf);
+}
+
+// ============================================================================
+// Offline Faster-Than-Real-Time ASMR Audio Render Session
+// ============================================================================
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineBegin(
+        JNIEnv* /* env */,
+        jobject /* thiz */,
+        jint sampleRateHz,
+        jint randomMode,
+        jboolean nativePitch,
+        jfloat leftGain,
+        jfloat rightGain,
+        jfloat masterVolume) {
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    const float sr = (sampleRateHz >= 8000 && sampleRateHz <= 192000)
+            ? static_cast<float>(sampleRateHz)
+            : 48000.0f;
+    gOfflineSession = std::make_unique<OfflineRenderSession>(sr);
+    gOfflineSession->engine.setRandomMode(dissolve::dsp::randomModeFromInt(randomMode));
+    gOfflineSession->engine.setNativePitch(nativePitch == JNI_TRUE);
+    gOfflineSession->engine.setChannelTrim(leftGain, rightGain);
+    gOfflineSession->engine.setMasterVolume(masterVolume);
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddSoundscape(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jId,
+        jstring jName,
+        jfloat volume,
+        jboolean effectiveMuted) {
+    const std::string id = jstringToStd(env, jId);
+    const std::string name = jstringToStd(env, jName);
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    if (!gOfflineSession) return;
+    auto sc = std::make_shared<dissolve::dsp::SoundscapeNode>(id, name);
+    sc->setMixState(volume, effectiveMuted == JNI_TRUE);
+    gOfflineSession->soundscapes.push_back(sc);
+    gOfflineSession->soundscapeMap[id] = sc;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddIntervalSource(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jNodeId,
+        jstring jSoundSetId,
+        jobjectArray jClipKeys,
+        jfloat volume,
+        jfloat pitch,
+        jfloat intervalMinSec,
+        jfloat intervalMaxSec,
+        jfloat pitchMin,
+        jfloat pitchMax,
+        jfloat panMin,
+        jfloat panMax,
+        jboolean overlayEnabled,
+        jint overlayMin,
+        jint overlayMax,
+        jboolean active,
+        jboolean effectiveMuted) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string nodeId = jstringToStd(env, jNodeId);
+    const std::string setId = jstringToStd(env, jSoundSetId);
+    const auto keys = jstringArrayToVec(env, jClipKeys);
+
+    std::vector<std::shared_ptr<const dissolve::dsp::PcmClip>> clips;
+    {
+        std::lock_guard<std::mutex> ctrlLock(gControlMutex);
+        clips = ensureDriverLocked().engine().resolveClips(keys);
+    }
+
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto node = std::make_shared<dissolve::dsp::IntervalSourceNode>(nodeId, setId, std::move(clips));
+    node->setRandomMode(gOfflineSession->engine.randomMode());
+    node->setNativePitch(gOfflineSession->engine.nativePitch());
+    node->setParameters(
+            volume, intervalMinSec, intervalMaxSec,
+            pitchMin, pitchMax, panMin, panMax,
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE, pitch,
+            overlayEnabled == JNI_TRUE, overlayMin, overlayMax);
+    sc->intervalSources_.push_back(std::move(node));
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddLoopingSource(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jNodeId,
+        jstring jSoundSetId,
+        jobjectArray jClipKeys,
+        jfloat volume,
+        jfloat pitch,
+        jfloat intervalMinSec,
+        jfloat intervalMaxSec,
+        jfloat pitchMin,
+        jfloat pitchMax,
+        jfloat panMin,
+        jfloat panMax,
+        jboolean overlayEnabled,
+        jint overlayMin,
+        jint overlayMax,
+        jboolean active,
+        jboolean effectiveMuted) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string nodeId = jstringToStd(env, jNodeId);
+    const std::string setId = jstringToStd(env, jSoundSetId);
+    const auto keys = jstringArrayToVec(env, jClipKeys);
+
+    std::vector<std::shared_ptr<const dissolve::dsp::PcmClip>> clips;
+    {
+        std::lock_guard<std::mutex> ctrlLock(gControlMutex);
+        clips = ensureDriverLocked().engine().resolveClips(keys);
+    }
+
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto node = std::make_shared<dissolve::dsp::LoopingSourceNode>(nodeId, setId, std::move(clips));
+    node->setRandomMode(gOfflineSession->engine.randomMode());
+    node->setNativePitch(gOfflineSession->engine.nativePitch());
+    node->setParameters(
+            volume, pitch, intervalMinSec, intervalMaxSec,
+            pitchMin, pitchMax, panMin, panMax,
+            active == JNI_TRUE, effectiveMuted == JNI_TRUE,
+            overlayEnabled == JNI_TRUE, overlayMin, overlayMax);
+    sc->loopingSources_.push_back(std::move(node));
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddBiquadFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jboolean isHighpass,
+        jfloat cutoffHz,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    const bool highpass = (isHighpass == JNI_TRUE);
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto dsp = std::make_shared<dissolve::dsp::BiquadFilter>(
+            highpass ? dissolve::dsp::BiquadFilter::Mode::Highpass : dissolve::dsp::BiquadFilter::Mode::Lowpass,
+            cutoffHz);
+    dsp->setActive(active == JNI_TRUE);
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, highpass ? "HighpassFilter" : "LowpassFilter", dsp});
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddStereoWidthFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jfloat width,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto dsp = std::make_shared<dissolve::dsp::StereoWidthFilter>(width);
+    dsp->setActive(active == JNI_TRUE);
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, "StereoWidthFilter", dsp});
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddDelayFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jfloat leftDelayMs,
+        jfloat rightDelayMs,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto dsp = std::make_shared<dissolve::dsp::DelayFilter>(leftDelayMs, rightDelayMs);
+    dsp->setActive(active == JNI_TRUE);
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, "DelayFilter", dsp});
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddReverbFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jfloat timeSec,
+        jfloat decayRate,
+        jfloat dryMix,
+        jfloat wetMix,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto dsp = std::make_shared<dissolve::dsp::PartitionedReverbFilter>(timeSec, decayRate, dryMix, wetMix);
+    dsp->setActive(active == JNI_TRUE);
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, "ReverbFilter", dsp});
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineAddAsmrFilter(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jstring jSoundscapeId,
+        jstring jFilterId,
+        jstring jFilterType,
+        jfloat p0,
+        jfloat p1,
+        jfloat p2,
+        jfloat p3,
+        jboolean active) {
+    const std::string scId = jstringToStd(env, jSoundscapeId);
+    const std::string filterId = jstringToStd(env, jFilterId);
+    const std::string filterType = jstringToStd(env, jFilterType);
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    auto sc = findOfflineSoundscapeLocked(scId);
+    if (!sc) return;
+    auto dsp = dissolve::dsp::createAsmrFilter(filterType, p0, p1, p2, p3);
+    if (!dsp) return;
+    dsp->setActive(active == JNI_TRUE);
+    sc->filters_.push_back(dissolve::dsp::FilterSlot{filterId, filterType, dsp});
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflinePrepare(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    if (!gOfflineSession) return;
+    gOfflineSession->engine.commitScene(std::move(gOfflineSession->soundscapes));
+    gOfflineSession->soundscapeMap.clear();
+    gOfflineSession->engine.setPlaying(true, 0.005f);
+    gOfflineSession->prepared = true;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineRenderChunk(
+        JNIEnv* env,
+        jobject /* thiz */,
+        jfloatArray jOutInterleaved,
+        jint numFrames) {
+    if (!jOutInterleaved || numFrames <= 0) return JNI_FALSE;
+    const jsize len = env->GetArrayLength(jOutInterleaved);
+    if (len < numFrames * 2) return JNI_FALSE;
+
+    std::vector<float> localBuf(static_cast<size_t>(numFrames) * 2, 0.0f);
+    {
+        std::lock_guard<std::mutex> lock(gOfflineMutex);
+        if (!gOfflineSession || !gOfflineSession->prepared) return JNI_FALSE;
+        gOfflineSession->engine.renderFrames(localBuf.data(), numFrames);
+    }
+    env->SetFloatArrayRegion(jOutInterleaved, 0, numFrames * 2, localBuf.data());
+    return JNI_TRUE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_dissolvecrux_app_audio_NativeAudioBridge_nativeOfflineEnd(
+        JNIEnv* /* env */,
+        jobject /* thiz */) {
+    std::lock_guard<std::mutex> lock(gOfflineMutex);
+    gOfflineSession.reset();
 }
 
 }  // extern "C"

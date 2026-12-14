@@ -122,27 +122,156 @@ void testIntervalSchedulerBoundsAndPolyphony() {
     node.prepare(48000.0f);
     node.setParameters(
             1.0f,
-            0.25f, 0.60f,  // interval [0.25s, 0.60s]
+            0.25f, 0.60f,  // interval [0.25s, 0.60s] measured AFTER last material finishes
             0.70f, 1.30f,  // pitch [0.7, 1.3]
             -0.70f, 0.70f, // pan [-0.7, 0.7]
             true, false);
 
-    // Trigger immediately and run for 10 seconds to test overlap & parameter bounds.
+    // Trigger immediately and run for 10 seconds to test non-overlap & parameter bounds.
     node.triggerNowForTest();
     std::vector<float> outL(1024), outR(1024);
     int maxSimultaneousVoices = 0;
+    int retriggerTransitions = 0;
+    int prevVoices = 0;
     for (int blk = 0; blk < 470; ++blk) {
         std::fill(outL.begin(), outL.end(), 0.0f);
         std::fill(outR.begin(), outR.end(), 0.0f);
         node.render(outL.data(), outR.data(), 1024);
-        maxSimultaneousVoices = std::max(maxSimultaneousVoices, node.activeVoiceCount());
+        const int curVoices = node.activeVoiceCount();
+        if (prevVoices == 0 && curVoices > 0) ++retriggerTransitions;
+        prevVoices = curVoices;
+        maxSimultaneousVoices = std::max(maxSimultaneousVoices, curVoices);
         assert(node.lastSampledIntervalSec() >= 0.25f && node.lastSampledIntervalSec() <= 0.60f);
         assert(node.lastSampledPitch() >= 0.70f && node.lastSampledPitch() <= 1.30f);
         assert(node.lastSampledPan() >= -0.70f && node.lastSampledPan() <= 0.70f);
     }
-    assert(maxSimultaneousVoices >= 2);
-    assert(maxSimultaneousVoices <= static_cast<int>(IntervalSourceNode::kMaxPolyphony));
-    std::printf("[PASS] testIntervalSchedulerBoundsAndPolyphony (maxPoly=%d)\n", maxSimultaneousVoices);
+    // Without overlay, interval starts after previous material ends -> strictly 1 voice at a time.
+    assert(maxSimultaneousVoices == 1);
+    assert(retriggerTransitions >= 6);
+    std::printf("[PASS] testIntervalSchedulerBoundsAndPolyphony (maxPoly=%d, triggers=%d)\n",
+                maxSimultaneousVoices, retriggerTransitions);
+}
+
+void testIntervalPostFinishTimingAndOverlayBurst() {
+    constexpr float kSr = 48000.0f;
+    // 1. Single material (1.0s @ 48kHz) with fixed interval [0.50s, 0.50s]:
+    //    Play [0.0s..1.0s], wait silently [1.0s..1.5s], next trigger starts at ~1.50s (NOT 0.50s!).
+    auto clip1s = makeSineClip("one_sec", 48000, 1, 48000, 440.0f, 0.6f, 440);
+    IntervalSourceNode node("i_post", "PostFinish", {clip1s}, 101);
+    node.setParameters(1.0f, 0.50f, 0.50f, 1.0f, 1.0f, 0.0f, 0.0f, true, false, 1.0f, false, 2, 2);
+    node.prepare(kSr);
+    node.triggerNowForTest();
+
+    constexpr int kTotalFrames = 96000;  // 2.0s
+    std::vector<float> outL(kTotalFrames, 0.0f), outR(kTotalFrames, 0.0f);
+    // Render in realistic 512-frame chunks
+    for (int off = 0; off < kTotalFrames; off += 512) {
+        const int n = std::min(512, kTotalFrames - off);
+        node.render(outL.data() + off, outR.data() + off, n);
+    }
+
+    // Check active energy in [0.10s..0.90s]
+    float firstPlayEnergy = 0.0f;
+    for (int i = 4800; i < 43200; ++i) firstPlayEnergy += outL[i] * outL[i];
+    assert(firstPlayEnergy > 100.0f);
+
+    // Check strict silence during post-finish wait [1.02s..1.48s]
+    float gapPeak = 0.0f;
+    for (int i = 48960; i < 71040; ++i) gapPeak = std::max(gapPeak, std::abs(outL[i]));
+    assert(gapPeak < 1e-5f);
+
+    // Find exact sample where second trigger begins (should be ~72002 = 1.500s)
+    int secondStart = -1;
+    for (int i = 50000; i < kTotalFrames; ++i) {
+        if (std::abs(outL[i]) > 1e-3f) {
+            secondStart = i;
+            break;
+        }
+    }
+    assert(secondStart >= 71950 && secondStart <= 72100);
+
+    // 2. Overlay burst with clipShort (0.4s) + clipLong (1.1s), overlay=[2,2], interval=[0.4s, 0.4s]:
+    //    Next burst must wait until the LAST (1.1s) clip finishes -> starts at ~1.50s (72000 frames)!
+    auto clipShort = makeSineClip("short_04", 48000, 1, 19200, 440.0f, 0.5f, 176);
+    auto clipLong = makeSineClip("long_11", 48000, 1, 52800, 300.0f, 0.5f, 330);
+    IntervalSourceNode burstNode("i_burst", "BurstPostFinish", {clipShort, clipLong}, 202);
+    burstNode.setParameters(1.0f, 0.40f, 0.40f, 1.0f, 1.0f, 0.0f, 0.0f, true, false, 1.0f, true, 2, 2);
+    burstNode.prepare(kSr);
+    burstNode.triggerNowForTest();
+
+    std::fill(outL.begin(), outL.end(), 0.0f);
+    std::fill(outR.begin(), outR.end(), 0.0f);
+    int voicesAt02s = 0, voicesAt07s = 0, voicesAt13s = 0, voicesAt16s = 0;
+    for (int off = 0; off < kTotalFrames; off += 480) {  // 10ms steps
+        const int n = std::min(480, kTotalFrames - off);
+        burstNode.render(outL.data() + off, outR.data() + off, n);
+        if (off == 9600) voicesAt02s = burstNode.activeVoiceCount();   // 0.2s: both playing
+        if (off == 33600) voicesAt07s = burstNode.activeVoiceCount();  // 0.7s: short ended, long still playing
+        if (off == 62400) voicesAt13s = burstNode.activeVoiceCount();  // 1.3s: both ended, waiting 0.4s
+        if (off == 76800) voicesAt16s = burstNode.activeVoiceCount();  // 1.6s: second burst active (2 voices)
+    }
+    assert(voicesAt02s == 2);
+    assert(voicesAt07s == 1);
+    assert(voicesAt13s == 0);
+    assert(voicesAt16s == 2);
+
+    float burstGapPeak = 0.0f;
+    for (int i = 53280; i < 71520; ++i) {  // [1.11s..1.49s] must be silent
+        burstGapPeak = std::max(burstGapPeak, std::abs(outL[i]));
+    }
+    assert(burstGapPeak < 1e-5f);
+
+    std::printf("[PASS] testIntervalPostFinishTimingAndOverlayBurst (secondStart=%d, v02=%d, v07=%d, v13=%d, v16=%d)\n",
+                secondStart, voicesAt02s, voicesAt07s, voicesAt13s, voicesAt16s);
+}
+
+void testMutedSoundscapeSkipAndTelemetryToggle() {
+    constexpr float kSr = 48000.0f;
+    AudioMixerEngine engine(kSr);
+    auto clip = makeSineClip("opt_tone", 48000, 2, 4800, 440.0f, 0.6f, 44);
+    engine.registerClip(clip);
+
+    auto scMuted = std::make_shared<SoundscapeNode>("sc_muted", "MutedLayer");
+    scMuted->setMixState(1.0f, true);
+    auto loopMuted = std::make_shared<LoopingSourceNode>("l_m", "Rumble", engine.resolveClips({"opt_tone"}), 11);
+    loopMuted->setParameters(1.0f, 1.0f, true, false);
+    scMuted->loopingSources_.push_back(loopMuted);
+    scMuted->filters_.push_back({"rev_m", "ReverbFilter", std::make_shared<PartitionedReverbFilter>(1.0f, 1.0f, 0.8f, 0.5f)});
+
+    auto scLive = std::make_shared<SoundscapeNode>("sc_live", "LiveLayer");
+    scLive->setMixState(1.0f, false);
+    auto loopLive = std::make_shared<LoopingSourceNode>("l_l", "Rumble", engine.resolveClips({"opt_tone"}), 12);
+    loopLive->setParameters(1.0f, 1.0f, true, false);
+    scLive->loopingSources_.push_back(loopLive);
+
+    engine.commitScene({scMuted, scLive});
+    engine.setTelemetryEnabled(false);
+    engine.setPlaying(true, 0.01f);
+
+    std::vector<float> buf(1024 * 2, 0.0f);
+    for (int b = 0; b < 6; ++b) engine.renderFrames(buf.data(), 1024);
+
+    // Muted soundscape skipped rendering -> its looping voice readPos never advanced!
+    assert(loopMuted->readPos() == 0.0);
+    assert(loopLive->readPos() > 100.0);
+
+    // Telemetry disabled -> peak/RMS stay 0 while audio output is full amplitude
+    float audioPeak = 0.0f;
+    for (float s : buf) audioPeak = std::max(audioPeak, std::abs(s));
+    assert(audioPeak > 0.4f);
+
+    float tel[AudioMixerEngine::kTelemetryFloats] = {0.0f};
+    engine.pollTelemetry(tel, AudioMixerEngine::kTelemetryFloats);
+    assert(tel[0] == 0.0f && tel[1] == 0.0f);
+
+    // Re-enable telemetry -> peak immediately reports non-zero
+    engine.setTelemetryEnabled(true);
+    engine.renderFrames(buf.data(), 1024);
+    engine.pollTelemetry(tel, AudioMixerEngine::kTelemetryFloats);
+    assert(tel[0] > 0.3f && tel[1] > 0.3f);
+
+    std::printf("[PASS] testMutedSoundscapeSkipAndTelemetryToggle (audioPeak=%.3f, telPeakL=%.3f)\n",
+                audioPeak, tel[0]);
 }
 
 void testFiltersAndReverb() {
@@ -792,6 +921,8 @@ int main() {
     testStereoPannerBoundaries();
     testSeamlessLoopingContinuity();
     testIntervalSchedulerBoundsAndPolyphony();
+    testIntervalPostFinishTimingAndOverlayBurst();
+    testMutedSoundscapeSkipAndTelemetryToggle();
     testFiltersAndReverb();
     testEngineStressAndLimiter();
     testStrictTrackMuteDisableAndActivation();

@@ -30,6 +30,7 @@ import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -42,12 +43,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.dissolvecrux.app.R
 import com.dissolvecrux.app.audio.AudioDecodeCache
 import com.dissolvecrux.app.audio.AudioTelemetrySnapshot
 import com.dissolvecrux.app.audio.AudioTelemetryTracker
 import com.dissolvecrux.app.audio.DecodePrecacheResult
 import com.dissolvecrux.app.audio.FilterNodeState
+import com.dissolvecrux.app.audio.GeneratedAudioFormat
 import com.dissolvecrux.app.audio.MixerSceneState
 import com.dissolvecrux.app.audio.NativeAudioBridge
 import com.dissolvecrux.app.audio.SceneMixCalculator
@@ -70,6 +75,7 @@ import com.dissolvecrux.app.service.PlaybackServiceState
 import com.dissolvecrux.app.service.SavedPreset
 import com.dissolvecrux.app.service.SleepTimerState
 import com.dissolvecrux.app.ui.components.CompactStereoMeterStrip
+import com.dissolvecrux.app.ui.components.LightweightStereoTrimStrip
 import com.dissolvecrux.app.ui.components.StereoLevelMeterCard
 import com.dissolvecrux.app.ui.modules.MasterTransportDock
 import com.dissolvecrux.app.ui.modules.SelectedSourceEditor
@@ -93,6 +99,14 @@ private enum class ActiveStudioSheet {
     ADD_FILTER,
     SLEEP_TIMER,
     RANDOMIZER,
+    GENERATE_AUDIO,
+}
+
+private sealed interface PendingPresetLeaveAction {
+    data class SwitchPreset(val targetIndex: Int, val switchToStudio: Boolean) : PendingPresetLeaveAction
+    data object ExitApp : PendingPresetLeaveAction
+    data class ImportPreset(val rawText: String, val callback: (Result<SavedPreset>) -> Unit) : PendingPresetLeaveAction
+    data class RandomizeAndSavePreset(val config: RandomizerConfig) : PendingPresetLeaveAction
 }
 
 private data class FolderSheetTarget(
@@ -115,12 +129,15 @@ fun DissolveMixerScreen(
     onUpdateSceneParameters: (MixerSceneState) -> Unit,
     onSaveNewPreset: (String) -> Unit,
     onOverwritePreset: () -> Unit,
+    onDiscardUnsavedPresetChanges: () -> Unit = {},
     onRenamePreset: (String, String) -> Unit,
     onDeletePreset: (String) -> Unit,
     onImportPresetText: (String, (Result<SavedPreset>) -> Unit) -> Unit,
     onStartSleepTimer: (Int, Boolean) -> Unit,
     onCancelSleepTimer: () -> Unit,
     onToggleOledBlack: (Boolean) -> Unit,
+    onToggleLightweightMode: (Boolean) -> Unit = {},
+    onSetTelemetryEnabled: (Boolean) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit,
     onToggleFavorite: (String) -> Unit = {},
     onBatchSetFavorites: (Set<String>, Boolean) -> Unit = { _, _ -> },
@@ -146,6 +163,16 @@ fun DissolveMixerScreen(
     onUpdateRandomizerConfig: (RandomizerConfig) -> Unit = {},
     onRandomizeActiveSoundscape: (RandomizerConfig) -> Unit = {},
     onRandomizePreset: (RandomizerConfig, Boolean) -> SavedPreset? = { _, _ -> null },
+    onStartGenerateAsmrAudio: (
+        presetName: String,
+        targetScene: MixerSceneState,
+        durationSec: Int,
+        format: GeneratedAudioFormat,
+        customFileName: String?,
+    ) -> Unit = { _, _, _, _, _ -> },
+    onCancelGenerateAsmrAudio: () -> Unit = {},
+    onResetAudioGenerationStatus: () -> Unit = {},
+    onExitApp: () -> Unit = {},
 ) {
     val context = LocalAppContext.current
     val palette = StudioTheme.colors
@@ -172,39 +199,83 @@ fun DissolveMixerScreen(
     var folderSheetTarget by remember { mutableStateOf<FolderSheetTarget?>(null) }
     var showCreateFolderDialog by remember { mutableStateOf(false) }
     var previewPulseNonce by remember { mutableIntStateOf(0) }
+    var generateAudioInitialPresetId by remember { mutableStateOf<String?>(null) }
+    var pendingLeaveAction by remember { mutableStateOf<PendingPresetLeaveAction?>(null) }
+    var showSaveAsNewDialog by remember { mutableStateOf(false) }
+    var pendingAfterSaveAsNew by remember { mutableStateOf<PendingPresetLeaveAction?>(null) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var isAppForeground by remember {
+        mutableStateOf(lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+    }
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START, Lifecycle.Event.ON_RESUME -> isAppForeground = true
+                Lifecycle.Event.ON_STOP -> isAppForeground = false
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val envelopeRevision by WaveformEnvelopeCache.revision.collectAsState()
     val telemetryTracker = remember { AudioTelemetryTracker() }
-    var telemetry by remember { mutableStateOf(AudioTelemetrySnapshot.Silent) }
+    // Kept as a State object (NEVER read .value in DissolveMixerScreen body) so leaf Canvas visualizers
+    // draw live telemetry with ZERO high-frequency recomposition of the entire mixer UI!
+    val telemetryState = remember { mutableStateOf(AudioTelemetrySnapshot.Silent) }
     val studioScrollState = rememberScrollState()
+
+    val hasUnsavedChanges = state.hasUnsavedPresetChanges
 
     BackHandler(enabled = touchLocked || dimMode) { /* Intentionally blocked until 1.2s unlock */ }
     BackHandler(enabled = !touchLocked && !dimMode && activeTab != StudioWorkspaceTab.SPATIAL_STUDIO) {
         activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
     }
+    BackHandler(
+        enabled = !touchLocked && !dimMode &&
+            activeTab == StudioWorkspaceTab.SPATIAL_STUDIO &&
+            hasUnsavedChanges &&
+            pendingLeaveAction == null &&
+            !showSaveAsNewDialog,
+    ) {
+        pendingLeaveAction = PendingPresetLeaveAction.ExitApp
+    }
+
+    val shouldPollTelemetry = isAppForeground &&
+        serviceConnected &&
+        state.ready &&
+        !state.lightweightMode &&
+        !dimMode &&
+        !reducedMotion &&
+        activeTab == StudioWorkspaceTab.SPATIAL_STUDIO
+
+    LaunchedEffect(shouldPollTelemetry, serviceConnected) {
+        if (serviceConnected) {
+            onSetTelemetryEnabled(shouldPollTelemetry)
+        }
+    }
 
     LaunchedEffect(
-        serviceConnected,
-        state.ready,
+        shouldPollTelemetry,
         state.isPlaying,
-        dimMode,
-        reducedMotion,
         previewPulseNonce,
     ) {
-        if (!serviceConnected || !state.ready || dimMode || reducedMotion) {
-            telemetry = AudioTelemetrySnapshot.Silent
+        if (!shouldPollTelemetry) {
+            telemetryState.value = AudioTelemetrySnapshot.Silent
             return@LaunchedEffect
         }
         while (true) {
             val previewActive = runCatching { NativeAudioBridge.nativeIsPreviewActive() }.getOrDefault(false)
             if (state.isPlaying || previewActive) {
-                telemetry = telemetryTracker.pollFromNative()
-                delay(33.milliseconds)
+                telemetryState.value = telemetryTracker.pollFromNative()
+                delay(50.milliseconds) // 20 FPS telemetry saves CPU/battery vs 30 FPS
             } else {
                 val decayed = telemetryTracker.decayTowardSilence()
-                telemetry = decayed
+                telemetryState.value = decayed
                 if (decayed == AudioTelemetrySnapshot.Silent) break
-                delay(40.milliseconds)
+                delay(55.milliseconds)
             }
         }
     }
@@ -218,6 +289,66 @@ fun DissolveMixerScreen(
     val activeSoundscape = scene.resolvedSelectedSoundscape()
     val effectiveMutes = remember(scene) { SceneMixCalculator.computeEffectiveMutes(scene) }
     val activePreset = state.presets.getOrNull(state.activePresetIndex)
+
+    fun executeLeaveAction(action: PendingPresetLeaveAction, discardBeforeExit: Boolean) {
+        when (action) {
+            is PendingPresetLeaveAction.SwitchPreset -> {
+                onSelectPreset(action.targetIndex)
+                if (action.switchToStudio) {
+                    activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+                }
+            }
+            PendingPresetLeaveAction.ExitApp -> {
+                if (discardBeforeExit) {
+                    onDiscardUnsavedPresetChanges()
+                }
+                onExitApp()
+            }
+            is PendingPresetLeaveAction.ImportPreset -> {
+                onImportPresetText(action.rawText, action.callback)
+            }
+            is PendingPresetLeaveAction.RandomizeAndSavePreset -> {
+                val created = onRandomizePreset(action.config, true)
+                activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+                scope.launch {
+                    val msg = if (created != null) {
+                        context.getString(R.string.randomizer_saved_preset, created.name)
+                    } else {
+                        context.getString(R.string.randomizer_applied_soundscape)
+                    }
+                    snackbarHostState.showSnackbar(msg)
+                }
+            }
+        }
+    }
+
+    fun requestPresetLeaveAction(action: PendingPresetLeaveAction) {
+        if (action is PendingPresetLeaveAction.SwitchPreset && action.targetIndex == state.activePresetIndex) {
+            if (action.switchToStudio) activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+            return
+        }
+        if (hasUnsavedChanges) {
+            pendingLeaveAction = action
+        } else {
+            executeLeaveAction(action, discardBeforeExit = false)
+        }
+    }
+
+    fun handleSaveCurrentPreset(afterSaveAction: PendingPresetLeaveAction? = null) {
+        val current = activePreset ?: return
+        if (!current.isBuiltIn) {
+            onOverwritePreset()
+            scope.launch {
+                snackbarHostState.showSnackbar(context.getString(R.string.preset_saved_msg, current.name))
+            }
+            if (afterSaveAction != null) {
+                executeLeaveAction(afterSaveAction, discardBeforeExit = false)
+            }
+        } else {
+            pendingAfterSaveAsNew = afterSaveAction
+            showSaveAsNewDialog = true
+        }
+    }
 
     fun showUndoableDeletion(itemLabel: String, previousScene: MixerSceneState) {
         scope.launch {
@@ -341,12 +472,19 @@ fun DissolveMixerScreen(
                             isLandscape = isLandscapeConsole,
                             activeTab = activeTab,
                             isPlaying = state.isPlaying,
-                            activeVoices = telemetry.activeVoices,
+                            telemetryState = telemetryState,
                             loadingProgress = state.loadingProgress,
                             multiLayerEnabled = scene.multiLayerMixEnabled,
+                            lightweightMode = state.lightweightMode,
+                            hasUnsavedChanges = hasUnsavedChanges,
+                            onSavePresetChanges = { handleSaveCurrentPreset() },
                             onSelectTab = { activeTab = it },
                             onOpenQuickAdd = { activeSheet = ActiveStudioSheet.ADD_SOUND },
                             onOpenRandomizer = { activeSheet = ActiveStudioSheet.RANDOMIZER },
+                            onOpenGenerateAudio = {
+                                generateAudioInitialPresetId = null
+                                activeSheet = ActiveStudioSheet.GENERATE_AUDIO
+                            },
                             onToggleMultiLayer = {
                                 onUpdateSceneParameters(
                                     scene.copy(
@@ -379,13 +517,17 @@ fun DissolveMixerScreen(
                             onPrevPreset = {
                                 if (state.presets.size > 1) {
                                     val prev = (state.activePresetIndex - 1 + state.presets.size) % state.presets.size
-                                    onSelectPreset(prev)
+                                    requestPresetLeaveAction(
+                                        PendingPresetLeaveAction.SwitchPreset(prev, switchToStudio = false),
+                                    )
                                 }
                             },
                             onNextPreset = {
                                 if (state.presets.size > 1) {
                                     val next = (state.activePresetIndex + 1) % state.presets.size
-                                    onSelectPreset(next)
+                                    requestPresetLeaveAction(
+                                        PendingPresetLeaveAction.SwitchPreset(next, switchToStudio = false),
+                                    )
                                 }
                             },
                             onOpenSleepTimer = { activeSheet = ActiveStudioSheet.SLEEP_TIMER },
@@ -445,7 +587,90 @@ fun DissolveMixerScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     // ROW 1: Dual Unbounded L/R Output Monitors + 3D Spatial ASMR DSP Rack
-                                    if (isLandscapeConsole) {
+                                    if (state.lightweightMode) {
+                                        LightweightStereoTrimStrip(
+                                            stereoLocked = state.stereoBalanceLocked,
+                                            leftTrimDb = state.leftTrimDb,
+                                            rightTrimDb = state.rightTrimDb,
+                                            onToggleStereoLock = ::toggleStereoLink,
+                                            onAdjustLeftDb = ::stepLeftTrim,
+                                            onAdjustRightDb = ::stepRightTrim,
+                                            onSetLeftDb = ::setLeftTrimExact,
+                                            onSetRightDb = ::setRightTrimExact,
+                                            onResetBothDb = {
+                                                onSetStereoBalance(state.stereoBalanceLocked, 0f, 0f)
+                                            },
+                                        )
+
+                                        SpatialDspRack(
+                                            soundscape = activeSoundscape,
+                                            telemetryState = telemetryState,
+                                            isPlaying = state.isPlaying,
+                                            reducedMotion = reducedMotion,
+                                            isLandscape = isLandscapeConsole,
+                                            lightweightMode = true,
+                                            endoscopyViewMode = state.endoscopyViewMode,
+                                            onSelectEndoscopyViewMode = onSelectEndoscopyViewMode,
+                                            onSelectFilter = { fltId ->
+                                                onUpdateSceneParameters(
+                                                    replaceSoundscape(
+                                                        scene,
+                                                        activeSoundscape.copy(selectedFilterId = fltId),
+                                                    ),
+                                                )
+                                            },
+                                            onUpdateFilter = { updatedFlt ->
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = activeSoundscape.filters.map {
+                                                        if (it.id == updatedFlt.id) updatedFlt else it
+                                                    },
+                                                )
+                                                onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                            },
+                                            onMoveFilter = { fromIdx, toIdx ->
+                                                val mutable = activeSoundscape.filters.toMutableList()
+                                                if (fromIdx in mutable.indices && toIdx in mutable.indices) {
+                                                    val item = mutable.removeAt(fromIdx)
+                                                    mutable.add(toIdx, item)
+                                                    onUpdateSceneTopology(
+                                                        replaceSoundscape(
+                                                            scene,
+                                                            activeSoundscape.copy(filters = mutable),
+                                                        ),
+                                                    )
+                                                }
+                                            },
+                                            onResetFilter = { flt ->
+                                                val resetFlt = flt.resetToDefaults()
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = activeSoundscape.filters.map {
+                                                        if (it.id == flt.id) resetFlt else it
+                                                    },
+                                                )
+                                                onUpdateSceneParameters(replaceSoundscape(scene, nextSc))
+                                            },
+                                            onDeleteFilter = { flt ->
+                                                val nextList = activeSoundscape.filters.filterNot { it.id == flt.id }
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = nextList,
+                                                    selectedFilterId = nextList.firstOrNull()?.id,
+                                                )
+                                                onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                                showUndoableDeletion(flt.name, scene)
+                                            },
+                                            onQuickAddReverb = {
+                                                val rev = FilterNodeState.Reverb()
+                                                val nextSc = activeSoundscape.copy(
+                                                    filters = activeSoundscape.filters + rev,
+                                                    selectedFilterId = rev.id,
+                                                )
+                                                onUpdateSceneTopology(replaceSoundscape(scene, nextSc))
+                                            },
+                                            onOpenAddFilterSheet = {
+                                                activeSheet = ActiveStudioSheet.ADD_FILTER
+                                            },
+                                        )
+                                    } else if (isLandscapeConsole) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
@@ -455,8 +680,7 @@ fun DissolveMixerScreen(
                                         ) {
                                             StereoLevelMeterCard(
                                                 isLeftChannel = true,
-                                                meterBars = telemetry.meterBarsL,
-                                                peakHoldAmp = telemetry.peakHoldL,
+                                                telemetryState = telemetryState,
                                                 trimDb = state.leftTrimDb,
                                                 stereoLocked = state.stereoBalanceLocked,
                                                 onToggleStereoLock = ::toggleStereoLink,
@@ -473,10 +697,11 @@ fun DissolveMixerScreen(
 
                                             SpatialDspRack(
                                                 soundscape = activeSoundscape,
-                                                telemetry = telemetry,
+                                                telemetryState = telemetryState,
                                                 isPlaying = state.isPlaying,
                                                 reducedMotion = reducedMotion,
                                                 isLandscape = true,
+                                                lightweightMode = false,
                                                 endoscopyViewMode = state.endoscopyViewMode,
                                                 onSelectEndoscopyViewMode = onSelectEndoscopyViewMode,
                                                 onSelectFilter = { fltId ->
@@ -544,8 +769,7 @@ fun DissolveMixerScreen(
 
                                             StereoLevelMeterCard(
                                                 isLeftChannel = false,
-                                                meterBars = telemetry.meterBarsR,
-                                                peakHoldAmp = telemetry.peakHoldR,
+                                                telemetryState = telemetryState,
                                                 trimDb = state.rightTrimDb,
                                                 stereoLocked = state.stereoBalanceLocked,
                                                 onToggleStereoLock = ::toggleStereoLink,
@@ -562,7 +786,7 @@ fun DissolveMixerScreen(
                                         }
                                     } else {
                                         CompactStereoMeterStrip(
-                                            telemetry = telemetry,
+                                            telemetryState = telemetryState,
                                             stereoLocked = state.stereoBalanceLocked,
                                             leftTrimDb = state.leftTrimDb,
                                             rightTrimDb = state.rightTrimDb,
@@ -580,10 +804,11 @@ fun DissolveMixerScreen(
 
                                         SpatialDspRack(
                                             soundscape = activeSoundscape,
-                                            telemetry = telemetry,
+                                            telemetryState = telemetryState,
                                             isPlaying = state.isPlaying,
                                             reducedMotion = reducedMotion,
                                             isLandscape = false,
+                                            lightweightMode = false,
                                             endoscopyViewMode = state.endoscopyViewMode,
                                             onSelectEndoscopyViewMode = onSelectEndoscopyViewMode,
                                             onSelectFilter = { fltId ->
@@ -656,6 +881,7 @@ fun DissolveMixerScreen(
                                         envelopeRevision = envelopeRevision,
                                         isLandscape = isLandscapeConsole,
                                         nativePitchEnabled = state.nativePitchEnabled,
+                                        lightweightMode = state.lightweightMode,
                                         onUpdateTrack = { updatedTrack ->
                                             val nextSc = activeSoundscape.copy(
                                                 sources = activeSoundscape.sources.map {
@@ -745,6 +971,7 @@ fun DissolveMixerScreen(
                                         envelopeRevision = envelopeRevision,
                                         columns = padColumns,
                                         randomAlgorithm = state.randomAlgorithm,
+                                        lightweightMode = state.lightweightMode,
                                         onSelectCategory = { matrixCategory = it },
                                         onOpenLayerDrawer = { activeSheet = ActiveStudioSheet.LAYERS },
                                         onSelectTrack = { trackId ->
@@ -813,6 +1040,7 @@ fun DissolveMixerScreen(
                                 envelopeRevision = envelopeRevision,
                                 columns = libraryColumns,
                                 randomAlgorithm = state.randomAlgorithm,
+                                lightweightMode = state.lightweightMode,
                                 onMountSoundSet = { setDef ->
                                     mountSoundSetToActiveLayer(setDef, switchToStudio = true)
                                 },
@@ -838,17 +1066,32 @@ fun DissolveMixerScreen(
                                 presets = state.presets,
                                 activeIndex = state.activePresetIndex,
                                 currentScene = scene,
+                                hasUnsavedChanges = hasUnsavedChanges,
                                 isLandscape = isLandscapeConsole,
                                 onSelectPreset = { idx ->
-                                    onSelectPreset(idx)
-                                    activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+                                    requestPresetLeaveAction(
+                                        PendingPresetLeaveAction.SwitchPreset(idx, switchToStudio = true),
+                                    )
                                 },
-                                onSaveNew = onSaveNewPreset,
-                                onOverwriteActive = onOverwritePreset,
+                                onSaveNew = { name ->
+                                    onSaveNewPreset(name)
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar(
+                                            context.getString(R.string.preset_saved_as_new_msg, name.trim()),
+                                        )
+                                    }
+                                },
+                                onOverwriteActive = { handleSaveCurrentPreset() },
                                 onRenamePreset = onRenamePreset,
                                 onDeletePreset = onDeletePreset,
-                                onImportText = onImportPresetText,
+                                onImportText = { raw, cb ->
+                                    requestPresetLeaveAction(PendingPresetLeaveAction.ImportPreset(raw, cb))
+                                },
                                 onOpenRandomizer = { activeSheet = ActiveStudioSheet.RANDOMIZER },
+                                onOpenGenerateAudio = { targetPresetId ->
+                                    generateAudioInitialPresetId = targetPresetId
+                                    activeSheet = ActiveStudioSheet.GENERATE_AUDIO
+                                },
                                 onShowMessage = { msg ->
                                     scope.launch { snackbarHostState.showSnackbar(msg) }
                                 },
@@ -856,11 +1099,19 @@ fun DissolveMixerScreen(
                         }
 
                         StudioWorkspaceTab.SETTINGS -> {
+                            val settingsActiveVoices = remember(state.isPlaying, state.lightweightMode) {
+                                if (state.isPlaying) {
+                                    runCatching { NativeAudioBridge.nativeGetActiveVoiceCount() }.getOrDefault(0)
+                                } else {
+                                    0
+                                }
+                            }
                             SettingsWorkspace(
                                 state = state,
                                 soundPack = soundPack,
-                                activeVoicesLive = telemetry.activeVoices,
+                                activeVoicesLive = settingsActiveVoices,
                                 onToggleOledBlack = onToggleOledBlack,
+                                onToggleLightweightMode = onToggleLightweightMode,
                                 onSelectLanguage = onSelectLanguage,
                                 onSelectOrientationMode = onSetOrientationMode,
                                 onSelectRandomAlgorithm = onSetRandomAlgorithm,
@@ -1025,17 +1276,32 @@ fun DissolveMixerScreen(
                     }
                 },
                 onRandomizePreset = { cfg, save ->
-                    val created = onRandomizePreset(cfg, save)
-                    activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
-                    scope.launch {
-                        val msg = if (created != null) {
-                            context.getString(R.string.randomizer_saved_preset, created.name)
-                        } else {
-                            context.getString(R.string.randomizer_applied_soundscape)
+                    if (save) {
+                        activeSheet = ActiveStudioSheet.NONE
+                        requestPresetLeaveAction(PendingPresetLeaveAction.RandomizeAndSavePreset(cfg))
+                    } else {
+                        onRandomizePreset(cfg, false)
+                        activeTab = StudioWorkspaceTab.SPATIAL_STUDIO
+                        scope.launch {
+                            snackbarHostState.showSnackbar(context.getString(R.string.randomizer_applied_soundscape))
                         }
-                        snackbarHostState.showSnackbar(msg)
                     }
                 },
+                onDismiss = { activeSheet = ActiveStudioSheet.NONE },
+            )
+        }
+
+        ActiveStudioSheet.GENERATE_AUDIO -> {
+            GenerateAudioBottomSheet(
+                presets = state.presets,
+                activePresetIndex = state.activePresetIndex,
+                currentLiveScene = scene,
+                hasUnsavedChanges = hasUnsavedChanges,
+                initialPresetId = generateAudioInitialPresetId,
+                status = state.audioGenerationStatus,
+                onStartGenerate = onStartGenerateAsmrAudio,
+                onCancelGenerate = onCancelGenerateAsmrAudio,
+                onResetStatus = onResetAudioGenerationStatus,
                 onDismiss = { activeSheet = ActiveStudioSheet.NONE },
             )
         }
@@ -1138,6 +1404,114 @@ fun DissolveMixerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { renamingSoundscape = null }) {
+                    Text(tr(R.string.action_cancel))
+                }
+            },
+        )
+    }
+
+    // Unsaved preset changes confirmation prompt when switching preset or exiting app
+    pendingLeaveAction?.let { action ->
+        val presetName = activePreset?.name ?: tr(R.string.app_name)
+        val isBuiltIn = activePreset?.isBuiltIn == true
+        AlertDialog(
+            onDismissRequest = { pendingLeaveAction = null },
+            title = { Text(tr(R.string.preset_unsaved_dialog_title)) },
+            text = { Text(tr(R.string.preset_unsaved_dialog_body, presetName)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        pendingLeaveAction = null
+                        handleSaveCurrentPreset(afterSaveAction = action)
+                    },
+                ) {
+                    Text(
+                        text = tr(
+                            if (isBuiltIn) R.string.preset_unsaved_action_save_as
+                            else R.string.preset_unsaved_action_save,
+                        ),
+                        color = palette.goldBright,
+                    )
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { pendingLeaveAction = null }) {
+                        Text(tr(R.string.action_cancel), color = palette.textSecondary)
+                    }
+                    TextButton(
+                        onClick = {
+                            pendingLeaveAction = null
+                            executeLeaveAction(action, discardBeforeExit = true)
+                        },
+                    ) {
+                        Text(tr(R.string.preset_unsaved_action_discard), color = palette.coralRight)
+                    }
+                }
+            },
+        )
+    }
+
+    // Quick Save-As-New-Preset dialog when saving modifications made on a built-in preset
+    if (showSaveAsNewDialog) {
+        val defaultName = remember(activePreset?.id) {
+            val base = activePreset?.name ?: context.getString(R.string.presets_custom_tag)
+            "$base (${context.getString(R.string.preset_custom_copy_suffix)})"
+        }
+        var editedName by remember(defaultName) { mutableStateOf(defaultName) }
+        AlertDialog(
+            onDismissRequest = {
+                showSaveAsNewDialog = false
+                pendingAfterSaveAsNew = null
+            },
+            title = { Text(tr(R.string.preset_save_as_dialog_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tr(R.string.preset_save_as_dialog_desc),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textSecondary,
+                    )
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = { editedName = it },
+                        label = { Text(tr(R.string.presets_name_hint)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = editedName.isNotBlank(),
+                    onClick = {
+                        val clean = editedName.trim()
+                        if (clean.isNotEmpty()) {
+                            val nextAction = pendingAfterSaveAsNew
+                            showSaveAsNewDialog = false
+                            pendingAfterSaveAsNew = null
+                            onSaveNewPreset(clean)
+                            scope.launch {
+                                snackbarHostState.showSnackbar(
+                                    context.getString(R.string.preset_saved_as_new_msg, clean),
+                                )
+                            }
+                            if (nextAction != null) {
+                                executeLeaveAction(nextAction, discardBeforeExit = false)
+                            }
+                        }
+                    },
+                ) {
+                    Text(tr(R.string.action_save), color = palette.goldBright)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        showSaveAsNewDialog = false
+                        pendingAfterSaveAsNew = null
+                    },
+                ) {
                     Text(tr(R.string.action_cancel))
                 }
             },

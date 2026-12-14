@@ -27,6 +27,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,10 +61,11 @@ import kotlin.math.roundToInt
 @Composable
 fun SpatialDspRack(
     soundscape: SoundscapeState,
-    telemetry: AudioTelemetrySnapshot,
+    telemetryState: State<AudioTelemetrySnapshot>,
     isPlaying: Boolean,
     reducedMotion: Boolean,
     isLandscape: Boolean,
+    lightweightMode: Boolean = false,
     endoscopyViewMode: EndoscopyVisualizerMode = EndoscopyVisualizerMode.BODY,
     onSelectEndoscopyViewMode: (EndoscopyVisualizerMode) -> Unit = {},
     onSelectFilter: (String) -> Unit,
@@ -269,19 +271,21 @@ fun SpatialDspRack(
             }
         }
 
-        // Body: Centered 1:1 Square Clinical Gastric Endoscopy Monitor (top) + Filter Knobs / Empty CTA (bottom)
-        GastricEndoscopyVisualizer(
-            telemetry = telemetry,
-            reverbWet = if (selectedFilter == null) 0.18f else visWet,
-            reverbTimeSec = if (selectedFilter == null) 0.8f else visTime,
-            stereoWidth = if (selectedFilter == null) 1.0f else visWidth,
-            isPlaying = isPlaying,
-            reducedMotion = reducedMotion,
-            viewMode = endoscopyViewMode,
-            onSelectViewMode = onSelectEndoscopyViewMode,
-            isLandscape = isLandscape,
-            modifier = Modifier.fillMaxWidth(),
-        )
+        // Body: Centered 1:1 Square Clinical Gastric Endoscopy Monitor (hidden in Power-Saving Lightweight Mode)
+        if (!lightweightMode) {
+            GastricEndoscopyVisualizer(
+                telemetryState = telemetryState,
+                reverbWet = if (selectedFilter == null) 0.18f else visWet,
+                reverbTimeSec = if (selectedFilter == null) 0.8f else visTime,
+                stereoWidth = if (selectedFilter == null) 1.0f else visWidth,
+                isPlaying = isPlaying,
+                reducedMotion = reducedMotion,
+                viewMode = endoscopyViewMode,
+                onSelectViewMode = onSelectEndoscopyViewMode,
+                isLandscape = isLandscape,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
 
         if (selectedFilter == null) {
             Row(

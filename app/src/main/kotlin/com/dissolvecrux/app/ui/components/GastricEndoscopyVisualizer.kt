@@ -33,14 +33,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -434,7 +435,7 @@ internal data class ClinicalHudBarSnapshot(
  */
 @Composable
 fun GastricEndoscopyVisualizer(
-    telemetry: AudioTelemetrySnapshot,
+    telemetryState: State<AudioTelemetrySnapshot>,
     reverbWet: Float,
     reverbTimeSec: Float,
     stereoWidth: Float,
@@ -447,6 +448,7 @@ fun GastricEndoscopyVisualizer(
 ) {
     val isPreview = LocalInspectionMode.current
     val haptics = LocalHapticFeedback.current
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
 
     // Optimistic local station mirror synced with upstream viewMode so taps respond on frame 0
     var localViewMode by remember(viewMode) { mutableStateOf(viewMode) }
@@ -468,22 +470,11 @@ fun GastricEndoscopyVisualizer(
     }
     val renderState = remember { GastricRenderState() }
 
-    val isLiveSignal = isPlaying || telemetry.peakL > 0.004f || telemetry.peakR > 0.004f
-    val bandEnergies = remember(telemetry, isLiveSignal) {
-        if (isLiveSignal) {
-            AudioSpectrumAnalyzer.computeBandEnergies(telemetry, scratchBands)
-        } else {
-            AudioBandEnergies.Silent
-        }
-    }
-
-    // Feed live targets into physics engine cleanly (canonical wall framing is handled by camera rig;
-    // lookYaw/lookPitch are strictly additive touch-drag offsets starting at 0f, 0f)
-    physics.latestBands = bandEnergies
+    // Feed non-high-frequency targets into physics engine cleanly without reading telemetryState in composition!
     physics.latestReverbWet = reverbWet.coerceIn(0f, 1f)
     physics.latestReverbTime = reverbTimeSec.coerceIn(0.1f, 5f)
     physics.latestStereoWidth = stereoWidth.coerceIn(0f, 1f)
-    physics.latestIsPlaying = isLiveSignal
+    physics.latestIsPlaying = isPlaying
     physics.reducedMotion = reducedMotion
     physics.autoTourEnabled = autoTour
     physics.targetStationIndex = localViewMode.stationIndex.toFloat()
@@ -493,7 +484,7 @@ fun GastricEndoscopyVisualizer(
     physics.targetLookPitch = dragPitchOffset.coerceIn(-0.40f, 0.40f)
     physics.publishTo(renderState)
 
-    // Throttled header/footer & fullscreen telemetry snapshots (zero 60fps Compose layout churn)
+    // Throttled header/footer & fullscreen telemetry snapshots (zero high-frequency Compose layout churn)
     var hudBarSnapshot by remember {
         mutableStateOf(physics.toHudBarSnapshot(localViewMode.stationIndex))
     }
@@ -501,48 +492,55 @@ fun GastricEndoscopyVisualizer(
         mutableStateOf(physics.digestionEngine.snapshot(localViewMode.stationIndex))
     }
 
-    // Single shared 60 FPS physics loop running continuously across inline & fullscreen modes
-    var frameTick by remember { mutableLongStateOf(0L) }
+    // Draw-phase-only frame tick (read strictly inside Canvas{}, NEVER forces composable recomposition!)
+    val frameTickState = remember { mutableLongStateOf(0L) }
+    val frameTickProvider = remember { { frameTickState.longValue } }
+    val telemetryProvider = remember(telemetryState) { { telemetryState.value } }
+
+    // Adaptive physics loop: ~30 FPS when audio/digestion/tour active, ~9 FPS when idle/paused
     LaunchedEffect(reducedMotion, isPreview) {
         if (isPreview) return@LaunchedEffect
         var hudSyncAccumSec = 0f
-        if (reducedMotion) {
-            while (true) {
-                delay(120L)
-                physics.step(0.05f)
-                physics.publishTo(renderState)
-                val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 5)
-                if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
-                    autoTourStationIdx = currentIdx
-                }
+        var lastNs = System.nanoTime()
+        while (true) {
+            val snapTelemetry = telemetryState.value
+            val isLiveSignal = latestIsPlaying || snapTelemetry.peakL > 0.004f || snapTelemetry.peakR > 0.004f
+            physics.latestIsPlaying = isLiveSignal
+            physics.latestBands = if (isLiveSignal) {
+                AudioSpectrumAnalyzer.computeBandEnergies(snapTelemetry, scratchBands)
+            } else {
+                AudioBandEnergies.Silent
+            }
+
+            val isActive = isLiveSignal || physics.autoTourEnabled || renderState.activeBolusCount > 0
+            renderState.isActiveSignal = isActive
+
+            val stepDelayMs = when {
+                reducedMotion -> 115L
+                isActive -> 33L
+                else -> 110L
+            }
+            delay(stepDelayMs)
+
+            val nowNs = System.nanoTime()
+            val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.005f, 0.06f)
+            lastNs = nowNs
+
+            physics.step(dt)
+            physics.publishTo(renderState)
+            val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 5)
+            if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
+                autoTourStationIdx = currentIdx
+            }
+            hudSyncAccumSec += dt
+            if (hudSyncAccumSec >= 0.25f) {
+                hudSyncAccumSec = 0f
                 val nextSnap = physics.toHudBarSnapshot(currentIdx)
                 if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
-                digestionSnapshot = physics.latestDigestionSnapshot
-                frameTick += 1L
+                val nextDig = physics.latestDigestionSnapshot
+                if (nextDig != digestionSnapshot) digestionSnapshot = nextDig
             }
-        }
-        var lastNs = 0L
-        while (true) {
-            withFrameNanos { nowNs ->
-                if (lastNs != 0L) {
-                    val dt = ((nowNs - lastNs) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
-                    physics.step(dt)
-                    physics.publishTo(renderState)
-                    val currentIdx = physics.stationPos.roundToInt().coerceIn(0, 5)
-                    if (physics.autoTourEnabled && currentIdx != autoTourStationIdx) {
-                        autoTourStationIdx = currentIdx
-                    }
-                    hudSyncAccumSec += dt
-                    if (hudSyncAccumSec >= 0.18f) {
-                        hudSyncAccumSec = 0f
-                        val nextSnap = physics.toHudBarSnapshot(currentIdx)
-                        if (nextSnap != hudBarSnapshot) hudBarSnapshot = nextSnap
-                        digestionSnapshot = physics.latestDigestionSnapshot
-                    }
-                    frameTick = nowNs
-                }
-                lastNs = nowNs
-            }
+            frameTickState.longValue = nowNs
         }
     }
 
@@ -787,9 +785,9 @@ fun GastricEndoscopyVisualizer(
             GastricViewportCanvasSurface(
                 renderState = renderState,
                 physics = physics,
-                telemetry = telemetry,
+                telemetryProvider = telemetryProvider,
                 osdStrings = osdStrings,
-                frameTick = frameTick,
+                frameTickProvider = frameTickProvider,
                 dragYawOffset = dragYawOffset,
                 dragPitchOffset = dragPitchOffset,
                 onUpdateDragOffset = { nextYaw, nextPitch ->
@@ -838,11 +836,11 @@ fun GastricEndoscopyVisualizer(
         GastricFullscreenDialog(
             renderState = renderState,
             physics = physics,
-            telemetry = telemetry,
+            telemetryProvider = telemetryProvider,
             digestionSnapshot = digestionSnapshot,
             hudBarSnapshot = hudBarSnapshot,
             osdStrings = osdStrings,
-            frameTick = frameTick,
+            frameTickProvider = frameTickProvider,
             isPreview = isPreview,
             isLandscape = isLandscape,
             selectedViewMode = localViewMode,
@@ -887,9 +885,9 @@ fun GastricEndoscopyVisualizer(
 internal fun GastricViewportCanvasSurface(
     renderState: GastricRenderState,
     physics: LivingGastricPhysicsEngine,
-    telemetry: AudioTelemetrySnapshot,
+    telemetryProvider: () -> AudioTelemetrySnapshot,
     osdStrings: LivingGastroOsdStrings,
-    frameTick: Long,
+    frameTickProvider: () -> Long,
     dragYawOffset: Float,
     dragPitchOffset: Float,
     onUpdateDragOffset: (Float, Float) -> Unit,
@@ -950,7 +948,8 @@ internal fun GastricViewportCanvasSurface(
         // Crisp non-intrusive Corner OSD + Clinical Rounded-Octagon Scope Aperture Bezel
         Canvas(modifier = Modifier.fillMaxSize()) {
             @Suppress("UNUSED_VARIABLE")
-            val tick = frameTick
+            val tick = frameTickProvider()
+            val liveTelemetry = telemetryProvider()
 
             val w = size.width
             val h = size.height
@@ -964,7 +963,7 @@ internal fun GastricViewportCanvasSurface(
 
             drawLivingGastroscopyOsd(
                 physics = physics,
-                telemetry = telemetry,
+                telemetry = liveTelemetry,
                 osdStrings = osdStrings,
                 osdPaint = osdPaint,
                 wavePath = osdWavePath,
@@ -2007,7 +2006,7 @@ private fun sampleLivingGastroTelemetry(): AudioTelemetrySnapshot {
 private fun PreviewLivingStomachBody() {
     DissolveTheme(oledPureBlack = false) {
         GastricEndoscopyVisualizer(
-            telemetry = sampleLivingGastroTelemetry(),
+            telemetryState = remember { mutableStateOf(sampleLivingGastroTelemetry()) },
             reverbWet = 0.58f,
             reverbTimeSec = 1.8f,
             stereoWidth = 0.85f,
@@ -2026,7 +2025,7 @@ private fun PreviewLivingStomachBody() {
 private fun PreviewLivingStomachFundus() {
     DissolveTheme(oledPureBlack = false) {
         GastricEndoscopyVisualizer(
-            telemetry = sampleLivingGastroTelemetry(),
+            telemetryState = remember { mutableStateOf(sampleLivingGastroTelemetry()) },
             reverbWet = 0.58f,
             reverbTimeSec = 1.8f,
             stereoWidth = 0.85f,
@@ -2045,7 +2044,7 @@ private fun PreviewLivingStomachFundus() {
 private fun PreviewLivingStomachPylorusLandscape() {
     DissolveTheme(oledPureBlack = false) {
         GastricEndoscopyVisualizer(
-            telemetry = sampleLivingGastroTelemetry(),
+            telemetryState = remember { mutableStateOf(sampleLivingGastroTelemetry()) },
             reverbWet = 0.58f,
             reverbTimeSec = 1.8f,
             stereoWidth = 0.85f,

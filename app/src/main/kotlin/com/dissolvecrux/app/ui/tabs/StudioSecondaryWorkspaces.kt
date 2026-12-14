@@ -144,6 +144,7 @@ fun SoundLibraryWorkspace(
     envelopeRevision: Int,
     columns: Int,
     randomAlgorithm: RandomAlgorithmMode = RandomAlgorithmMode.REDUCE_REPEAT,
+    lightweightMode: Boolean = false,
     onMountSoundSet: (SoundSetDefinition) -> Unit,
     onBatchMountSoundSets: (List<SoundSetDefinition>) -> Unit,
     onOpenFolderMaterials: (SoundSetDefinition) -> Unit,
@@ -200,7 +201,8 @@ fun SoundLibraryWorkspace(
         }
     }
 
-    LaunchedEffect(filteredSets) {
+    LaunchedEffect(filteredSets, lightweightMode) {
+        if (lightweightMode) return@LaunchedEffect
         filteredSets.take(24).forEach { set ->
             WaveformEnvelopeCache.ensureEnvelopeLoaded(context, set)
         }
@@ -582,15 +584,17 @@ fun SoundLibraryWorkspace(
                                     }
                                 }
 
-                                WaveformSilhouetteCanvas(
-                                    bars = envBars,
-                                    selected = isPreviewing || mountedCount > 0,
-                                    audible = true,
-                                    highlightGold = isPreviewing,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(28.dp),
-                                )
+                                if (!lightweightMode) {
+                                    WaveformSilhouetteCanvas(
+                                        bars = envBars,
+                                        selected = isPreviewing || mountedCount > 0,
+                                        audible = true,
+                                        highlightGold = isPreviewing,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(28.dp),
+                                    )
+                                }
 
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -705,6 +709,7 @@ fun PresetsWorkspace(
     presets: List<SavedPreset>,
     activeIndex: Int,
     currentScene: MixerSceneState,
+    hasUnsavedChanges: Boolean = false,
     isLandscape: Boolean,
     onSelectPreset: (Int) -> Unit,
     onSaveNew: (String) -> Unit,
@@ -713,6 +718,7 @@ fun PresetsWorkspace(
     onDeletePreset: (String) -> Unit,
     onImportText: (String, (Result<SavedPreset>) -> Unit) -> Unit,
     onOpenRandomizer: () -> Unit,
+    onOpenGenerateAudio: (presetId: String?) -> Unit = {},
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -744,13 +750,26 @@ fun PresetsWorkspace(
                     fontWeight = FontWeight.Bold,
                     color = palette.goldBright,
                 )
-                FilledTonalButton(
-                    onClick = onOpenRandomizer,
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = palette.cyanSpatial, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(tr(R.string.randomizer_open_short), fontSize = 11.sp, color = palette.cyanSpatial)
+                    FilledTonalButton(
+                        onClick = { onOpenGenerateAudio(activePreset?.id) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.AudioFile, contentDescription = null, tint = palette.goldBright, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(tr(R.string.generate_audio_entry_btn), fontSize = 11.sp, color = palette.goldBright)
+                    }
+                    FilledTonalButton(
+                        onClick = onOpenRandomizer,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = palette.cyanSpatial, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(tr(R.string.randomizer_open_short), fontSize = 11.sp, color = palette.cyanSpatial)
+                    }
                 }
             }
 
@@ -766,14 +785,37 @@ fun PresetsWorkspace(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = preset.name,
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                            color = if (isSelected) palette.goldBright else palette.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = preset.name,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (isSelected) palette.goldBright else palette.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            if (isSelected && hasUnsavedChanges) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(palette.goldPrimary.copy(alpha = 0.22f))
+                                        .border(0.75.dp, palette.goldPrimary, RoundedCornerShape(4.dp))
+                                        .padding(horizontal = 5.dp, vertical = 1.dp),
+                                ) {
+                                    Text(
+                                        text = tr(R.string.preset_unsaved_badge),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 9.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = palette.goldBright,
+                                    )
+                                }
+                            }
+                        }
                         val totalTracks = preset.scene.soundscapes.sumOf { it.sources.size }
                         val tagLabel = tr(if (preset.isBuiltIn) R.string.presets_builtin_tag else R.string.presets_custom_tag)
                         Text(
@@ -787,9 +829,20 @@ fun PresetsWorkspace(
                             color = palette.textSecondary,
                         )
                     }
-                    if (!preset.isBuiltIn) {
-                        Row {
-                            IconButton(onClick = { renamingTarget = preset }, modifier = Modifier.size(38.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onOpenGenerateAudio(preset.id) },
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Icon(
+                                Icons.Rounded.AudioFile,
+                                contentDescription = tr(R.string.generate_audio_title),
+                                tint = palette.cyanSpatial,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        if (!preset.isBuiltIn) {
+                            IconButton(onClick = { renamingTarget = preset }, modifier = Modifier.size(36.dp)) {
                                 Icon(
                                     Icons.Rounded.Edit,
                                     contentDescription = tr(R.string.action_rename),
@@ -797,7 +850,7 @@ fun PresetsWorkspace(
                                     modifier = Modifier.size(18.dp),
                                 )
                             }
-                            IconButton(onClick = { onDeletePreset(preset.id) }, modifier = Modifier.size(38.dp)) {
+                            IconButton(onClick = { onDeletePreset(preset.id) }, modifier = Modifier.size(36.dp)) {
                                 Icon(
                                     Icons.Rounded.Delete,
                                     contentDescription = tr(R.string.action_delete),
@@ -979,6 +1032,7 @@ fun SettingsWorkspace(
     soundPack: SoundPack,
     activeVoicesLive: Int,
     onToggleOledBlack: (Boolean) -> Unit,
+    onToggleLightweightMode: (Boolean) -> Unit = {},
     onSelectLanguage: (AppLanguage) -> Unit,
     onSelectOrientationMode: (StudioOrientationMode) -> Unit,
     onSelectRandomAlgorithm: (RandomAlgorithmMode) -> Unit,
@@ -1036,6 +1090,67 @@ fun SettingsWorkspace(
                 fontWeight = FontWeight.Bold,
                 color = palette.goldBright,
             )
+
+            // Power-Saving Lightweight Mode Toggle
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (state.lightweightMode) palette.goldContainer.copy(alpha = 0.45f) else palette.surfaceCard)
+                    .border(
+                        1.dp,
+                        if (state.lightweightMode) palette.goldPrimary else palette.borderSubtle,
+                        RoundedCornerShape(10.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = if (state.lightweightMode) palette.goldBright else palette.cyanSpatial,
+                                modifier = Modifier.size(16.dp),
+                            )
+                            Text(
+                                text = tr(R.string.settings_lightweight_title),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (state.lightweightMode) palette.goldBright else palette.textPrimary,
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = tr(R.string.settings_lightweight_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textSecondary,
+                        )
+                    }
+                    Switch(
+                        checked = state.lightweightMode,
+                        onCheckedChange = onToggleLightweightMode,
+                    )
+                }
+                Text(
+                    text = tr(
+                        if (state.lightweightMode) R.string.settings_lightweight_on_status
+                        else R.string.settings_lightweight_off_status,
+                    ),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (state.lightweightMode) palette.cyanSpatial else palette.textMuted,
+                )
+            }
+
+            HorizontalDivider(color = palette.borderHairline)
 
             Row(
                 modifier = Modifier.fillMaxWidth(),

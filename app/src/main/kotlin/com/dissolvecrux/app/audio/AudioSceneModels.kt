@@ -500,6 +500,28 @@ data class MixerSceneState(
 
     fun resolvedSelectedSoundscape(): SoundscapeState? =
         soundscapes.getOrNull(resolvedSelectedIndex())
+
+    /**
+     * Strips transient UI selection pointers (`selectedSourceId`, `selectedFilterId`, and
+     * `selectedSoundscapeId` when it does not affect audio routing) so pure inspection clicks
+     * do not mark an active preset as having unsaved changes.
+     */
+    fun normalizedForConfigComparison(): MixerSceneState = copy(
+        selectedSoundscapeId = if (multiLayerMixEnabled || soundscapes.size <= 1) {
+            null
+        } else {
+            resolvedSelectedSoundscape()?.id
+        },
+        soundscapes = soundscapes.map { sc ->
+            sc.copy(
+                selectedSourceId = null,
+                selectedFilterId = null,
+            )
+        },
+    )
+
+    fun isConfigEquivalentTo(other: MixerSceneState): Boolean =
+        normalizedForConfigComparison() == other.normalizedForConfigComparison()
 }
 
 data class EffectiveMuteMap(

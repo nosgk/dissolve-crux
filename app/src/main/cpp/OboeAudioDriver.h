@@ -179,21 +179,40 @@ private:
     std::thread reverbWorker_;
 
     bool openStreamLocked() {
-        oboe::AudioStreamBuilder builder;
-        builder.setDirection(oboe::Direction::Output)
-                ->setPerformanceMode(oboe::PerformanceMode::None)
-                ->setSharingMode(oboe::SharingMode::Shared)
-                ->setFormat(oboe::AudioFormat::Float)
-                ->setChannelCount(oboe::ChannelCount::Stereo)
-                ->setUsage(oboe::Usage::Media)
-                ->setContentType(oboe::ContentType::Music)
-                ->setDataCallback(this)
-                ->setErrorCallback(this);
+        auto configureBuilder = [this](oboe::AudioStreamBuilder& builder, oboe::PerformanceMode mode) {
+            builder.setDirection(oboe::Direction::Output)
+                    ->setPerformanceMode(mode)
+                    ->setSharingMode(oboe::SharingMode::Shared)
+                    ->setFormat(oboe::AudioFormat::Float)
+                    ->setChannelCount(oboe::ChannelCount::Stereo)
+                    ->setUsage(oboe::Usage::Media)
+                    ->setContentType(oboe::ContentType::Music)
+                    ->setDataCallback(this)
+                    ->setErrorCallback(this);
+        };
 
-        const oboe::Result result = builder.openStream(stream_);
+        // Prefer PowerSaving mode to cut audio-thread CPU wakeups and device heating.
+        oboe::AudioStreamBuilder builder;
+        configureBuilder(builder, oboe::PerformanceMode::PowerSaving);
+        oboe::Result result = builder.openStream(stream_);
+        if (result != oboe::Result::OK || !stream_) {
+            stream_.reset();
+            oboe::AudioStreamBuilder fallbackBuilder;
+            configureBuilder(fallbackBuilder, oboe::PerformanceMode::None);
+            result = fallbackBuilder.openStream(stream_);
+        }
         if (result != oboe::Result::OK || !stream_) {
             stream_.reset();
             return false;
+        }
+        // Use a thermal-friendly buffer size (4x burst, capped to capacity) to minimize callback wakeups.
+        const int32_t burst = stream_->getFramesPerBurst();
+        const int32_t capacity = stream_->getBufferCapacityInFrames();
+        if (burst > 0 && capacity > burst) {
+            const int32_t targetBuffer = std::min(capacity, burst * 4);
+            if (targetBuffer > stream_->getBufferSizeInFrames()) {
+                stream_->setBufferSizeInFrames(targetBuffer);
+            }
         }
         engine_.setSampleRate(static_cast<float>(stream_->getSampleRate()));
         return true;

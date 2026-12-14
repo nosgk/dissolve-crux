@@ -733,9 +733,12 @@ void main() {
     vec2 dAnt_dx  = vec2(dAnat_dx.x, dAnat_dx.y * 1.05);
     vec2 dAnt_dy  = vec2(dAnat_dy.x, dAnat_dy.y * 1.05);
     vec4 antrumTapAnat = textureGrad(uAntrumAlbedoTex, antrumUV, dAnt_dx, dAnt_dy);
-    vec4 antrumTapTri  = sampleTriplanarRgba(uAntrumAlbedoTex, vRestPos, triW, 0.56);
     float antrumTriMix = clamp(max(poleTriBlend, isEsophNear * (1.0 - esophMask)), 0.0, 1.0);
-    vec4 antrumTap = mix(antrumTapAnat, antrumTapTri, antrumTriMix);
+    vec4 antrumTap = antrumTapAnat;
+    if (antrumTriMix > 0.001) {
+        vec4 antrumTapTri = sampleTriplanarRgba(uAntrumAlbedoTex, vRestPos, triW, 0.56);
+        antrumTap = mix(antrumTapAnat, antrumTapTri, antrumTriMix);
+    }
     vec3 antrumBaseLin = pow(max(antrumTap.rgb, vec3(0.002)), vec3(2.2));
 
     // Wide-offset silky muscle-swell normal (broad undulating liquid ribbons, ZERO gritty scale bumps!)
@@ -750,27 +753,48 @@ void main() {
 
     // 3) ZONE FUNDUS & BODY: Sculptural Interlacing Grooved Valleys (`沟谷状` + `肌肉交错`)
     //    Natural desaturated rosy-flesh (S≈29%) with moody plum-sepia valleys (tiles 07-13!)
-    vec3 bodyAlbAnat = textureGrad(uAlbedoTex, anatUV, dAnat_dx, dAnat_dy).rgb;
-    vec3 bodyAlbTri  = sampleTriplanarColor(uAlbedoTex, vRestPos, triW, 0.52);
-    vec3 bodyAlbSrgb = mix(bodyAlbAnat, bodyAlbTri, poleTriBlend);
-    vec3 bodyTexLin  = pow(max(bodyAlbSrgb, vec3(0.002)), vec3(2.2));
     vec3 smoothBodyLin = antrumBaseLin * vec3(0.94, 0.88, 0.89) * swellTone;
     float rugaeTexBlend = smoothstep(0.05, 0.36, rugaeW);
-    vec3 bodyAlbedo = mix(smoothBodyLin, bodyTexLin, rugaeTexBlend);
+    vec3 bodyAlbedo = smoothBodyLin;
+    float texHeight = aH0;
+    float texRough = 0.25;
+    vec3 bodyN = antrumSmoothN;
+    if (rugaeTexBlend > 0.001 || (antrumW < 0.999 && duodW < 0.999 && esophMask < 0.999)) {
+        vec3 bodyAlbAnat = textureGrad(uAlbedoTex, anatUV, dAnat_dx, dAnat_dy).rgb;
+        vec3 bodyAlbSrgb = (poleTriBlend > 0.001)
+            ? mix(bodyAlbAnat, sampleTriplanarColor(uAlbedoTex, vRestPos, triW, 0.52), poleTriBlend)
+            : bodyAlbAnat;
+        vec3 bodyTexLin = pow(max(bodyAlbSrgb, vec3(0.002)), vec3(2.2));
+        bodyAlbedo = mix(smoothBodyLin, bodyTexLin, rugaeTexBlend);
 
-    float hAnat = textureGrad(uHeightTex, anatUV, dAnat_dx, dAnat_dy).r;
-    float hTri  = sampleTriplanarScalar(uHeightTex, vRestPos, triW, 0.52);
-    // Subtle multi-scale domain-warped 3D interlacing groove accent breaking any straight-line regularity
-    vec3 wP = vRestPos * 1.55;
-    float warpN = vnoise3(wP + vec3(2.1, 4.7, 1.3)) * 1.8;
-    float crossGroove = 0.5 + 0.5 * sin(wP.z * 3.8 + wP.x * 2.9 + warpN) * cos(wP.y * 3.4 - wP.x * 2.5 - warpN * 0.7);
-    float rawTexH = mix(hAnat, hTri, poleTriBlend);
-    float texHeight = mix(aH0, clamp(rawTexH * 0.82 + crossGroove * 0.18, 0.0, 1.0), rugaeTexBlend);
+        float hAnat = textureGrad(uHeightTex, anatUV, dAnat_dx, dAnat_dy).r;
+        float rawTexH = (poleTriBlend > 0.001)
+            ? mix(hAnat, sampleTriplanarScalar(uHeightTex, vRestPos, triW, 0.52), poleTriBlend)
+            : hAnat;
+        // Subtle multi-scale domain-warped 3D interlacing groove accent breaking any straight-line regularity
+        vec3 wP = vRestPos * 1.55;
+        float warpN = vnoise3(wP + vec3(2.1, 4.7, 1.3)) * 1.8;
+        float crossGroove = 0.5 + 0.5 * sin(wP.z * 3.8 + wP.x * 2.9 + warpN) * cos(wP.y * 3.4 - wP.x * 2.5 - warpN * 0.7);
+        texHeight = mix(aH0, clamp(rawTexH * 0.82 + crossGroove * 0.18, 0.0, 1.0), rugaeTexBlend);
 
-    // Silky wet-mucus roughness [0.14..0.42] from Phase 3 mucosa_roughness.png
-    float roughAnat = textureGrad(uRoughnessTex, anatUV, dAnat_dx, dAnat_dy).r;
-    float roughTri  = sampleTriplanarScalar(uRoughnessTex, vRestPos, triW, 0.52);
-    float texRough  = clamp(mix(roughTri, mix(roughAnat, roughTri, poleTriBlend), rugaeTexBlend), 0.14, 0.42);
+        // Silky wet-mucus roughness [0.14..0.42] from Phase 3 mucosa_roughness.png
+        float roughAnat = textureGrad(uRoughnessTex, anatUV, dAnat_dx, dAnat_dy).r;
+        float roughResolved = (poleTriBlend > 0.001)
+            ? mix(roughAnat, sampleTriplanarScalar(uRoughnessTex, vRestPos, triW, 0.52), poleTriBlend)
+            : roughAnat;
+        texRough = clamp(roughResolved, 0.14, 0.42);
+
+        if (rugaeTexBlend > 0.001) {
+            // Sculptural interlacing grooved fold normal (smooth pillowy grooves, zero high-freq grit!)
+            vec3 tnAnat = textureGrad(uNormalTex, anatUV, dAnat_dx, dAnat_dy).xyz * 2.0 - 1.0;
+            float rugaeNormStr = mix(0.20, 0.86, smoothstep(0.04, 0.36, rugaeW));
+            vec3 bodyNormAnat = normalize(T_th * (tnAnat.x * rugaeNormStr) + T_ax * (tnAnat.y * rugaeNormStr) + geomN * max(tnAnat.z, 0.24));
+            vec3 bodyNormResolved = (poleTriBlend > 0.001)
+                ? mix(bodyNormAnat, sampleTriplanarNormal(uNormalTex, vRestPos, restN, geomN, triW, 0.52, rugaeNormStr), poleTriBlend)
+                : bodyNormAnat;
+            bodyN = normalize(mix(antrumSmoothN, bodyNormResolved, rugaeTexBlend));
+        }
+    }
 
     // Moody desaturated plum-sepia-rose inter-groove valleys (#381C20) vs supple rosy-flesh crowns!
     float relief = clamp(dynCrest * 0.72 + texHeight * 0.28, 0.0, 1.0);
@@ -782,15 +806,8 @@ void main() {
     float cardiaGastricBand = smoothstep(0.0, 0.06, zSigned) * (1.0 - smoothstep(0.28, 0.98, zSigned));
     bodyColor = mix(bodyColor, bodyColor * vec3(0.95, 0.85, 0.86), cardiaGastricBand * 0.45);
 
-    // Sculptural interlacing grooved fold normal (smooth pillowy grooves, zero high-freq grit!)
-    vec3 tnAnat = textureGrad(uNormalTex, anatUV, dAnat_dx, dAnat_dy).xyz * 2.0 - 1.0;
-    float rugaeNormStr = mix(0.20, 0.86, smoothstep(0.04, 0.36, rugaeW));
-    vec3 bodyNormAnat = normalize(T_th * (tnAnat.x * rugaeNormStr) + T_ax * (tnAnat.y * rugaeNormStr) + geomN * max(tnAnat.z, 0.24));
-    vec3 bodyNormTri  = sampleTriplanarNormal(uNormalTex, vRestPos, restN, geomN, triW, 0.52, rugaeNormStr);
-    vec3 bodyN = normalize(mix(antrumSmoothN, mix(bodyNormAnat, bodyNormTri, poleTriBlend), rugaeTexBlend));
-
     // 4) ZONE ANGLE / ANTRUM / PYLORUS: Silky Supple Rosy-Peach Flesh + Broad Muscular Contours (tiles 14-18!)
-    float softBlush = (fbm2(vRestPos.xz * 1.45 + vRestPos.xy * 1.15) - 0.5) * 0.08;
+    float softBlush = (antrumW > 0.001) ? ((fbm2(vRestPos.xz * 1.45 + vRestPos.xy * 1.15) - 0.5) * 0.08) : 0.0;
     vec3 antrumColor = antrumBaseLin * (1.0 + softBlush) * swellTone;
 
     // Subtle organic muscular tension shading across irregular peristaltic pinching waves
@@ -813,44 +830,57 @@ void main() {
     vec2 duodUV = vec2(anatUV.x, anatUV.y * 0.95);
     vec2 dDuod_dx = vec2(dAnat_dx.x, dAnat_dx.y * 0.95);
     vec2 dDuod_dy = vec2(dAnat_dy.x, dAnat_dy.y * 0.95);
-    vec4 duodTapAnat = textureGrad(uDuodenumAlbedoTex, duodUV, dDuod_dx, dDuod_dy);
-    vec4 duodTapTri  = sampleTriplanarRgba(uDuodenumAlbedoTex, vRestPos, triW, 0.65);
-    vec4 duodTap     = mix(duodTapAnat, duodTapTri, poleTriBlend);
-    vec3 duodBaseLin = pow(max(duodTap.rgb, vec3(0.002)), vec3(2.2));
+    float dH0 = 0.5;
+    vec3 duodN = geomN;
+    float crescentRelief = 0.5;
+    vec3 duodColor = vec3(0.0);
+    if (duodW > 0.001) {
+        vec4 duodTapAnat = textureGrad(uDuodenumAlbedoTex, duodUV, dDuod_dx, dDuod_dy);
+        vec4 duodTap = (poleTriBlend > 0.001)
+            ? mix(duodTapAnat, sampleTriplanarRgba(uDuodenumAlbedoTex, vRestPos, triW, 0.65), poleTriBlend)
+            : duodTapAnat;
+        vec3 duodBaseLin = pow(max(duodTap.rgb, vec3(0.002)), vec3(2.2));
 
-    // Smooth undulating fleshy crescentic cushion normal from duodenum_albedo.a (zero sandy gravel!)
-    float dH0 = duodTap.a;
-    float dHU = textureGrad(uDuodenumAlbedoTex, duodUV + vec2(0.0080, 0.0), dDuod_dx, dDuod_dy).a;
-    float dHV = textureGrad(uDuodenumAlbedoTex, duodUV + vec2(0.0, 0.0080), dDuod_dx, dDuod_dy).a;
-    vec2 duodSlope = vec2(dH0 - dHU, dH0 - dHV) * 3.2 * (1.0 - poleTriBlend * 0.45);
-    vec3 duodN = normalize(geomN + T_th * duodSlope.x + T_ax * duodSlope.y);
+        // Smooth undulating fleshy crescentic cushion normal from duodenum_albedo.a (zero sandy gravel!)
+        dH0 = duodTap.a;
+        float dHU = textureGrad(uDuodenumAlbedoTex, duodUV + vec2(0.0080, 0.0), dDuod_dx, dDuod_dy).a;
+        float dHV = textureGrad(uDuodenumAlbedoTex, duodUV + vec2(0.0, 0.0080), dDuod_dx, dDuod_dy).a;
+        vec2 duodSlope = vec2(dH0 - dHU, dH0 - dHV) * 3.2 * (1.0 - poleTriBlend * 0.45);
+        duodN = normalize(geomN + T_th * duodSlope.x + T_ax * duodSlope.y);
 
-    // Overlapping pale silky rosy-blush crescentic folds receding into soft cool-rose depth!
-    float crescentRelief = clamp(dynCrest * 0.76 + dH0 * 0.24, 0.0, 1.0);
-    vec3 duodCrevice = duodBaseLin * vec3(0.58, 0.46, 0.50);
-    vec3 duodCrown   = duodBaseLin * vec3(1.08, 1.04, 1.04);
-    vec3 duodColor   = mix(duodCrevice, duodCrown, smoothstep(0.12, 0.85, crescentRelief));
+        // Overlapping pale silky rosy-blush crescentic folds receding into soft cool-rose depth!
+        crescentRelief = clamp(dynCrest * 0.76 + dH0 * 0.24, 0.0, 1.0);
+        vec3 duodCrevice = duodBaseLin * vec3(0.58, 0.46, 0.50);
+        vec3 duodCrown   = duodBaseLin * vec3(1.08, 1.04, 1.04);
+        duodColor        = mix(duodCrevice, duodCrown, smoothstep(0.12, 0.85, crescentRelief));
+    }
 
     // 6) ZONE ESOPHAGUS (outside Cardia): Silky Translucent Blush-Rose Columns + Cushion Depth (tiles 02-06!)
     vec2 esophUV = vec2((theta / TWO_PI) * 2.0, vHistology.x * 1.9);
     vec2 dEsoph_dx = vec2(dTheta_dx * (2.0 / TWO_PI), dFdx(vHistology.x * 1.9));
     vec2 dEsoph_dy = vec2(dTheta_dy * (2.0 / TWO_PI), dFdy(vHistology.x * 1.9));
-    vec4 esophTap = textureGrad(uEsophagusAlbedoTex, esophUV, dEsoph_dx, dEsoph_dy);
-    vec3 esophBaseLin = pow(max(esophTap.rgb, vec3(0.002)), vec3(2.2));
+    float eH0 = 0.5;
+    vec3 esophN = geomN;
+    float esophRelief = 0.5;
+    vec3 esophColor = vec3(0.0);
+    if (esophMask > 0.001) {
+        vec4 esophTap = textureGrad(uEsophagusAlbedoTex, esophUV, dEsoph_dx, dEsoph_dy);
+        vec3 esophBaseLin = pow(max(esophTap.rgb, vec3(0.002)), vec3(2.2));
 
-    // Sculpted longitudinal column & Cardia/LES cushion normal + 3D relief shading (high tonal contrast!)
-    float eH0 = esophTap.a;
-    float eHU = textureGrad(uEsophagusAlbedoTex, esophUV + vec2(0.0055, 0.0), dEsoph_dx, dEsoph_dy).a;
-    float eHV = textureGrad(uEsophagusAlbedoTex, esophUV + vec2(0.0, 0.0055), dEsoph_dx, dEsoph_dy).a;
-    vec2 esophSlope = vec2(eH0 - eHU, eH0 - eHV) * 3.15;
-    vec3 esophN = normalize(geomN + T_th * esophSlope.x + T_ax * esophSlope.y);
+        // Sculpted longitudinal column & Cardia/LES cushion normal + 3D relief shading (high tonal contrast!)
+        eH0 = esophTap.a;
+        float eHU = textureGrad(uEsophagusAlbedoTex, esophUV + vec2(0.0055, 0.0), dEsoph_dx, dEsoph_dy).a;
+        float eHV = textureGrad(uEsophagusAlbedoTex, esophUV + vec2(0.0, 0.0055), dEsoph_dx, dEsoph_dy).a;
+        vec2 esophSlope = vec2(eH0 - eHU, eH0 - eHV) * 3.15;
+        esophN = normalize(geomN + T_th * esophSlope.x + T_ax * esophSlope.y);
 
-    float esophRelief = clamp(dynCrest * 0.62 + eH0 * 0.38, 0.0, 1.0);
-    vec3 esophCrevice = esophBaseLin * vec3(0.56, 0.42, 0.46);
-    vec3 esophCrown   = esophBaseLin * vec3(1.10, 1.05, 1.05);
-    vec3 esophColor   = mix(esophCrevice, esophCrown, smoothstep(0.10, 0.84, esophRelief));
-    // Soft dusky plum-rose crease shading when fleshy Cardia/LES pleats converge
-    esophColor *= mix(1.0, 0.72, lesSqueeze * (1.0 - dynCrest) * 0.78);
+        esophRelief = clamp(dynCrest * 0.62 + eH0 * 0.38, 0.0, 1.0);
+        vec3 esophCrevice = esophBaseLin * vec3(0.56, 0.42, 0.46);
+        vec3 esophCrown   = esophBaseLin * vec3(1.10, 1.05, 1.05);
+        esophColor        = mix(esophCrevice, esophCrown, smoothstep(0.10, 0.84, esophRelief));
+        // Soft dusky plum-rose crease shading when fleshy Cardia/LES pleats converge
+        esophColor *= mix(1.0, 0.72, lesSqueeze * (1.0 - dynCrest) * 0.78);
+    }
 
     // Blend all 4 zones seamlessly across organic boundaries
     float gastricAntrumMix = clamp(antrumW, 0.0, 1.0);

@@ -46,6 +46,7 @@ internal class GastricRenderState {
     @Volatile var reverbWet: Float = 0.35f
     @Volatile var bubbleActivity: Float = 0.25f
     @Volatile var reducedMotion: Boolean = false
+    @Volatile var isActiveSignal: Boolean = false
 
     // Medical-education audio-reactive dynamics & 4-wall preset parameters
     @Volatile var audioEnvelope: Float = 0.18f   // 0..1 smoothed broadband audio drive
@@ -587,6 +588,12 @@ private class GastricGlRenderThread(
 
     companion object {
         private const val TAG = "GastricGlRenderThread"
+        // Cap internal offscreen FBO dimension to dramatically cut mobile GPU fragment load & heat
+        // while keeping the final lens composite crisp at native TextureView resolution.
+        private const val MAX_INTERNAL_RT_DIM = 512
+        private const val ACTIVE_FRAME_INTERVAL_MS = 33L   // ~30 FPS during active audio / digestion
+        private const val IDLE_FRAME_INTERVAL_MS = 110L    // ~9 FPS when paused & fasting
+        private const val REDUCED_FRAME_INTERVAL_MS = 110L
     }
 
     private val lock = Object()
@@ -669,6 +676,8 @@ private class GastricGlRenderThread(
     private var lcLocLensParams = -1
 
     // Offscreen Render Targets (Scene Color+Depth, Composite Copy, Quarter-Res Bloom Ping-Pong)
+    private var surfaceWidth = 0
+    private var surfaceHeight = 0
     private var rtWidth = 0
     private var rtHeight = 0
     private var bloomWidth = 0
@@ -696,6 +705,11 @@ private class GastricGlRenderThread(
     private var smoothFwd = Vec3(0f, 0f, 1f)
     private var smoothUp = Vec3(0f, 1f, 0f)
     private var lastFrameNanos = 0L
+    private var lastTrackedStationPos = Float.NaN
+    private var lastTrackedYaw = Float.NaN
+    private var lastTrackedPitch = Float.NaN
+    private var lastTrackedBodyZone = Float.NaN
+    private var lastTrackedWallPreset = -1
 
     fun setPaused(isPaused: Boolean) {
         synchronized(lock) {
@@ -775,24 +789,51 @@ private class GastricGlRenderThread(
                 }
                 if (!shouldContinue) break
 
-                if (needResize || w != rtWidth || h != rtHeight) {
+                val frameStartMs = android.os.SystemClock.elapsedRealtime()
+                if (needResize || w != surfaceWidth || h != surfaceHeight) {
                     rebuildFramebuffers(w, h)
                 }
 
-                if (rtWidth > 1 && rtHeight > 1 && sceneFbo != 0) {
-                    renderFrame(rtWidth, rtHeight)
+                if (rtWidth > 1 && rtHeight > 1 && surfaceWidth > 1 && surfaceHeight > 1 && sceneFbo != 0) {
+                    renderFrame(rtWidth, rtHeight, surfaceWidth, surfaceHeight)
                     EGL14.eglSwapBuffers(eglDisplay, eglSurface)
                 }
 
                 val wasImmediate = immediateRefreshRequested
                 immediateRefreshRequested = false
-                if (renderState.reducedMotion && !wasImmediate) {
-                    synchronized(lock) {
-                        if (running && !sizeDirty && !immediateRefreshRequested) {
-                            try {
-                                lock.wait(90L)
-                            } catch (_: InterruptedException) {
-                                // ignore
+                val curStation = renderState.stationPos
+                val curYaw = renderState.lookYaw
+                val curPitch = renderState.lookPitch
+                val curZone = renderState.bodyZone
+                val curWall = renderState.bodyWallPreset
+                val cameraMoving = (curStation != lastTrackedStationPos) ||
+                    (curYaw != lastTrackedYaw) ||
+                    (curPitch != lastTrackedPitch) ||
+                    (curZone != lastTrackedBodyZone) ||
+                    (curWall != lastTrackedWallPreset)
+                lastTrackedStationPos = curStation
+                lastTrackedYaw = curYaw
+                lastTrackedPitch = curPitch
+                lastTrackedBodyZone = curZone
+                lastTrackedWallPreset = curWall
+
+                if (!wasImmediate) {
+                    val isActive = renderState.isActiveSignal || renderState.activeBolusCount > 0 || cameraMoving
+                    val targetIntervalMs = when {
+                        renderState.reducedMotion -> REDUCED_FRAME_INTERVAL_MS
+                        isActive -> ACTIVE_FRAME_INTERVAL_MS
+                        else -> IDLE_FRAME_INTERVAL_MS
+                    }
+                    val elapsedMs = android.os.SystemClock.elapsedRealtime() - frameStartMs
+                    val sleepMs = targetIntervalMs - elapsedMs
+                    if (sleepMs > 2L) {
+                        synchronized(lock) {
+                            if (running && !paused && !sizeDirty && !immediateRefreshRequested) {
+                                try {
+                                    lock.wait(sleepMs)
+                                } catch (_: InterruptedException) {
+                                    // ignore
+                                }
                             }
                         }
                     }
@@ -980,8 +1021,16 @@ private class GastricGlRenderThread(
 
     private fun rebuildFramebuffers(width: Int, height: Int) {
         releaseFramebuffers()
-        rtWidth = max(width, 2)
-        rtHeight = max(height, 2)
+        surfaceWidth = max(width, 2)
+        surfaceHeight = max(height, 2)
+        val maxDim = max(surfaceWidth, surfaceHeight)
+        val scale = if (maxDim > MAX_INTERNAL_RT_DIM) {
+            MAX_INTERNAL_RT_DIM.toFloat() / maxDim.toFloat()
+        } else {
+            1f
+        }
+        rtWidth = max((surfaceWidth * scale).toInt(), 2)
+        rtHeight = max((surfaceHeight * scale).toInt(), 2)
         bloomWidth = max(rtWidth / 4, 2)
         bloomHeight = max(rtHeight / 4, 2)
 
@@ -1099,7 +1148,7 @@ private class GastricGlRenderThread(
     // 4-PASS CLINICAL WHITE-LIGHT ENDOSCOPY PIPELINE
     // =========================================================================
 
-    private fun renderFrame(w: Int, h: Int) {
+    private fun renderFrame(w: Int, h: Int, outW: Int, outH: Int) {
         val tex = textures ?: return
         val mMesh = mucosaMesh ?: return
         val fMesh = fluidMesh ?: return
@@ -1349,11 +1398,11 @@ private class GastricGlRenderThread(
         // PASS 4: Square 1:1 Clinical Rounded-Octagon Endoscopic Lens Composite
         // ---------------------------------------------------------------------
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
-        GLES30.glViewport(0, 0, w, h)
+        GLES30.glViewport(0, 0, outW, outH)
         GLES30.glUseProgram(lensCompositeProgram)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE0); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, compositeColorTex)
         GLES30.glActiveTexture(GLES30.GL_TEXTURE1); GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, bloomTexA)
-        GLES30.glUniform2f(lcLocViewport, w.toFloat(), h.toFloat())
+        GLES30.glUniform2f(lcLocViewport, outW.toFloat(), outH.toFloat())
         GLES30.glUniform4f(lcLocLensParams, timeSec, fluidLevel, shakeX, shakeY)
         GLES30.glDrawArrays(GLES30.GL_TRIANGLES, 0, 3)
 

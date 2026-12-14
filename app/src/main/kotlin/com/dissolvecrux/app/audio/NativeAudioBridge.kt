@@ -228,5 +228,114 @@ object NativeAudioBridge {
 
     external fun nativeIsPreviewActive(): Boolean
 
+    external fun nativeSetTelemetryEnabled(enabled: Boolean)
+
     external fun nativePollAudioTelemetry(outFloats: FloatArray)
+
+    // Isolated offline faster-than-real-time ASMR audio renderer
+    external fun nativeOfflineBegin(
+        sampleRateHz: Int,
+        randomMode: Int,
+        nativePitch: Boolean,
+        leftGain: Float,
+        rightGain: Float,
+        masterVolume: Float,
+    )
+
+    external fun nativeOfflineAddSoundscape(
+        id: String,
+        name: String,
+        volume: Float,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeOfflineAddIntervalSource(
+        soundscapeId: String,
+        nodeId: String,
+        soundSetId: String,
+        clipKeys: Array<String>,
+        volume: Float,
+        pitch: Float,
+        intervalMinSec: Float,
+        intervalMaxSec: Float,
+        pitchMin: Float,
+        pitchMax: Float,
+        panMin: Float,
+        panMax: Float,
+        overlayEnabled: Boolean,
+        overlayMin: Int,
+        overlayMax: Int,
+        active: Boolean,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeOfflineAddLoopingSource(
+        soundscapeId: String,
+        nodeId: String,
+        soundSetId: String,
+        clipKeys: Array<String>,
+        volume: Float,
+        pitch: Float,
+        intervalMinSec: Float,
+        intervalMaxSec: Float,
+        pitchMin: Float,
+        pitchMax: Float,
+        panMin: Float,
+        panMax: Float,
+        overlayEnabled: Boolean,
+        overlayMin: Int,
+        overlayMax: Int,
+        active: Boolean,
+        effectiveMuted: Boolean,
+    )
+
+    external fun nativeOfflineAddBiquadFilter(
+        soundscapeId: String,
+        filterId: String,
+        isHighpass: Boolean,
+        cutoffHz: Float,
+        active: Boolean,
+    )
+
+    external fun nativeOfflineAddStereoWidthFilter(
+        soundscapeId: String,
+        filterId: String,
+        width: Float,
+        active: Boolean,
+    )
+
+    external fun nativeOfflineAddDelayFilter(
+        soundscapeId: String,
+        filterId: String,
+        leftDelayMs: Float,
+        rightDelayMs: Float,
+        active: Boolean,
+    )
+
+    external fun nativeOfflineAddReverbFilter(
+        soundscapeId: String,
+        filterId: String,
+        timeSec: Float,
+        decayRate: Float,
+        dryMix: Float,
+        wetMix: Float,
+        active: Boolean,
+    )
+
+    external fun nativeOfflineAddAsmrFilter(
+        soundscapeId: String,
+        filterId: String,
+        filterType: String,
+        p0: Float,
+        p1: Float,
+        p2: Float,
+        p3: Float,
+        active: Boolean,
+    )
+
+    external fun nativeOfflinePrepare()
+
+    external fun nativeOfflineRenderChunk(outInterleaved: FloatArray, numFrames: Int): Boolean
+
+    external fun nativeOfflineEnd()
 }

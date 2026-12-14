@@ -92,6 +92,7 @@ data class UserPreferencesSnapshot(
     val randomAlgorithmCode: String = RandomAlgorithmMode.REDUCE_REPEAT.code,
     val nativePitchEnabled: Boolean = false,
     val endoscopyViewModeCode: String = EndoscopyVisualizerMode.BODY.code,
+    val lightweightMode: Boolean = false,
 )
 
 @Serializable
@@ -190,6 +191,7 @@ class PresetRepository(private val context: Context) {
         val RANDOM_ALGORITHM_CODE = stringPreferencesKey("random_algorithm_code")
         val NATIVE_PITCH_ENABLED = booleanPreferencesKey("native_pitch_enabled")
         val ENDOSCOPY_VIEW_MODE = stringPreferencesKey("endoscopy_view_mode")
+        val LIGHTWEIGHT_MODE = booleanPreferencesKey("lightweight_mode")
     }
 
     val snapshotFlow: Flow<UserPreferencesSnapshot> = context.dissolveDataStore.data.map { prefs ->
@@ -240,6 +242,7 @@ class PresetRepository(private val context: Context) {
             randomAlgorithmCode = prefs[Keys.RANDOM_ALGORITHM_CODE] ?: RandomAlgorithmMode.REDUCE_REPEAT.code,
             nativePitchEnabled = prefs[Keys.NATIVE_PITCH_ENABLED] ?: false,
             endoscopyViewModeCode = prefs[Keys.ENDOSCOPY_VIEW_MODE] ?: EndoscopyVisualizerMode.BODY.code,
+            lightweightMode = prefs[Keys.LIGHTWEIGHT_MODE] ?: false,
         )
     }
 
@@ -334,6 +337,12 @@ class PresetRepository(private val context: Context) {
     suspend fun setEndoscopyViewMode(mode: EndoscopyVisualizerMode) {
         context.dissolveDataStore.edit { prefs ->
             prefs[Keys.ENDOSCOPY_VIEW_MODE] = mode.code
+        }
+    }
+
+    suspend fun setLightweightMode(enabled: Boolean) {
+        context.dissolveDataStore.edit { prefs ->
+            prefs[Keys.LIGHTWEIGHT_MODE] = enabled
         }
     }
 }

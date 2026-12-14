@@ -85,6 +85,7 @@ fun SelectedSourceEditor(
     envelopeRevision: Int,
     isLandscape: Boolean,
     nativePitchEnabled: Boolean = false,
+    lightweightMode: Boolean = false,
     onUpdateTrack: (SourceTrackState) -> Unit,
     onTogglePlaybackMode: (SourceTrackState) -> Unit,
     onUpdateLayerVolume: (Float) -> Unit,
@@ -272,8 +273,8 @@ fun SelectedSourceEditor(
         val activeClipKeys = remember(track.selectedClipKeys, track.isInterval, soundSet) {
             track.resolveActiveClipKeys(soundSet)
         }
-        val envelopeBars = remember(track.soundSetId, track.isInterval, envelopeRevision) {
-            WaveformEnvelopeCache.getEnvelope(track.soundSetId, isLooping = !track.isInterval)
+        val envelopeBars = remember(track.soundSetId, track.isInterval, envelopeRevision, lightweightMode) {
+            if (lightweightMode) emptyList() else WaveformEnvelopeCache.getEnvelope(track.soundSetId, isLooping = !track.isInterval)
         }
         val displayTitle = SoundCategoryCatalog.compactDisplayName(soundSet, track.name, isZh)
         val totalClips = soundSet?.clips?.size ?: 0
@@ -293,6 +294,7 @@ fun SelectedSourceEditor(
                     totalClips = totalClips,
                     envelopeBars = envelopeBars,
                     audible = audible,
+                    lightweightMode = lightweightMode,
                     onAudition = onAuditionTrack,
                     onOpenMaterials = onOpenMaterials,
                     modifier = Modifier.weight(1.8f),
@@ -367,6 +369,7 @@ fun SelectedSourceEditor(
                         totalClips = totalClips,
                         envelopeBars = envelopeBars,
                         audible = audible,
+                        lightweightMode = lightweightMode,
                         onAudition = onAuditionTrack,
                         onOpenMaterials = onOpenMaterials,
                         modifier = Modifier.weight(1f),
@@ -685,6 +688,7 @@ private fun SourceIdentityPreviewBox(
     totalClips: Int,
     envelopeBars: List<Float>,
     audible: Boolean,
+    lightweightMode: Boolean,
     onAudition: () -> Unit,
     onOpenMaterials: () -> Unit,
     modifier: Modifier = Modifier,
@@ -790,15 +794,17 @@ private fun SourceIdentityPreviewBox(
                 }
             }
 
-            WaveformSilhouetteCanvas(
-                bars = envelopeBars,
-                selected = true,
-                audible = audible,
-                highlightGold = audible,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(34.dp),
-            )
+            if (!lightweightMode) {
+                WaveformSilhouetteCanvas(
+                    bars = envelopeBars,
+                    selected = true,
+                    audible = audible,
+                    highlightGold = audible,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(34.dp),
+                )
+            }
         }
     }
 }

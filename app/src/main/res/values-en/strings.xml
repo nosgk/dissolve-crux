@@ -24,6 +24,7 @@
     <string name="action_settings">Settings</string>
     <string name="action_save">Save</string>
     <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
     <string name="action_confirm">Confirm</string>
     <string name="action_delete">Delete</string>
     <string name="action_rename">Rename</string>
@@ -599,4 +600,57 @@
     <string name="endo_dash_contents_acid_fmt">HCl %1$dmL</string>
     <string name="endo_dash_fizz_fmt">Fizz %1$d%%</string>
     <string name="endo_osd_pool_active_fmt">Pool %1$d mL</string>
+
+    <!-- Preset Live-Edit Save & Unsaved Confirmation -->
+    <string name="preset_save_btn">Save</string>
+    <string name="preset_unsaved_badge">Unsaved</string>
+    <string name="preset_saved_msg">Saved preset: %1$s</string>
+    <string name="preset_saved_as_new_msg">Saved as new preset: %1$s</string>
+    <string name="preset_unsaved_dialog_title">Save preset changes?</string>
+    <string name="preset_unsaved_dialog_body">Preset \"%1$s\" has unsaved edits. Save before switching or exiting?</string>
+    <string name="preset_unsaved_action_save">Save Changes</string>
+    <string name="preset_unsaved_action_save_as">Save as New</string>
+    <string name="preset_unsaved_action_discard">Discard</string>
+    <string name="preset_save_as_dialog_title">Save as New Preset</string>
+    <string name="preset_save_as_dialog_desc">Built-in presets cannot be overwritten directly. Enter a name to save your edits as a custom preset:</string>
+    <string name="preset_custom_copy_suffix">Custom</string>
+
+    <!-- Power-Saving Lightweight Mode -->
+    <string name="settings_lightweight_title">Power-Saving Lightweight Mode</string>
+    <string name="settings_lightweight_desc">Disables live spectrum meters, 3D gastroscopy scene, waveform previews, and audio telemetry to focus purely on mixing &amp; playback with minimal battery drain and heat</string>
+    <string name="settings_lightweight_on_status">Active · Pure mixing &amp; playback only, non-essential visuals disabled</string>
+    <string name="settings_lightweight_off_status">Off · Full 3D scene &amp; live spectrum enabled</string>
+    <string name="studio_engine_pill_lightweight_playing">Eco Playing</string>
+    <string name="studio_engine_pill_lightweight_idle">Eco Ready</string>
+
+    <!-- Offline ASMR Audio Generator -->
+    <string name="generate_audio_entry_btn">Export Audio</string>
+    <string name="generate_audio_title">Generate ASMR Audio</string>
+    <string name="generate_audio_subtitle">Render a complete offline stereo ASMR track from any preset faster than real-time</string>
+    <string name="generate_audio_live_workspace">Current Live Mixer</string>
+    <string name="generate_audio_select_preset">Select Preset</string>
+    <string name="generate_audio_duration_title">Audio Duration</string>
+    <string name="generate_audio_sec_short">%1$ds</string>
+    <string name="generate_audio_min_short">%1$dm</string>
+    <string name="generate_audio_custom_min">Minutes (0-120)</string>
+    <string name="generate_audio_custom_sec">Seconds (0-59)</string>
+    <string name="generate_audio_duration_bounds_hint">Duration must be between 5 seconds and 120 minutes</string>
+    <string name="generate_audio_format_title">Output Format</string>
+    <string name="generate_audio_format_m4a">M4A (AAC)</string>
+    <string name="generate_audio_format_m4a_desc">192kbps High Quality · Compact</string>
+    <string name="generate_audio_format_wav">WAV (PCM)</string>
+    <string name="generate_audio_format_wav_desc">48kHz 16-bit Lossless Master</string>
+    <string name="generate_audio_filename_hint">Custom file name (optional)</string>
+    <string name="generate_audio_estimate_summary">Preset: %1$s · Duration %2$s · Est. size ~%3$s</string>
+    <string name="generate_audio_start_btn">Generate Audio</string>
+    <string name="generate_audio_status_preparing">Loading materials for \"%1$s\" (%2$d clips)…</string>
+    <string name="generate_audio_status_rendering">Rendering \"%1$s\" offline…</string>
+    <string name="generate_audio_status_time_fmt">Rendered %1$s / %2$s</string>
+    <string name="generate_audio_status_saving">Saving audio to Music/Dissolve…</string>
+    <string name="generate_audio_completed_title">Audio Generated</string>
+    <string name="generate_audio_completed_meta">Duration %1$s · Size %2$s\nSaved to: %3$s</string>
+    <string name="generate_audio_share_btn">Share / Open</string>
+    <string name="generate_audio_again_btn">Generate Another</string>
+    <string name="generate_audio_error_no_sources">The selected preset has no active sound tracks. Enable at least one sound source first.</string>
+    <string name="generate_audio_error_generic">Generation failed: %1$s</string>
 </resources>

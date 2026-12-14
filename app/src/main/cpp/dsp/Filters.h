@@ -63,6 +63,12 @@ public:
             return;
         }
 
+        // Fast active path once crossfade has completely settled to active (avoids dry buffer copy & blend).
+        if (active_ && bypassSmoother_.isSettled(1e-5f) && bypassSmoother_.current() > 1.0f - 1e-5f) {
+            processWet(left, right, numFrames);
+            return;
+        }
+
         dryScratch_.resize(static_cast<size_t>(numFrames) * 2);
         for (int i = 0; i < numFrames; ++i) {
             dryScratch_[static_cast<size_t>(i) * 2] = left[i];
@@ -173,6 +179,29 @@ protected:
     }
 
     void processWet(float* left, float* right, int numFrames) override {
+        if (cutoffSmoother_.isSettled(0.05f) &&
+            std::abs(cutoffSmoother_.current() - lastComputedCutoff_) <= 0.05f) {
+            const float b0 = b0_, b1 = b1_, b2 = b2_, a1 = a1_, a2 = a2_;
+            float z1L = z1L_, z2L = z2L_, z1R = z1R_, z2R = z2R_;
+            for (int i = 0; i < numFrames; ++i) {
+                const float inL = left[i];
+                const float outL = b0 * inL + z1L;
+                z1L = b1 * inL - a1 * outL + z2L;
+                z2L = b2 * inL - a2 * outL;
+                left[i] = outL;
+
+                const float inR = right[i];
+                const float outR = b0 * inR + z1R;
+                z1R = b1 * inR - a1 * outR + z2R;
+                z2R = b2 * inR - a2 * outR;
+                right[i] = outR;
+            }
+            z1L_ = (std::abs(z1L) < 1e-20f) ? 0.0f : z1L;
+            z2L_ = (std::abs(z2L) < 1e-20f) ? 0.0f : z2L;
+            z1R_ = (std::abs(z1R) < 1e-20f) ? 0.0f : z1R;
+            z2R_ = (std::abs(z2R) < 1e-20f) ? 0.0f : z2R;
+            return;
+        }
         for (int i = 0; i < numFrames; ++i) {
             processSample(left[i], right[i]);
         }
@@ -257,6 +286,21 @@ protected:
     }
 
     void processWet(float* left, float* right, int numFrames) override {
+        if (widthSmoother_.isSettled(1e-5f)) {
+            const float w = widthSmoother_.current();
+            if (std::abs(w - 1.0f) < 1e-5f) {
+                return;
+            }
+            for (int i = 0; i < numFrames; ++i) {
+                const float l = left[i];
+                const float r = right[i];
+                const float mid = 0.5f * (l + r);
+                const float side = 0.5f * (l - r);
+                left[i] = mid + w * side;
+                right[i] = mid - w * side;
+            }
+            return;
+        }
         for (int i = 0; i < numFrames; ++i) {
             const float w = widthSmoother_.next();
             const float l = left[i];
@@ -518,6 +562,7 @@ public:
             fdlCapacity_ = maxPartitions;
             fdlL_.assign(fdlCapacity_ * ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
             fdlR_.assign(fdlCapacity_ * ReverbIr::kFftSize, std::complex<float>{0.0f, 0.0f});
+            fdlNonZero_.assign(fdlCapacity_, 0);
             fdlHead_ = 0;
 
             overlapInL_.assign(ReverbIr::kFftSize, 0.0f);
@@ -580,6 +625,26 @@ protected:
         }
         if (!ir_ || fdlCapacity_ == 0) return;
 
+        // Skip expensive FFT convolution when wet mix is completely settled at zero.
+        if (wetSmoother_.isSettled(1e-5f) && targetWet_ <= 1e-5f) {
+            if (drySmoother_.isSettled(1e-5f)) {
+                const float dg = drySmoother_.current();
+                if (std::abs(dg - 1.0f) > 1e-5f) {
+                    for (int i = 0; i < numFrames; ++i) {
+                        left[i] *= dg;
+                        right[i] *= dg;
+                    }
+                }
+            } else {
+                for (int i = 0; i < numFrames; ++i) {
+                    const float dg = drySmoother_.next();
+                    left[i] *= dg;
+                    right[i] *= dg;
+                }
+            }
+            return;
+        }
+
         for (int i = 0; i < numFrames; ++i) {
             const float inL = left[i];
             const float inR = right[i];
@@ -626,6 +691,7 @@ private:
     size_t fdlHead_ = 0;
     std::vector<std::complex<float>> fdlL_;
     std::vector<std::complex<float>> fdlR_;
+    std::vector<uint8_t> fdlNonZero_;
 
     std::vector<float> overlapInL_;
     std::vector<float> overlapInR_;
@@ -639,12 +705,28 @@ private:
     std::vector<std::complex<float>> accumSpecR_;
 
     void convolveBlock() {
+        float blockPeak = 0.0f;
         for (size_t k = 0; k < ReverbIr::kFftSize; ++k) {
-            workSpecL_[k] = std::complex<float>(overlapInL_[k], 0.0f);
-            workSpecR_[k] = std::complex<float>(overlapInR_[k], 0.0f);
+            const float aL = std::abs(overlapInL_[k]);
+            const float aR = std::abs(overlapInR_[k]);
+            if (aL > blockPeak) blockPeak = aL;
+            if (aR > blockPeak) blockPeak = aR;
         }
-        fft_.forward(workSpecL_);
-        fft_.forward(workSpecR_);
+
+        const size_t slotOffset = fdlHead_ * ReverbIr::kFftSize;
+        if (blockPeak > 1e-7f) {
+            for (size_t k = 0; k < ReverbIr::kFftSize; ++k) {
+                workSpecL_[k] = std::complex<float>(overlapInL_[k], 0.0f);
+                workSpecR_[k] = std::complex<float>(overlapInR_[k], 0.0f);
+            }
+            fft_.forward(workSpecL_);
+            fft_.forward(workSpecR_);
+            std::copy(workSpecL_.begin(), workSpecL_.end(), fdlL_.begin() + static_cast<ptrdiff_t>(slotOffset));
+            std::copy(workSpecR_.begin(), workSpecR_.end(), fdlR_.begin() + static_cast<ptrdiff_t>(slotOffset));
+            fdlNonZero_[fdlHead_] = 1;
+        } else {
+            fdlNonZero_[fdlHead_] = 0;
+        }
 
         // Shift second half into first half for next overlap-save block.
         std::copy(
@@ -656,22 +738,38 @@ private:
                 overlapInR_.end(),
                 overlapInR_.begin());
 
-        // Store input block spectrum in FDL.
-        const size_t slotOffset = fdlHead_ * ReverbIr::kFftSize;
-        std::copy(workSpecL_.begin(), workSpecL_.end(), fdlL_.begin() + static_cast<ptrdiff_t>(slotOffset));
-        std::copy(workSpecR_.begin(), workSpecR_.end(), fdlR_.begin() + static_cast<ptrdiff_t>(slotOffset));
+        const size_t parts = std::min(ir_->numPartitions, fdlCapacity_);
+        bool anyNonZero = false;
+        for (size_t p = 0; p < parts; ++p) {
+            const size_t fdlIdx = (fdlHead_ + fdlCapacity_ - p) % fdlCapacity_;
+            if (fdlNonZero_[fdlIdx]) {
+                anyNonZero = true;
+                break;
+            }
+        }
+
+        if (!anyNonZero) {
+            std::fill(wetQueueL_.begin(), wetQueueL_.end(), 0.0f);
+            std::fill(wetQueueR_.begin(), wetQueueR_.end(), 0.0f);
+            fdlHead_ = (fdlHead_ + 1) % fdlCapacity_;
+            return;
+        }
 
         std::fill(accumSpecL_.begin(), accumSpecL_.end(), std::complex<float>{0.0f, 0.0f});
         std::fill(accumSpecR_.begin(), accumSpecR_.end(), std::complex<float>{0.0f, 0.0f});
 
-        const size_t parts = std::min(ir_->numPartitions, fdlCapacity_);
+        std::complex<float>* accL = accumSpecL_.data();
+        std::complex<float>* accR = accumSpecR_.data();
         for (size_t p = 0; p < parts; ++p) {
             const size_t fdlIdx = (fdlHead_ + fdlCapacity_ - p) % fdlCapacity_;
-            const size_t xBase = fdlIdx * ReverbIr::kFftSize;
-            const size_t hBase = p * ReverbIr::kFftSize;
+            if (!fdlNonZero_[fdlIdx]) continue;
+            const std::complex<float>* xL = fdlL_.data() + fdlIdx * ReverbIr::kFftSize;
+            const std::complex<float>* xR = fdlR_.data() + fdlIdx * ReverbIr::kFftSize;
+            const std::complex<float>* hL = ir_->spectraL.data() + p * ReverbIr::kFftSize;
+            const std::complex<float>* hR = ir_->spectraR.data() + p * ReverbIr::kFftSize;
             for (size_t bin = 0; bin < ReverbIr::kFftSize; ++bin) {
-                accumSpecL_[bin] += fdlL_[xBase + bin] * ir_->spectraL[hBase + bin];
-                accumSpecR_[bin] += fdlR_[xBase + bin] * ir_->spectraR[hBase + bin];
+                accL[bin] += xL[bin] * hL[bin];
+                accR[bin] += xR[bin] * hR[bin];
             }
         }
 

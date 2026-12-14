@@ -170,11 +170,34 @@ struct StereoBiquad {
  */
 struct OnePoleLp {
     float z = 0.0f;
-    void reset() { z = 0.0f; }
-    inline float process(float x, float sr, float cutoffHz) {
+    float lastSr = 0.0f;
+    float lastFc = -1.0f;
+    float cachedAlpha = 1.0f;
+
+    void reset() {
+        z = 0.0f;
+        lastSr = 0.0f;
+        lastFc = -1.0f;
+        cachedAlpha = 1.0f;
+    }
+
+    static inline float computeAlpha(float sr, float cutoffHz) {
         const float fc = std::clamp(cutoffHz, 20.0f, 0.45f * sr);
-        const float alpha = 1.0f - std::exp(-kTwoPi * fc / sr);
+        return 1.0f - std::exp(-kTwoPi * fc / sr);
+    }
+
+    inline float processAlpha(float x, float alpha) {
         z = sanitize(z + alpha * (x - z));
+        return z;
+    }
+
+    inline float process(float x, float sr, float cutoffHz) {
+        if (sr != lastSr || std::abs(cutoffHz - lastFc) > 0.5f) {
+            lastSr = sr;
+            lastFc = cutoffHz;
+            cachedAlpha = computeAlpha(sr, cutoffHz);
+        }
+        z = sanitize(z + cachedAlpha * (x - z));
         return z;
     }
 };
@@ -338,6 +361,10 @@ protected:
         // Spherical head radius a = 0.0875m, speed of sound c = 343m/s => max ITD ~0.65ms
         const float maxItdSamples = 0.00065f * sampleRate_ * depth;
 
+        float dL = 0.0f, dR = 0.0f;
+        float alphaL = 1.0f, alphaR = 1.0f;
+        float gainL = 1.0f, gainR = 1.0f;
+
         for (int i = 0; i < numFrames; ++i) {
             const float inL = left[i];
             const float inR = right[i];
@@ -352,39 +379,33 @@ protected:
             delayL_.push(srcL);
             delayR_.push(srcR);
 
-            // Azimuth theta: 0 = front, +pi/2 = right ear, pi = behind head, -pi/2 = left ear
-            const float sinT = std::sin(phase_);
-            const float cosT = std::cos(phase_);
+            // Update slow-LFO spatial cues at control rate (every 16 samples ~0.33ms).
+            if ((i & 15) == 0) {
+                const float sinT = std::sin(phase_);
+                const float cosT = std::cos(phase_);
+                const float lat = sinT * depth;
+                dL = std::max(0.0f, lat) * maxItdSamples;
+                dR = std::max(0.0f, -lat) * maxItdSamples;
+
+                const float rearFactor = std::max(0.0f, -cosT) * depth;
+                const float shadowL = std::clamp(std::max(0.0f, lat) * 0.85f + rearFactor * 0.45f, 0.0f, 1.0f) * headShadow;
+                const float shadowR = std::clamp(std::max(0.0f, -lat) * 0.85f + rearFactor * 0.45f, 0.0f, 1.0f) * headShadow;
+
+                const float fcL = 16000.0f * std::pow(0.085f, shadowL);
+                const float fcR = 16000.0f * std::pow(0.085f, shadowR);
+                alphaL = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, fcL);
+                alphaR = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, fcR);
+
+                const float ildAngle = (lat + 1.0f) * (asmr_detail::kPi * 0.25f);
+                const float rearAtten = 1.0f - 0.18f * rearFactor;
+                gainL = (0.38f + 0.88f * std::cos(ildAngle)) * rearAtten;
+                gainR = (0.38f + 0.88f * std::sin(ildAngle)) * rearAtten;
+            }
             phase_ += phaseInc;
             if (phase_ >= asmr_detail::kTwoPi) phase_ -= asmr_detail::kTwoPi;
 
-            // Woodworth ITD: near ear arrives early, far ear delayed
-            const float lat = sinT * depth;  // [-1 left .. +1 right]
-            const float dL = std::max(0.0f, lat) * maxItdSamples;
-            const float dR = std::max(0.0f, -lat) * maxItdSamples;
-
-            float earL = delayL_.read(dL);
-            float earR = delayR_.read(dR);
-
-            // Head-shadow frequency-dependent attenuation on far ear + rear pinna darkening
-            const float rearFactor = std::max(0.0f, -cosT) * depth;  // 0 front .. 1 behind head
-            const float shadowL = std::clamp(std::max(0.0f, lat) * 0.85f + rearFactor * 0.45f, 0.0f, 1.0f) * headShadow;
-            const float shadowR = std::clamp(std::max(0.0f, -lat) * 0.85f + rearFactor * 0.45f, 0.0f, 1.0f) * headShadow;
-
-            const float fcL = 16000.0f * std::pow(0.085f, shadowL);  // 16kHz -> ~1.36kHz
-            const float fcR = 16000.0f * std::pow(0.085f, shadowR);
-
-            earL = shadowLpL_.process(earL, sampleRate_, fcL);
-            earR = shadowLpR_.process(earR, sampleRate_, fcR);
-
-            // ILD with gentle rear level dip for convincing front/back intimacy
-            const float ildAngle = (lat + 1.0f) * (asmr_detail::kPi * 0.25f);
-            const float rearAtten = 1.0f - 0.18f * rearFactor;
-            const float gainL = (0.38f + 0.88f * std::cos(ildAngle)) * rearAtten;
-            const float gainR = (0.38f + 0.88f * std::sin(ildAngle)) * rearAtten;
-
-            earL *= gainL;
-            earR *= gainR;
+            float earL = shadowLpL_.processAlpha(delayL_.read(dL), alphaL) * gainL;
+            float earR = shadowLpR_.processAlpha(delayR_.read(dR), alphaR) * gainR;
 
             left[i] = inL * (1.0f - mix) + earL * mix;
             right[i] = inR * (1.0f - mix) + earR * mix;
@@ -439,19 +460,22 @@ protected:
         const float phaseInc = asmr_detail::kTwoPi * rateHz / sampleRate_;
         const float ms = sampleRate_ * 0.001f;
 
+        float airAlpha = 1.0f;
+        float d = std::clamp(distSmoother_.current(), 0.0f, 1.0f);
+
         for (int i = 0; i < numFrames; ++i) {
             const float baseDist = distSmoother_.next();
-            const float lfo = 0.5f - 0.5f * std::cos(phase_);  // 0 -> 1 -> 0 smooth pull
-            phase_ += phaseInc;
-            if (phase_ >= asmr_detail::kTwoPi) phase_ -= asmr_detail::kTwoPi;
-
-            const float d = std::clamp(baseDist + (lfo - 0.5f) * motionDepth, 0.0f, 1.0f);
-            const float closeness = 1.0f - d;
-
-            if ((updateCounter_++ & 31) == 0) {
+            if ((updateCounter_++ & 31) == 0 || i == 0) {
+                const float lfo = 0.5f - 0.5f * std::cos(phase_);  // 0 -> 1 -> 0 smooth pull
+                d = std::clamp(baseDist + (lfo - 0.5f) * motionDepth, 0.0f, 1.0f);
+                const float closeness = 1.0f - d;
                 const float proxDb = closeness * warmth * 7.5f;  // up to +7.5dB warm proximity
                 proxShelf_.setLowShelf(sampleRate_, 175.0f, proxDb);
+                const float airFc = 18500.0f * std::pow(0.11f, d * d);  // 18.5kHz -> ~2.0kHz
+                airAlpha = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, airFc);
             }
+            phase_ += phaseInc;
+            if (phase_ >= asmr_detail::kTwoPi) phase_ -= asmr_detail::kTwoPi;
 
             float l = left[i];
             float r = right[i];
@@ -460,9 +484,8 @@ protected:
             proxShelf_.processStereo(l, r);
 
             // Air absorption high-frequency rolloff as source steps away
-            const float airFc = 18500.0f * std::pow(0.11f, d * d);  // 18.5kHz -> ~2.0kHz
-            l = airLpL_.process(l, sampleRate_, airFc);
-            r = airLpR_.process(r, sampleRate_, airFc);
+            l = airLpL_.processAlpha(l, airAlpha);
+            r = airLpR_.processAlpha(r, airAlpha);
 
             // Push into subtle early-reflection diffuser for far distance realism
             erDelayL_.push(l);
@@ -534,6 +557,13 @@ protected:
 
         constexpr float kBaseDelaysMs[3] = {19.0f, 47.0f, 89.0f};
 
+        const float cloudAlpha = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, 5200.0f);
+        StereoPanMatrix corePanMat{};
+        std::array<StereoPanMatrix, 3> cloudPanMat{};
+        float dL = 0.0f, dR = 0.0f;
+        float alphaL = 1.0f, alphaR = 1.0f;
+        std::array<float, 3> cloudDelay{};
+
         for (int i = 0; i < numFrames; ++i) {
             for (int k = 0; k < 4; ++k) {
                 if (--walkCountdown_[k] <= 0) {
@@ -544,42 +574,52 @@ protected:
                 walkPos_[k] += smoothAlpha * (walkTarget_[k] - walkPos_[k]);
             }
 
+            if ((i & 15) == 0) {
+                const float pan = std::clamp(walkPos_[0] * spread, -1.0f, 1.0f);
+                dL = std::max(0.0f, pan) * maxItd;
+                dR = std::max(0.0f, -pan) * maxItd;
+                corePanMat = computeStereoPanMatrix(2, pan * 0.85f);
+                const float fcL = 16000.0f * std::pow(0.11f, std::max(0.0f, pan) * shadowAmt);
+                const float fcR = 16000.0f * std::pow(0.11f, std::max(0.0f, -pan) * shadowAmt);
+                alphaL = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, fcL);
+                alphaR = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, fcR);
+                if (cloudMix > 1e-4f) {
+                    for (int p = 0; p < 3; ++p) {
+                        const float pPan = std::clamp(walkPos_[p + 1] * spread, -1.0f, 1.0f);
+                        cloudPanMat[p] = computeStereoPanMatrix(2, pPan);
+                        cloudDelay[p] = (kBaseDelaysMs[p] + 7.5f * walkPos_[(p + 2) % 4]) * ms;
+                    }
+                }
+            }
+
             const float inL = left[i];
             const float inR = right[i];
             bufL_.push(inL);
             bufR_.push(inR);
 
-            // Primary organic drifting image
-            const float pan = std::clamp(walkPos_[0] * spread, -1.0f, 1.0f);
-            const float dL = std::max(0.0f, pan) * maxItd;
-            const float dR = std::max(0.0f, -pan) * maxItd;
             float coreL = bufL_.read(dL);
             float coreR = bufR_.read(dR);
 
             float pannedL = 0.0f, pannedR = 0.0f;
-            applyStereoPan(coreL, coreR, 2, pan * 0.85f, pannedL, pannedR);
-
-            const float fcL = 16000.0f * std::pow(0.11f, std::max(0.0f, pan) * shadowAmt);
-            const float fcR = 16000.0f * std::pow(0.11f, std::max(0.0f, -pan) * shadowAmt);
-            pannedL = lpL_.process(pannedL, sampleRate_, fcL);
-            pannedR = lpR_.process(pannedR, sampleRate_, fcR);
+            corePanMat.apply(coreL, coreR, pannedL, pannedR);
+            pannedL = lpL_.processAlpha(pannedL, alphaL);
+            pannedR = lpR_.processAlpha(pannedR, alphaR);
 
             // 3-particle spatial cloud
             float clL = 0.0f;
             float clR = 0.0f;
             if (cloudMix > 1e-4f) {
                 for (int p = 0; p < 3; ++p) {
-                    const float pPan = std::clamp(walkPos_[p + 1] * spread, -1.0f, 1.0f);
-                    const float del = (kBaseDelaysMs[p] + 7.5f * walkPos_[(p + 2) % 4]) * ms;
+                    const float del = cloudDelay[p];
                     const float sL = bufL_.read(del);
                     const float sR = bufR_.read(del + 1.3f * ms);
                     float oL = 0.0f, oR = 0.0f;
-                    applyStereoPan(sL, sR, 2, pPan, oL, oR);
+                    cloudPanMat[p].apply(sL, sR, oL, oR);
                     clL += oL * 0.36f;
                     clR += oR * 0.36f;
                 }
-                clL = cloudLpL_.process(clL, sampleRate_, 5200.0f);
-                clR = cloudLpR_.process(clR, sampleRate_, 5200.0f);
+                clL = cloudLpL_.processAlpha(clL, cloudAlpha);
+                clR = cloudLpR_.processAlpha(clR, cloudAlpha);
             }
 
             left[i] = pannedL * (1.0f - 0.35f * cloudMix) + clL * cloudMix;
@@ -1403,15 +1443,26 @@ protected:
         const float freqHz = bpm / 60.0f;
         const float phaseStep = freqHz / sampleRate_;
 
+        float breath = 0.5f;
+        float width = 1.0f;
+        float lpAlpha = 1.0f;
+        float amp = 1.0f;
+
         for (int i = 0; i < numFrames; ++i) {
-            // Smooth asymmetric breath curve in [0 (exhaled/warm) .. 1 (inhaled/open)]
-            float breath = 0.0f;
-            if (phase_ < inhaleRatio) {
-                const float u = phase_ / inhaleRatio;
-                breath = 0.5f - 0.5f * std::cos(asmr_detail::kPi * u);
-            } else {
-                const float u = (phase_ - inhaleRatio) / (1.0f - inhaleRatio);
-                breath = 0.5f + 0.5f * std::cos(asmr_detail::kPi * u);
+            if ((i & 31) == 0) {
+                // Smooth asymmetric breath curve in [0 (exhaled/warm) .. 1 (inhaled/open)]
+                if (phase_ < inhaleRatio) {
+                    const float u = phase_ / inhaleRatio;
+                    breath = 0.5f - 0.5f * std::cos(asmr_detail::kPi * u);
+                } else {
+                    const float u = (phase_ - inhaleRatio) / (1.0f - inhaleRatio);
+                    breath = 0.5f + 0.5f * std::cos(asmr_detail::kPi * u);
+                }
+                width = 1.0f - depth * 0.45f * (1.0f - breath);
+                const float darkAmt = depth * toneSweep * (1.0f - breath);
+                const float fc = 16500.0f * std::pow(0.095f, darkAmt);
+                lpAlpha = asmr_detail::OnePoleLp::computeAlpha(sampleRate_, fc);
+                amp = 1.0f - depth * 0.30f * (1.0f - breath);
             }
             phase_ += phaseStep;
             if (phase_ >= 1.0f) phase_ -= 1.0f;
@@ -1419,21 +1470,11 @@ protected:
             const float inL = left[i];
             const float inR = right[i];
 
-            // 1. Subtle stereo bloom on inhale, cocoon on exhale
             const float mid = 0.5f * (inL + inR);
             const float side = 0.5f * (inL - inR);
-            const float width = 1.0f - depth * 0.45f * (1.0f - breath);
-            float wL = mid + side * width;
-            float wR = mid - side * width;
+            float wL = lpL_.processAlpha(mid + side * width, lpAlpha);
+            float wR = lpR_.processAlpha(mid - side * width, lpAlpha);
 
-            // 2. Gentle lowpass opening/closing (16kHz -> ~1.6kHz on exhale)
-            const float darkAmt = depth * toneSweep * (1.0f - breath);
-            const float fc = 16500.0f * std::pow(0.095f, darkAmt);
-            wL = lpL_.process(wL, sampleRate_, fc);
-            wR = lpR_.process(wR, sampleRate_, fc);
-
-            // 3. Gentle subconscious tidal gain swell (~3.2 dB max)
-            const float amp = 1.0f - depth * 0.30f * (1.0f - breath);
             left[i] = wL * amp;
             right[i] = wR * amp;
         }
@@ -1479,19 +1520,33 @@ protected:
         const float incL = asmr_detail::kTwoPi * freqL / sampleRate_;
         const float incR = asmr_detail::kTwoPi * freqR / sampleRate_;
 
+        // Complex phasor recurrence eliminates 4x std::sin() per sample.
+        float cL = std::cos(phaseL_), sL = std::sin(phaseL_);
+        float cR = std::cos(phaseR_), sR = std::sin(phaseR_);
+        const float dCL = std::cos(incL), dSL = std::sin(incL);
+        const float dCR = std::cos(incR), dSR = std::sin(incR);
+        const float harmGain = warmth * 0.28f;  // sin(2*p) = 2*sin(p)*cos(p)
+
         for (int i = 0; i < numFrames; ++i) {
             const float lvl = levelSmoother_.next();
-            const float toneL = std::sin(phaseL_) + warmth * 0.14f * std::sin(2.0f * phaseL_);
-            const float toneR = std::sin(phaseR_) + warmth * 0.14f * std::sin(2.0f * phaseR_);
+            const float toneL = sL + harmGain * (sL * cL);
+            const float toneR = sR + harmGain * (sR * cR);
 
-            phaseL_ += incL;
-            if (phaseL_ >= asmr_detail::kTwoPi) phaseL_ -= asmr_detail::kTwoPi;
-            phaseR_ += incR;
-            if (phaseR_ >= asmr_detail::kTwoPi) phaseR_ -= asmr_detail::kTwoPi;
+            const float nextCL = cL * dCL - sL * dSL;
+            const float nextSL = sL * dCL + cL * dSL;
+            cL = nextCL;
+            sL = nextSL;
+
+            const float nextCR = cR * dCR - sR * dSR;
+            const float nextSR = sR * dCR + cR * dSR;
+            cR = nextCR;
+            sR = nextSR;
 
             left[i] += toneL * lvl;
             right[i] += toneR * lvl;
         }
+        phaseL_ = std::fmod(phaseL_ + incL * static_cast<float>(numFrames), asmr_detail::kTwoPi);
+        phaseR_ = std::fmod(phaseR_ + incR * static_cast<float>(numFrames), asmr_detail::kTwoPi);
     }
 
 private:

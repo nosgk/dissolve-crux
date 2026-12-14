@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,8 +72,7 @@ import kotlin.math.sin
 @Composable
 fun StereoLevelMeterCard(
     isLeftChannel: Boolean,
-    meterBars: List<Float>,
-    peakHoldAmp: Float,
+    telemetryState: State<AudioTelemetrySnapshot>,
     trimDb: Float,
     stereoLocked: Boolean,
     onToggleStereoLock: () -> Unit,
@@ -87,7 +87,6 @@ fun StereoLevelMeterCard(
     val channelBadge = if (isLeftChannel) "L" else "R"
     val channelAccent = if (isLeftChannel) palette.cyanSpatial else palette.coralRight
     val headerTitle = if (isLeftChannel) tr(R.string.channel_left_header) else tr(R.string.channel_right_header)
-    val peakNorm = AudioTelemetrySnapshot.normalizedMeterLevel(peakHoldAmp)
 
     Column(
         modifier = modifier
@@ -196,6 +195,11 @@ fun StereoLevelMeterCard(
                     .weight(1f)
                     .fillMaxHeight(),
             ) {
+                val snap = telemetryState.value
+                val meterBars = if (isLeftChannel) snap.meterBarsL else snap.meterBarsR
+                val peakHoldAmp = if (isLeftChannel) snap.peakHoldL else snap.peakHoldR
+                val peakNorm = AudioTelemetrySnapshot.normalizedMeterLevel(peakHoldAmp)
+
                 val count = meterBars.size.coerceAtLeast(1)
                 val gap = 1.5.dp.toPx()
                 val barW = ((size.width - gap * (count - 1)) / count).coerceAtLeast(1.5.dp.toPx())
@@ -337,10 +341,11 @@ fun StereoLevelMeterCard(
 
 /**
  * Compact dual L/R live bar strip for Portrait Phone layout, expandable to show unbounded Ear Trim controls.
+ * Reads [telemetryState] strictly inside draw-phase [Canvas] lambdas so the parent UI never recomposes.
  */
 @Composable
 fun CompactStereoMeterStrip(
-    telemetry: AudioTelemetrySnapshot,
+    telemetryState: State<AudioTelemetrySnapshot>,
     stereoLocked: Boolean,
     leftTrimDb: Float,
     rightTrimDb: Float,
@@ -355,8 +360,6 @@ fun CompactStereoMeterStrip(
     modifier: Modifier = Modifier,
 ) {
     val palette = StudioTheme.colors
-    val normL = AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.peakL)
-    val normR = AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.peakR)
 
     Column(
         modifier = modifier
@@ -379,8 +382,8 @@ fun CompactStereoMeterStrip(
                 color = palette.cyanSpatial,
             )
             LinearStereoMeterBar(
-                level = normL,
-                peakHold = AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.peakHoldL),
+                isLeftChannel = true,
+                telemetryState = telemetryState,
                 modifier = Modifier
                     .weight(1f)
                     .height(10.dp),
@@ -392,8 +395,8 @@ fun CompactStereoMeterStrip(
                 color = palette.coralRight,
             )
             LinearStereoMeterBar(
-                level = normR,
-                peakHold = AudioTelemetrySnapshot.normalizedMeterLevel(telemetry.peakHoldR),
+                isLeftChannel = false,
+                telemetryState = telemetryState,
                 modifier = Modifier
                     .weight(1f)
                     .height(10.dp),
@@ -441,8 +444,7 @@ fun CompactStereoMeterStrip(
             ) {
                 StereoLevelMeterCard(
                     isLeftChannel = true,
-                    meterBars = telemetry.meterBarsL,
-                    peakHoldAmp = telemetry.peakHoldL,
+                    telemetryState = telemetryState,
                     trimDb = leftTrimDb,
                     stereoLocked = stereoLocked,
                     onToggleStereoLock = onToggleStereoLock,
@@ -453,8 +455,7 @@ fun CompactStereoMeterStrip(
                 )
                 StereoLevelMeterCard(
                     isLeftChannel = false,
-                    meterBars = telemetry.meterBarsR,
-                    peakHoldAmp = telemetry.peakHoldR,
+                    telemetryState = telemetryState,
                     trimDb = rightTrimDb,
                     stereoLocked = stereoLocked,
                     onToggleStereoLock = onToggleStereoLock,
@@ -468,10 +469,163 @@ fun CompactStereoMeterStrip(
     }
 }
 
+/**
+ * Zero-Canvas static L/R Ear Trim control bar for Power-Saving Lightweight Mode.
+ * Eliminates all live spectrum meters and animation overhead while preserving full L/R gain tuning.
+ */
+@Composable
+fun LightweightStereoTrimStrip(
+    stereoLocked: Boolean,
+    leftTrimDb: Float,
+    rightTrimDb: Float,
+    onToggleStereoLock: () -> Unit,
+    onAdjustLeftDb: (Float) -> Unit,
+    onAdjustRightDb: (Float) -> Unit,
+    onSetLeftDb: (Float) -> Unit,
+    onSetRightDb: (Float) -> Unit,
+    onResetBothDb: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = StudioTheme.colors
+    var editChannel by remember { mutableStateOf<Boolean?>(null) } // true=L, false=R
+
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .studioRackPanel(cornerRadius = 12.dp)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        // Left Ear Trim
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "L",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = palette.cyanSpatial,
+            )
+            IconButton(onClick = { onAdjustLeftDb(-1f) }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Remove, tr(R.string.channel_trim_dec), tint = palette.goldPrimary, modifier = Modifier.size(16.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.surfaceCard)
+                    .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
+                    .clickable { editChannel = true }
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = ParamMapping.formatSignedDb(leftTrimDb),
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (abs(leftTrimDb) > 0.05f) palette.goldBright else palette.textPrimary,
+                )
+            }
+            IconButton(onClick = { onAdjustLeftDb(+1f) }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Add, tr(R.string.channel_trim_inc), tint = palette.goldPrimary, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        // Stereo Link Toggle + Reset
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(7.dp))
+                .background(if (stereoLocked) palette.goldContainer else palette.surfaceCard)
+                .border(
+                    0.75.dp,
+                    if (stereoLocked) palette.goldPrimary else palette.borderHairline,
+                    RoundedCornerShape(7.dp),
+                )
+                .clickable(onClick = onToggleStereoLock)
+                .padding(horizontal = 7.dp, vertical = 5.dp),
+        ) {
+            Icon(
+                imageVector = if (stereoLocked) Icons.Rounded.Link else Icons.Rounded.LinkOff,
+                contentDescription = tr(if (stereoLocked) R.string.stereo_lock_on else R.string.stereo_lock_off),
+                tint = if (stereoLocked) palette.goldBright else palette.textSecondary,
+                modifier = Modifier.size(14.dp),
+            )
+        }
+
+        // Right Ear Trim
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "R",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.ExtraBold,
+                color = palette.coralRight,
+            )
+            IconButton(onClick = { onAdjustRightDb(-1f) }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Remove, tr(R.string.channel_trim_dec), tint = palette.goldPrimary, modifier = Modifier.size(16.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(palette.surfaceCard)
+                    .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(6.dp))
+                    .clickable { editChannel = false }
+                    .padding(horizontal = 6.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = ParamMapping.formatSignedDb(rightTrimDb),
+                    style = MaterialTheme.typography.labelSmall.tabularNums(),
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (abs(rightTrimDb) > 0.05f) palette.goldBright else palette.textPrimary,
+                )
+            }
+            IconButton(onClick = { onAdjustRightDb(+1f) }, modifier = Modifier.size(30.dp)) {
+                Icon(Icons.Rounded.Add, tr(R.string.channel_trim_inc), tint = palette.goldPrimary, modifier = Modifier.size(16.dp))
+            }
+        }
+
+        if (abs(leftTrimDb) > 0.05f || abs(rightTrimDb) > 0.05f) {
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(palette.surfaceCard)
+                    .border(0.75.dp, palette.borderHairline, RoundedCornerShape(7.dp))
+                    .clickable(onClick = onResetBothDb),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.RestartAlt,
+                    contentDescription = tr(R.string.channel_trim_reset),
+                    tint = palette.goldPrimary,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+    }
+
+    val editingLeft = editChannel
+    if (editingLeft != null) {
+        UnboundedDbEditDialog(
+            channelLabel = tr(if (editingLeft) R.string.channel_left_header else R.string.channel_right_header),
+            initialDb = if (editingLeft) leftTrimDb else rightTrimDb,
+            onDismiss = { editChannel = null },
+            onConfirm = { nextDb ->
+                if (editingLeft) onSetLeftDb(nextDb) else onSetRightDb(nextDb)
+                editChannel = null
+            },
+        )
+    }
+}
+
 @Composable
 private fun LinearStereoMeterBar(
-    level: Float,
-    peakHold: Float,
+    isLeftChannel: Boolean,
+    telemetryState: State<AudioTelemetrySnapshot>,
     modifier: Modifier = Modifier,
 ) {
     val palette = StudioTheme.colors
@@ -480,6 +634,10 @@ private fun LinearStereoMeterBar(
             .clip(RoundedCornerShape(4.dp))
             .background(palette.bgCanvas),
     ) {
+        val snap = telemetryState.value
+        val level = AudioTelemetrySnapshot.normalizedMeterLevel(if (isLeftChannel) snap.peakL else snap.peakR)
+        val peakHold = AudioTelemetrySnapshot.normalizedMeterLevel(if (isLeftChannel) snap.peakHoldL else snap.peakHoldR)
+
         val segments = 16
         val gap = 1.5.dp.toPx()
         val segW = ((size.width - gap * (segments - 1)) / segments).coerceAtLeast(1f)
